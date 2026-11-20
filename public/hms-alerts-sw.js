@@ -6,6 +6,10 @@
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 
+// The department apps need a worker with a fetch handler to count as installable. This one answers
+// nothing itself: every request goes to the network as if it were not here. (Phase 2 adds the offline shell.)
+self.addEventListener("fetch", () => {});
+
 // Only hotel pages on this site can be opened from an alert.
 const safeUrl = (path) => (typeof path === "string" && /^\/hms\/[a-z0-9-]+(\/[^\s]*)?$/i.test(path) ? path : "/hms");
 

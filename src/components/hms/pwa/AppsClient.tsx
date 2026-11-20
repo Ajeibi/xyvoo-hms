@@ -1,0 +1,185 @@
+"use client";
+
+import { useState } from "react";
+import { Check, Copy, ExternalLink, Link2, Loader2, QrCode as QrIcon, Trash2 } from "lucide-react";
+import { hmsButton } from "@/components/hms/hms-ui";
+import { QrCode } from "@/components/hms/pwa/QrCode";
+import { toastError, toastSuccess } from "@/lib/app-toast";
+
+type AppCard = { id: string; name: string; shortName: string; description: string; themeColor: string; iconSrc: string };
+type LinkRow = {
+  id: string;
+  app_id: string;
+  label: string | null;
+  expires_at: string;
+  revoked_at: string | null;
+  created_by_name: string | null;
+  created_at: string;
+  last_opened_at: string | null;
+  open_count: number;
+  status: "active" | "expired" | "revoked";
+};
+
+const STATUS_STYLE = { active: "bg-emerald-50 text-emerald-800", expired: "bg-slate-100 text-slate-600", revoked: "bg-red-50 text-red-700" } as const;
+const fmt = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+export function AppsClient({ slug, apps, initialLinks, migrationMissing }: { slug: string; apps: AppCard[]; initialLinks: LinkRow[]; migrationMissing: boolean }) {
+  const [links, setLinks] = useState(initialLinks);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [days, setDays] = useState(7);
+  // The fresh link is shown once: only its hash is stored.
+  const [fresh, setFresh] = useState<{ appId: string; url: string } | null>(null);
+  const [copied, setCopied] = useState(false);
+  const nameOf = (id: string) => apps.find((a) => a.id === id)?.name ?? id;
+
+  async function createLink(appId: string) {
+    setBusy(appId);
+    try {
+      const res = await fetch("/api/hotel/apps/links", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slug, appId, days }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toastError("Could not create the link", data.error ?? "Try again.");
+        return;
+      }
+      setFresh({ appId, url: data.url });
+      setCopied(false);
+      setLinks((l) => [data.link, ...l]);
+      toastSuccess("Install link ready", `Works for ${days} day${days === 1 ? "" : "s"} until you revoke it.`);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function revoke(id: string) {
+    setBusy(id);
+    try {
+      const res = await fetch("/api/hotel/apps/links", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slug, id }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toastError("Could not revoke", data.error ?? "Try again.");
+        return;
+      }
+      setLinks((l) => l.map((r) => (r.id === id ? { ...r, revoked_at: new Date().toISOString(), status: "revoked" } : r)));
+      toastSuccess("Link revoked", "It no longer works.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function copy(url: string) {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+    } catch {
+      toastError("Could not copy", "Select the link and copy it by hand.");
+    }
+  }
+
+  return (
+    <div className="space-y-8">
+      {migrationMissing ? (
+        <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          Install links need a database update that has not been run yet. Installing on this device works; sending links does not until it is.
+        </p>
+      ) : null}
+
+      <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-700">
+        <b>Shared computers:</b> if you install an app on a front-desk PC while signed in as admin, sign out afterwards so the next person does not open the app as you. For staff phones, send a link instead: they install it on their own device and sign in as themselves.
+      </p>
+
+      <label className="flex items-center gap-2 text-sm text-slate-800">
+        Links work for
+        <select value={days} onChange={(e) => setDays(Number(e.target.value))} className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm">
+          {[1, 3, 7, 14, 30].map((d) => (
+            <option key={d} value={d}>
+              {d} day{d === 1 ? "" : "s"}
+            </option>
+          ))}
+        </select>
+      </label>
+
+      <ul className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+        {apps.map((app) => (
+          <li key={app.id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="flex items-center gap-3">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={app.iconSrc} alt="" width={56} height={56} className="h-14 w-14 rounded-xl" />
+              <div>
+                <h2 className="font-semibold text-slate-900">{app.name}</h2>
+                <p className="text-xs text-slate-500">Shown as “{app.shortName}”</p>
+              </div>
+            </div>
+            <p className="mt-3 text-sm text-slate-600">{app.description}</p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <a href={`/hms/${slug}/install/${app.id}`} target="_blank" rel="noopener" className={hmsButton.secondary}>
+                <ExternalLink className="h-4 w-4" aria-hidden /> Install on this device
+              </a>
+              <button type="button" disabled={busy === app.id || migrationMissing} onClick={() => createLink(app.id)} className={hmsButton.primary}>
+                {busy === app.id ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <QrIcon className="h-4 w-4" aria-hidden />} Send install link
+              </button>
+            </div>
+            {fresh?.appId === app.id ? (
+              <div className="mt-4 space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <div className="flex justify-center">
+                  <QrCode value={fresh.url} label={`QR code to install ${app.name}`} />
+                </div>
+                <p className="text-xs text-slate-600">Scan with the phone camera, or copy the link. It is shown once, so send it now.</p>
+                <input readOnly value={fresh.url} onFocus={(e) => e.currentTarget.select()} className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs" aria-label="Install link" />
+                <button type="button" onClick={() => copy(fresh.url)} className={hmsButton.small}>
+                  {copied ? <Check className="h-4 w-4" aria-hidden /> : <Copy className="h-4 w-4" aria-hidden />} {copied ? "Copied" : "Copy link"}
+                </button>
+              </div>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+
+      <section aria-labelledby="links-title" className="space-y-3">
+        <h2 id="links-title" className="flex items-center gap-2 text-lg font-semibold text-slate-900">
+          <Link2 className="h-5 w-5" aria-hidden /> Install links
+        </h2>
+        {links.length === 0 ? (
+          <p className="text-sm text-slate-600">No links yet.</p>
+        ) : (
+          <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                <tr>
+                  <th className="px-4 py-2">App</th>
+                  <th className="px-4 py-2">Created</th>
+                  <th className="px-4 py-2">Expires</th>
+                  <th className="px-4 py-2">Opened</th>
+                  <th className="px-4 py-2">Status</th>
+                  <th className="px-4 py-2" />
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {links.map((l) => (
+                  <tr key={l.id}>
+                    <td className="px-4 py-2 font-medium text-slate-900">{nameOf(l.app_id)}</td>
+                    <td className="px-4 py-2 text-slate-600">
+                      {fmt(l.created_at)}
+                      {l.created_by_name ? <span className="block text-xs">by {l.created_by_name}</span> : null}
+                    </td>
+                    <td className="px-4 py-2 text-slate-600">{fmt(l.expires_at)}</td>
+                    <td className="px-4 py-2 text-slate-600">{l.open_count}×</td>
+                    <td className="px-4 py-2">
+                      <span className={`rounded-full px-2 py-0.5 text-xs font-medium capitalize ${STATUS_STYLE[l.status]}`}>{l.status}</span>
+                    </td>
+                    <td className="px-4 py-2 text-right">
+                      {l.status === "active" ? (
+                        <button type="button" disabled={busy === l.id} onClick={() => revoke(l.id)} className={hmsButton.danger}>
+                          <Trash2 className="h-4 w-4" aria-hidden /> Revoke
+                        </button>
+                      ) : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

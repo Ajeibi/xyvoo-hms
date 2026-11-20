@@ -150,9 +150,14 @@ export default async function SettingsPage({ params }: { params: Promise<{ slug:
             title="Hotel settings"
             description="The setup your whole hotel runs on. Most of this is done once and only revisited now and then."
             actions={
-              <Link href={`/hms/${slug}/setup`} className={hmsButton.secondary}>
-                Open Setup Wizard
-              </Link>
+              <>
+                <Link href={`/hms/${slug}/settings/apps`} className={hmsButton.secondary}>
+                  Department apps
+                </Link>
+                <Link href={`/hms/${slug}/setup`} className={hmsButton.secondary}>
+                  Open Setup Wizard
+                </Link>
+              </>
             }
           />
 

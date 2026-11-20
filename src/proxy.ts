@@ -24,6 +24,8 @@ import {
 
 const PROTECTED_PREFIXES = ["/admin", "/tenants", "/onboard", "/hms", "/hms-group", "/storefront"];
 
+const HMS_PWA_PUBLIC_PATH = /^\/hms\/[a-z0-9-]+\/(?:app\/[a-z]+\/manifest\.webmanifest|install\/[a-z]+)\/?$/i;
+
 function loginPathFor(pathname: string) {
   return matchesPrefix(pathname, ["/storefront"]) ? "/auth/login/storefront" : "/auth/login";
 }
@@ -150,6 +152,13 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next({ request: { headers } });
   }
 
+  // A department app's manifest and install page are public: browsers fetch the manifest without
+  // cookies, and a staff member opens an install link before they have a session. Both check
+  // for themselves (the manifest holds nothing private; the install page wants a valid link or an admin).
+  if (HMS_PWA_PUBLIC_PATH.test(request.nextUrl.pathname)) {
+    return NextResponse.next({ request: { headers } });
+  }
+
   let response = NextResponse.next({
     request: {
       headers,
@@ -180,6 +189,11 @@ export async function proxy(request: NextRequest) {
   if (!claimsData?.claims?.sub) {
     const loginUrl = new URL(loginPathFor(request.nextUrl.pathname), request.url);
     loginUrl.searchParams.set("from", request.nextUrl.pathname);
+    // Opened from an installed department app: the sign-in screen is branded with that department.
+    const appParam = request.nextUrl.searchParams.get("app");
+    if (request.nextUrl.searchParams.get("source") === "pwa" && appParam && /^[a-z]{2,20}$/.test(appParam)) {
+      loginUrl.searchParams.set("app", appParam);
+    }
     return NextResponse.redirect(loginUrl);
   }
 

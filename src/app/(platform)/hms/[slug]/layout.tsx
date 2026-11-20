@@ -9,6 +9,9 @@ import HMSLayoutShell from "@/components/hms/HMSLayoutShell";
 import type { LockPerson } from "@/components/hms/LockScreen";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { listSwitchablePeople } from "@/lib/hms/session-switch";
+import { AppDepartmentLock, type LockApps } from "@/components/hms/pwa/AppDepartmentLock";
+import { HMS_APPS, appForDepartmentRole } from "@/lib/hms/pwa/apps";
+import { appIconPath } from "@/lib/hms/pwa/manifest";
 import { CardBlockSkeleton, PageHeaderSkeleton } from "@/components/hms/PageSkeletons";
 
 export async function generateMetadata({
@@ -103,7 +106,12 @@ export default async function HmsSlugLayout({
     }
   }
 
+  const lockApps: LockApps = Object.fromEntries(
+    HMS_APPS.map((a) => [a.id, { name: a.name, shortName: a.shortName, themeColor: a.themeColor, backgroundColor: a.backgroundColor, iconSrc: appIconPath(a, "icon-192") }]),
+  );
+
   return (
+    <AppDepartmentLock apps={lockApps} userAppId={appForDepartmentRole(access.departmentRole)?.id ?? null} allDepartments={access.canAccessAllDepartments}>
     <HMSLayoutShell
       slug={slug}
       currency={currency}
@@ -134,5 +142,6 @@ export default async function HmsSlugLayout({
         {children}
       </Suspense>
     </HMSLayoutShell>
+    </AppDepartmentLock>
   );
 }

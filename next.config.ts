@@ -82,6 +82,15 @@ const nextConfig: NextConfig = {
       },
     ];
   },
+  async rewrites() {
+    return {
+      // The install page is public (a valid link, no session), so it cannot sit under the signed-in
+      // /hms/[slug] layout. It lives at /hms-install and is served at the address staff are given.
+      beforeFiles: [{ source: "/hms/:slug/install/:dept", destination: "/hms-install/:slug/:dept" }],
+      afterFiles: [],
+      fallback: [],
+    };
+  },
   async redirects() {
     return [
       { source: "/website", destination: "/", permanent: true },

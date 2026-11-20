@@ -1,11 +1,13 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import { CircleAlert, Eye, EyeOff } from "lucide-react";
 import { supabaseAuthBrowser } from "@/lib/supabase/auth-browser";
 import { formatSignInError } from "@/lib/auth-errors";
+import { getHmsApp } from "@/lib/hms/pwa/apps";
+import { appIconPath } from "@/lib/hms/pwa/manifest";
 import { signInEmailFor } from "@/lib/hms/staff-identity";
 import { toastError, toastSuccess } from "@/lib/app-toast";
 import HotelAuthLayout from "@/features/hotel-register/components/HotelAuthLayout";
@@ -32,6 +34,17 @@ export default function LoginPage() {
     () => new URLSearchParams(window.location.search).get("notice") === "suspended",
     () => false,
   );
+
+  // Opened from an installed department app: brand the sign-in with that department (the proxy passes ?app=).
+  const [brand, setBrand] = useState<ReturnType<typeof getHmsApp>>(null);
+  useEffect(() => {
+    const app = getHmsApp(new URLSearchParams(window.location.search).get("app") ?? "");
+    if (!app) return;
+    setBrand(app);
+    try {
+      sessionStorage.setItem("xyvoo-hms-app", app.id);
+    } catch {}
+  }, []);
 
   const clearError = () => {
     if (error) setError("");
@@ -98,7 +111,17 @@ export default function LoginPage() {
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.5 }}
       >
-        <p className="text-sm font-bold uppercase tracking-wider text-xyvoo-blue-deep">XYVOO Hotel</p>
+        {brand ? (
+          <div className="flex items-center gap-3" data-testid="app-brand">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={appIconPath(brand, "icon-192")} alt="" width={48} height={48} className="h-12 w-12 rounded-xl" />
+            <p className="text-sm font-bold uppercase tracking-wider" style={{ color: brand.themeColor }}>
+              {brand.name}
+            </p>
+          </div>
+        ) : (
+          <p className="text-sm font-bold uppercase tracking-wider text-xyvoo-blue-deep">XYVOO Hotel</p>
+        )}
         <h1 className="text-4xl font-bold leading-tight text-black">Sign in</h1>
         <motion.p
           className="text-base leading-relaxed text-black"
