@@ -13,6 +13,7 @@ export const ROLE_SECTIONS: RoleSection[] = [
   { role: "Procurement", sections: "Procurement dashboard and supplier settings", canCreateLogin: true },
   { role: "Store / Inventory", sections: "Inventory dashboard and stock settings", canCreateLogin: true },
   { role: "Accounts", sections: "Accounts dashboard and department settings", canCreateLogin: true },
+  { role: "Cashier", sections: "Cashier: settle folios, receipts, shifts and cash-up", canCreateLogin: true },
   { role: "HR Manager", sections: "HR dashboard and team settings", canCreateLogin: true },
   { role: "Owner", sections: "All", canCreateLogin: false },
 ];

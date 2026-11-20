@@ -226,10 +226,12 @@ export async function settleDeposit(
  * bills and as deposits, less cash given back from bills and from deposits.
  */
 export async function expectedCashInFloat(supabase: SupabaseClient, session: { id: string; opening_balance: number | string }) {
-  const [{ data: folioLines }, { data: depositsIn }, { data: depositsOut }] = await Promise.all([
+  const [{ data: folioLines }, { data: depositsIn }, { data: depositsOut }, events] = await Promise.all([
     supabase.schema("hotel").from("folio_transactions").select("kind,amount").eq("cash_float_session_id", session.id).in("kind", ["payment", "refund"]).is("voided_at", null),
     supabase.schema("hotel").from("reservation_deposits").select("amount").eq("cash_float_session_id", session.id),
     supabase.schema("hotel").from("reservation_deposits").select("amount").eq("settle_cash_float_session_id", session.id).eq("status", "refunded"),
+    // Paid-ins, paid-outs and drops during the shift (the Cashier department); absent until its migration has run.
+    supabase.schema("hotel").from("cashier_shift_events").select("kind,amount").eq("shift_id", session.id),
   ]);
   let cash = Number(session.opening_balance) || 0;
   for (const l of folioLines ?? []) {
@@ -238,6 +240,9 @@ export async function expectedCashInFloat(supabase: SupabaseClient, session: { i
   }
   for (const d of depositsIn ?? []) cash += Number(d.amount) || 0;
   for (const d of depositsOut ?? []) cash -= Number(d.amount) || 0;
+  if (!events.error) {
+    for (const e of events.data ?? []) cash += (e.kind === "paid_in" ? 1 : -1) * Math.abs(Number(e.amount) || 0);
+  }
   return roundMoney(cash);
 }
 

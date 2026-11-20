@@ -8,7 +8,7 @@ import { listOpenHousekeepingTasks } from "@/lib/hms/housekeeping-tasks";
  */
 
 export type MyWorkItem = {
-  kind: "housekeeping" | "guest_request";
+  kind: "housekeeping" | "guest_request" | "cashier";
   id: string;
   title: string;
   detail: string;
@@ -67,7 +67,26 @@ export async function listMyWork(service: SupabaseClient, tenantId: string, slug
       href: `/hms/${slug}/frontdesk/guest-services`,
     });
   }
+  items.push(...(await cashierWork(service, tenantId, slug, userId)));
   return items;
+}
+
+/** A cashier's own loose ends: a shift still open, a cash-up sent back. Empty for everyone else, and before the Cashier migration has run. */
+async function cashierWork(service: SupabaseClient, tenantId: string, slug: string, userId: string): Promise<MyWorkItem[]> {
+  const out: MyWorkItem[] = [];
+  try {
+    const [shift, returned] = await Promise.all([
+      service.schema("hotel").from("cash_float_sessions").select("id,opened_at").eq("tenant_id", tenantId).eq("opened_by", userId).is("closed_at", null).maybeSingle(),
+      service.schema("hotel").from("cashier_cashups").select("id,business_date,note").eq("tenant_id", tenantId).eq("cashier_id", userId).eq("status", "returned").limit(10),
+    ]);
+    if (shift.data) out.push({ kind: "cashier", id: shift.data.id as string, title: "Shift still open", detail: "Count the drawer and close it when you finish.", status: "open", priority: null, dueAt: null, href: `/hms/${slug}/cashier/shifts` });
+    for (const c of returned.data ?? []) {
+      out.push({ kind: "cashier", id: c.id as string, title: `Cash-up for ${c.business_date} was returned`, detail: (c.note as string | null) ?? "", status: "returned", priority: "high", dueAt: null, href: `/hms/${slug}/cashier/reconciliation` });
+    }
+  } catch {
+    // Cashier tables not there yet: nothing to show.
+  }
+  return out;
 }
 
 export type PersonWorkload = { userId: string; housekeeping: number; guestRequests: number; actionsLast7Days: number; lastActionAt: string | null };

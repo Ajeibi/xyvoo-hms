@@ -64,6 +64,13 @@ export type HmsSectionKey =
   | "accounts-settings"
   | "maintenance"
   | "maintenance-settings"
+  | "cashier"
+  | "cashier-folios"
+  | "cashier-receipts"
+  | "cashier-shifts"
+  | "cashier-reconciliation"
+  | "cashier-reports"
+  | "cashier-settings"
   | "hr"
   | "hr-settings"
   | "revenue"
@@ -71,6 +78,20 @@ export type HmsSectionKey =
   | "team"
   | "activity"
   | "my-work";
+
+/**
+ * Every Cashier screen is gated by these section keys, never by the role's name, so another department
+ * (Reception, later) can be handed the cashier function by adding them to its allowedSections.
+ */
+export const CASHIER_SECTIONS: HmsSectionKey[] = [
+  "cashier",
+  "cashier-folios",
+  "cashier-receipts",
+  "cashier-shifts",
+  "cashier-reconciliation",
+  "cashier-reports",
+  "cashier-settings",
+];
 
 export type HmsNavIconKey =
   | "dashboard"
@@ -182,6 +203,13 @@ const ADMIN_SECTIONS: HmsSectionKey[] = [
   "accounts-settings",
   "maintenance",
   "maintenance-settings",
+  "cashier",
+  "cashier-folios",
+  "cashier-receipts",
+  "cashier-shifts",
+  "cashier-reconciliation",
+  "cashier-reports",
+  "cashier-settings",
   "hr",
   "hr-settings",
   "revenue",
@@ -447,6 +475,7 @@ export const DEPARTMENT_ROLE_SCOPES: Record<string, DepartmentScopeDefinition> =
       { key: "accounts-exports", icon: "clipboardCheck", label: "Exports", path: `/hms/${slug}/accounts/exports` },
       { key: "accounts-department-pnl", icon: "clipboardCheck", label: "Department P&L", path: `/hms/${slug}/accounts/department-pnl` },
       { key: "accounts-integrations", icon: "clipboardCheck", label: "Integrations", path: `/hms/${slug}/accounts/integrations` },
+      { key: "accounts-cashups", icon: "clipboardCheck", label: "Cashier cash-ups", path: `/hms/${slug}/cashier/reconciliation` },
       { key: "accounts-settings", icon: "settings", label: "Settings", path: `/hms/${slug}/accounts/settings` },
     ],
     allowedSections: [
@@ -473,9 +502,30 @@ export const DEPARTMENT_ROLE_SCOPES: Record<string, DepartmentScopeDefinition> =
       "accounts-department-pnl",
       "accounts-integrations",
       "accounts-settings",
+      // Accounts accepts the cashiers' daily cash-ups; nothing else of the Cashier.
+      "cashier-reconciliation",
       "reports",
       "notifications",
     ],
+  },
+  Cashier: {
+    departmentRole: "Cashier",
+    roleLabel: "Cashier",
+    homeSection: "cashier",
+    settingsSection: "cashier-settings",
+    homePath: (slug) => `/hms/${slug}/cashier`,
+    settingsPath: (slug) => `/hms/${slug}/cashier/settings`,
+    navItems: (slug) => [
+      { key: "cashier-home", icon: "dashboard", label: "Overview", path: `/hms/${slug}/cashier` },
+      { key: "cashier-folios", icon: "accounts", label: "Settle folios", path: `/hms/${slug}/cashier/folios` },
+      { key: "cashier-receipts", icon: "clipboardCheck", label: "Receipts", path: `/hms/${slug}/cashier/receipts` },
+      { key: "cashier-shifts", icon: "arrowLeftRight", label: "Shifts & cash-up", path: `/hms/${slug}/cashier/shifts` },
+      { key: "cashier-reconciliation", icon: "clipboardCheck", label: "Reconciliation", path: `/hms/${slug}/cashier/reconciliation` },
+      { key: "cashier-reports", icon: "revenue", label: "Reports", path: `/hms/${slug}/cashier/reports` },
+      { key: "cashier-notifications", icon: "bell", label: "Notifications", path: `/hms/${slug}/notifications` },
+      { key: "cashier-settings", icon: "settings", label: "Settings", path: `/hms/${slug}/cashier/settings` },
+    ],
+    allowedSections: [...CASHIER_SECTIONS, "notifications"],
   },
   "HR Manager": {
     departmentRole: "HR Manager",
@@ -541,6 +591,12 @@ export function getAdminNavItems(slug: string): HmsNavItem[] {
       label: "Accounts",
       path: `/hms/${slug}/accounts`,
       tourTarget: "sidebar-accounts",
+    },
+    {
+      key: "cashier",
+      icon: "accounts",
+      label: "Cashier",
+      path: `/hms/${slug}/cashier`,
     },
     {
       key: "restaurant-bar",

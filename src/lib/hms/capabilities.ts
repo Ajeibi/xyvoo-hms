@@ -41,6 +41,8 @@ export const DEFAULT_HOD_ONLY: Record<string, HodAction[]> = {
   Procurement: ["rate_change", "delete_record"],
   "Store / Inventory": ["stock_adjust", "delete_record"],
   Accounts: ["void", "refund", "close_day", "delete_record"],
+  // Closing a shift is HOD-only only for someone else's shift: a cashier always closes their own.
+  Cashier: ["void", "refund", "discount_over_limit", "rate_change", "close_shift", "delete_record"],
   "HR Manager": ["delete_record"],
 };
 

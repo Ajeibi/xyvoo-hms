@@ -136,6 +136,13 @@ export default async function SetupWizardPage({ params }: { params: Promise<{ sl
           owner: "Owner/Admin",
           checkKey: "cashier_controls" as const,
         },
+        {
+          title: "Cashier setup",
+          description: "Set the opening float, variance tolerance, cash denominations, active payment methods and receipt numbering for the Cashier department.",
+          href: `/hms/${slug}/cashier/settings`,
+          owner: "Owner/Admin",
+          checkKey: "cashier_setup" as const,
+        },
       ],
     },
     {

@@ -76,6 +76,35 @@ export function unbalancedStays(rows: StayBalance[]): string[] {
   return rows.filter((r) => Math.abs(r.balance) >= 0.01).map((r) => `${r.label} · ${r.balance > 0 ? "owes" : "is owed"} ${Math.abs(r.balance).toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
 }
 
+/**
+ * The Cashier department's day: every shift a Cashier login opened must be closed, and each cashier who worked
+ * must have submitted their cash-up. A hotel with no Cashier logins is never held up by this, and neither is one
+ * whose Cashier migration hasn't run.
+ */
+async function cashierCheck(service: SupabaseClient, tenantId: string, auditDate: string, timeZone: string, dayEnd: string): Promise<AuditCheck> {
+  const ok = (): AuditCheck => ({ key: "cashier_cashups", title: "Cashier shifts and cash-ups", severity: "ok", count: 0, detail: "Every cashier shift is closed and every cash-up is handed in.", items: [] });
+  try {
+    const { data: members, error } = await service.schema("hotel").from("memberships").select("user_id").eq("tenant_id", tenantId).eq("department_role", "Cashier");
+    if (error || !members?.length) return ok();
+    const ids = members.map((m) => m.user_id as string);
+    const { start } = zonedDayBounds(auditDate, timeZone);
+    const [open, shifts, cashups] = await Promise.all([
+      service.schema("hotel").from("cash_float_sessions").select("opened_by,opened_by_name,opened_at").eq("tenant_id", tenantId).is("closed_at", null).in("opened_by", ids).lt("opened_at", dayEnd),
+      service.schema("hotel").from("cash_float_sessions").select("opened_by,opened_by_name").eq("tenant_id", tenantId).not("closed_at", "is", null).in("opened_by", ids).gte("opened_at", start).lt("opened_at", dayEnd),
+      service.schema("hotel").from("cashier_cashups").select("cashier_id").eq("tenant_id", tenantId).eq("business_date", auditDate).in("status", ["submitted", "accepted"]),
+    ]);
+    if (open.error || shifts.error || cashups.error) return ok();
+    const done = new Set((cashups.data ?? []).map((c) => c.cashier_id as string));
+    const rows = (open.data ?? []).map((s) => `${(s.opened_by_name as string | null) ?? "A cashier"} still has a shift open (opened ${String(s.opened_at).slice(0, 16).replace("T", " ")})`);
+    const missing = new Map<string, string>();
+    for (const s of shifts.data ?? []) if (!done.has(s.opened_by as string)) missing.set(s.opened_by as string, (s.opened_by_name as string | null) ?? "A cashier");
+    for (const name of missing.values()) rows.push(`${name} hasn't submitted a cash-up`);
+    return build("cashier_cashups", "Cashier shifts and cash-ups", rows, "blocker", "Cashiers must close their shifts and hand in their daily cash-up before the day is closed.", "Every cashier shift is closed and every cash-up is handed in.", "cashier/reconciliation");
+  } catch {
+    return ok();
+  }
+}
+
 export type AuditChecksResult = {
   date: string;
   businessDate: string;
@@ -167,6 +196,8 @@ export async function runAuditChecks(service: SupabaseClient, tenantId: string, 
       "frontdesk/folio",
     ),
   );
+
+  checks.push(await cashierCheck(service, tenantId, auditDate, info.timeZone, end));
 
   checks.push(
     build(

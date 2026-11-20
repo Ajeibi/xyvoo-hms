@@ -114,7 +114,7 @@ export function summariseNightAudit(
     if (line.kind === "refund") {
       // Money handed back at the desk: out of the till or reversed on the card machine.
       if (line.method === "cash") folioPaymentsCash -= amount;
-      else if (line.method === "card" || line.method === "pos") folioPaymentsCard -= amount;
+      else if (line.method === "card" || line.method === "pos" || line.method === "transfer") folioPaymentsCard -= amount;
       else unmatchedPaymentTotal -= amount;
     } else if (line.kind === "charge" || line.kind === "discount") {
       const sign = line.kind === "charge" ? 1 : -1;
@@ -140,7 +140,8 @@ export function summariseNightAudit(
       else folioUnclassifiedRevenue += sign * amount;
     } else if (line.kind === "payment") {
       if (line.method === "cash") folioPaymentsCash += amount;
-      else if (line.method === "card" || line.method === "pos") folioPaymentsCard += amount;
+      // A bank transfer clears through the same Card & POS Clearing account until Accounts matches it to the bank.
+      else if (line.method === "card" || line.method === "pos" || line.method === "transfer") folioPaymentsCard += amount;
       else if (line.method === "direct_bill" || line.method === "split") folioPaymentsCityLedger += amount;
       else if (line.method === "deposit") folioPaymentsDeposit += amount;
       else unmatchedPaymentTotal += amount;

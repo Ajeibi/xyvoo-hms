@@ -58,6 +58,10 @@ const TYPE_GROUP: Record<string, AlertGroup> = {
   commission_due: "money",
   customer_invoice_payment_recorded: "money",
   vendor_bill_payment_recorded: "money",
+  cashier_variance_flagged: "money",
+  cashier_shift_left_open: "money",
+  cashier_approval_needed: "money",
+  cashier_cashup_review: "money",
 
   low_stock: "stock",
 
@@ -85,9 +89,17 @@ const GROUP_PAGE: Record<AlertGroup, string> = {
   other: "notifications",
 };
 
+/** Alert types that open a page of their own instead of their group's main screen. */
+const TYPE_PAGE: Record<string, string> = {
+  cashier_variance_flagged: "cashier/shifts",
+  cashier_shift_left_open: "cashier/shifts",
+  cashier_approval_needed: "cashier",
+  cashier_cashup_review: "cashier/reconciliation",
+};
+
 /** The page an alert opens: its module's main screen. */
 export function alertPath(slug: string, type: string) {
-  return `/hms/${slug}/${GROUP_PAGE[alertGroupForType(type)]}`;
+  return `/hms/${slug}/${TYPE_PAGE[type] ?? GROUP_PAGE[alertGroupForType(type)]}`;
 }
 
 /**
@@ -103,6 +115,7 @@ const ROLE_GROUPS: Record<string, AlertGroup[]> = {
   Procurement: ["purchasing", "stock"],
   "Store / Inventory": ["stock", "purchasing"],
   Accounts: ["money", "purchasing"],
+  Cashier: ["money"],
   "HR Manager": ["other"],
 };
 

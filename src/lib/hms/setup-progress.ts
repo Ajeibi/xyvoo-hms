@@ -8,6 +8,7 @@ export type SetupProgressKey =
   | "staff_access"
   | "chart_of_accounts"
   | "cashier_controls"
+  | "cashier_setup"
   | "fb_setup"
   | "inventory_setup";
 
@@ -29,7 +30,7 @@ export async function getSetupProgress(
   tenant: Pick<HotelTenantBySlugRow, "display_name" | "name" | "floor_plan" | "room_types">,
 ): Promise<SetupProgress> {
 
-  const [{ count: membershipCount }, { count: coaCount }, { count: fbCount }, { count: inventoryCount }, { data: folioSettings }] =
+  const [{ count: membershipCount }, { count: coaCount }, { count: fbCount }, { count: inventoryCount }, { data: folioSettings }, cashierSettings] =
     await Promise.all([
       service.schema("hotel").from("memberships").select("id", { count: "exact", head: true }).eq("tenant_id", tenantId),
       service.schema("hotel").from("chart_of_accounts").select("id", { count: "exact", head: true }).eq("tenant_id", tenantId),
@@ -42,6 +43,8 @@ export async function getSetupProgress(
       // The HMS records cash and card-machine payments; it never takes them. Cashier control is
       // the manager PIN that guards voids, discounts and overrides.
       service.schema("hotel").from("tenant_folio_settings").select("manager_pin_hash").eq("tenant_id", tenantId).maybeSingle(),
+      // The Cashier setup is done once its settings have been saved (the table comes with a migration).
+      service.schema("hotel").from("cashier_settings").select("configured_at").eq("tenant_id", tenantId).maybeSingle(),
     ]);
 
   return {
@@ -51,6 +54,7 @@ export async function getSetupProgress(
     staff_access: (membershipCount ?? 0) > 1,
     chart_of_accounts: (coaCount ?? 0) > 0,
     cashier_controls: Boolean(folioSettings?.manager_pin_hash),
+    cashier_setup: Boolean(cashierSettings.data?.configured_at),
     fb_setup: (fbCount ?? 0) > 0,
     inventory_setup: (inventoryCount ?? 0) > 0,
   };

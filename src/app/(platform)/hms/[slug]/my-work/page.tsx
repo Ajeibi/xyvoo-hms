@@ -37,7 +37,7 @@ export default async function MyWorkPage({ params }: { params: Promise<{ slug: s
                   <div className="min-w-0">
                     <p className="truncate text-sm font-semibold text-slate-900">{item.title}</p>
                     <p className="text-xs text-slate-600">
-                      {item.kind === "housekeeping" ? "Housekeeping" : "Guest request"}
+                      {item.kind === "housekeeping" ? "Housekeeping" : item.kind === "cashier" ? "Cashier" : "Guest request"}
                       {item.detail ? ` · ${item.detail}` : ""} · {label(item.status)}
                       {item.priority && item.priority !== "normal" ? ` · ${label(item.priority)} priority` : ""}
                       {item.dueAt ? ` · due ${new Date(item.dueAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : ""}
