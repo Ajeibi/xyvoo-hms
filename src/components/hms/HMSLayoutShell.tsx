@@ -48,6 +48,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { OfflineStatusChip } from "@/components/hms/pwa/offline/OfflineStatusChip";
 import { HmsNotificationsBell } from "@/components/hms/header/HmsNotificationsBell";
 import { HmsQuickActionsMenu } from "@/components/hms/header/HmsQuickActionsMenu";
 import { HMS_MEANING, NAV_ICON_MEANING } from "@/components/hms/meaning";
@@ -481,6 +482,7 @@ export default function HMSLayoutShell({
 
             <div className="flex shrink-0 items-center gap-1 sm:gap-4">
               <form id={logoutFormId} action="/auth/logout" method="post" hidden />
+              <OfflineStatusChip />
               <PlaceSwitcher places={places} current={{ kind: "hotel", slug }} />
 
               {showFrontDeskCta ? (

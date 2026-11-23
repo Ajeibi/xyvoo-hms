@@ -12,6 +12,7 @@ import { listSwitchablePeople } from "@/lib/hms/session-switch";
 import { AppDepartmentLock, type LockApps } from "@/components/hms/pwa/AppDepartmentLock";
 import { HMS_APPS, appForDepartmentRole } from "@/lib/hms/pwa/apps";
 import { appIconPath } from "@/lib/hms/pwa/manifest";
+import { OfflineProvider } from "@/components/hms/pwa/offline/OfflineProvider";
 import { CardBlockSkeleton, PageHeaderSkeleton } from "@/components/hms/PageSkeletons";
 
 export async function generateMetadata({
@@ -110,7 +111,10 @@ export default async function HmsSlugLayout({
     HMS_APPS.map((a) => [a.id, { name: a.name, shortName: a.shortName, themeColor: a.themeColor, backgroundColor: a.backgroundColor, iconSrc: appIconPath(a, "icon-192") }]),
   );
 
+  const offlineApp = appForDepartmentRole(access.canAccessAllDepartments ? null : access.departmentRole)?.id ?? "manager";
+
   return (
+    <OfflineProvider slug={slug} userId={access.userId} app={offlineApp} showTools={access.isOwnerOrAdmin}>
     <AppDepartmentLock apps={lockApps} userAppId={appForDepartmentRole(access.departmentRole)?.id ?? null} allDepartments={access.canAccessAllDepartments}>
     <HMSLayoutShell
       slug={slug}
@@ -143,5 +147,6 @@ export default async function HmsSlugLayout({
       </Suspense>
     </HMSLayoutShell>
     </AppDepartmentLock>
+    </OfflineProvider>
   );
 }

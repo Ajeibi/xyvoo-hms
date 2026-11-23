@@ -30,7 +30,7 @@ const CHANNELS: { key: Channel; label: string }[] = [
   { key: "push", label: "Push" },
 ];
 
-const SW_URL = "/hms-alerts-sw.js";
+const SW_URL = "/hms-alerts-sw.js"; // the one HMS worker (also registered by the app shell)
 const SW_SCOPE = "/hms/";
 const input = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500";
 const check = "h-5 w-5 rounded border-slate-300 text-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500";

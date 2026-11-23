@@ -1,0 +1,37 @@
+import { NextResponse } from "next/server";
+import { getSessionUser } from "@/lib/supabase/auth-server";
+import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getHotelTenantBySlug } from "@/lib/hms/data";
+import { resolveEffectiveUser } from "@/lib/hms/active-person";
+import { readHotelMembership } from "@/lib/hms/membership-role";
+import { HMS_APP_VERSION } from "@/lib/hms/pwa/offline/constants";
+
+/*
+ * The app's small check-in with the server, made whenever it is online:
+ *   minVersion  the oldest app build the server still accepts (raise HMS_APP_MIN_VERSION on a breaking release)
+ *   serverTime  the server's clock, so the device can tell its own is wrong
+ *   session     "ok", "suspended" (the app empties the device's saved data) or "none" (signed out / not a member)
+ * Never cached, and says nothing about the hotel beyond that.
+ */
+export async function GET(req: Request) {
+  const slug = new URL(req.url).searchParams.get("slug") ?? "";
+  const configured = Number(process.env.HMS_APP_MIN_VERSION);
+  const minVersion = Number.isFinite(configured) && configured > 0 ? configured : 1;
+  const base = { minVersion, currentVersion: HMS_APP_VERSION, serverTime: Date.now() };
+  const headers = { "Cache-Control": "no-store" };
+
+  const user = await getSessionUser();
+  const tenant = user && /^[a-z0-9-]{1,80}$/i.test(slug) ? await getHotelTenantBySlug(slug) : null;
+  if (!user || !tenant) return NextResponse.json({ ...base, session: "none" }, { headers });
+
+  const service = createServerSupabaseClient();
+  const effective = await resolveEffectiveUser(tenant.id, user.id);
+  const [own, acting] = await Promise.all([
+    readHotelMembership(service, tenant.id, user.id),
+    effective.userId === user.id ? null : readHotelMembership(service, tenant.id, effective.userId),
+  ]);
+  const members = effective.userId === user.id ? [own] : [own, acting];
+  if (members.some((m) => !m)) return NextResponse.json({ ...base, session: "none" }, { headers });
+  if (members.some((m) => m && m.status === "suspended")) return NextResponse.json({ ...base, session: "suspended" }, { headers });
+  return NextResponse.json({ ...base, session: "ok" }, { headers });
+}
