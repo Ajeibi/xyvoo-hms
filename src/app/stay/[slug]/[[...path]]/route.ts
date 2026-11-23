@@ -8,6 +8,7 @@ import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { HOTEL_PREVIEW_COOKIE, HOTEL_SITE_HOST_HEADER, isHotelTemplateId } from "@/lib/hms/site/constants";
 import { LIVE_RATES_SCRIPT, withHotelBooking, withHotelCurrency } from "@/lib/hms/site/live-rates";
 import { normalizePricingSetup } from "@/lib/hms/room-pricing";
+import { loadHotelPublicInfo, personalizeHotelPage } from "@/lib/hms/site/personalize";
 import { renderHotelPage, robotsTxt, sitemapXml } from "@/lib/hms/site/render";
 import { getHotelSite } from "@/lib/hms/site/site";
 import { storefrontUrl } from "@/lib/store/subdomain";
@@ -84,6 +85,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
   } catch {
     return notFound();
   }
+
+  const info = await loadHotelPublicInfo(tenant, site.reservationsEmail);
+  html = personalizeHotelPage(html, site.templateId, info, file, new URL(request.url).searchParams.get("room"));
 
   const body = renderHotelPage(html, { templateId: site.templateId, hotelSlug: slug, canonicalUrl: `${baseUrl}${file === "index.html" ? "/" : `/${file}`}`, live, ownScript: true });
   return new NextResponse(body, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": cacheControl } });

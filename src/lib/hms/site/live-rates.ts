@@ -131,8 +131,10 @@ export const LIVE_RATES_SCRIPT = String.raw`
       });
     }
 
+    var firstRender = true;
     function renderRooms() {
-      var keep = roomSel.value;
+      var keep = firstRender ? (new URLSearchParams(window.location.search).get("room") || roomSel.value) : roomSel.value;
+      firstRender = false;
       roomSel.innerHTML = "";
       data.roomTypes.forEach(function (t) {
         var base = cheapest(t);

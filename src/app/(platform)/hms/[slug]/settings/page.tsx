@@ -13,6 +13,7 @@ import { HOD_ACTIONS, loadHodOverrides, resolveHodOnly } from "@/lib/hms/capabil
 import { CREATABLE_DEPARTMENT_ROLES } from "@/lib/hms/role-sections";
 import { SmartLockSettingsCard } from "@/components/hms/settings/SmartLockSettingsCard";
 import { WebsiteSettingsCard } from "@/components/hms/settings/WebsiteSettingsCard";
+import { WebsitePhotosCard } from "@/components/hms/settings/WebsitePhotosCard";
 import { loadWebsiteState } from "@/lib/hms/site/state";
 import HotelBrandingSetup from "@/components/hms/HotelBrandingSetup";
 import { HotelGroupCard } from "@/components/hms/groups/HotelGroupCard";
@@ -32,6 +33,7 @@ import { supabaseChargeStore } from "@/lib/hms/billing/store";
 import { toPublicCharge } from "@/lib/hms/billing/types";
 import { GuestServiceCategoriesManager } from "@/components/hms/settings/GuestServiceCategoriesManager";
 import { SettingsGroupHeader } from "@/components/hms/settings/SettingsSectionInfo";
+import { SettingsSectionDrawer } from "@/components/hms/settings/SettingsSectionDrawer";
 import { SettingsDepartmentPointer } from "@/components/hms/settings/SettingsDepartmentPointer";
 import { getHotelRoleAccess } from "@/lib/hms/access";
 import { listGuestServiceCategories } from "@/lib/hms/guest-service-categories";
@@ -161,21 +163,13 @@ export default async function SettingsPage({ params }: { params: Promise<{ slug:
             }
           />
 
-          <nav aria-label="Settings sections" className="flex flex-wrap gap-2">
-            {SETTINGS_GROUPS.map((group) => {
-              const tone = HMS_MEANING[group.meaning];
-              return (
-                <a
-                  key={group.id}
-                  href={`#${group.id}`}
-                  className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-sm font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-                >
-                  <span aria-hidden className={`h-2 w-2 rounded-full ${tone.dot}`} />
-                  {group.label}
-                </a>
-              );
-            })}
-          </nav>
+          <SettingsSectionDrawer
+            items={SETTINGS_GROUPS.filter((g) => g.id !== "website-setup-section" || websiteState).map((g) => ({
+              id: g.id,
+              label: g.label,
+              dot: HMS_MEANING[g.meaning].dot,
+            }))}
+          />
 
           <div className="space-y-10">
           <section id="general-setup" aria-labelledby="general-setup-title" className="scroll-mt-24 space-y-4">
@@ -233,6 +227,7 @@ export default async function SettingsPage({ params }: { params: Promise<{ slug:
                 info="Booking requests from your website are emailed to your reservations address and kept for the front desk. Nothing is reserved and no payment is taken online."
               />
               <WebsiteSettingsCard slug={slug} initial={websiteState} />
+              <WebsitePhotosCard slug={slug} />
             </section>
           ) : null}
 

@@ -1,0 +1,274 @@
+import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { normalizePricingSetup, normalizeRoomTypes } from "@/lib/hms/room-pricing";
+import { listSitePhotos } from "./photos";
+
+/**
+ * The templates are static HTML full of sample text (a demo hotel's name, phone number, rooms and
+ * prices). A hotel's site serves them with that text swapped for the hotel's own details: its name,
+ * contact details and the room types and rates set up in the HMS. Anything the hotel has not filled
+ * in is left out rather than shown as a sample.
+ */
+
+export type HotelPublicInfo = {
+  name: string;
+  logoUrl: string | null;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  city: string | null;
+  country: string | null;
+  currency: string;
+  rooms: { id: string; name: string; maxOccupancy: number; baseRate: number; boardBasis: string; count: number }[];
+  /** Photo URLs the hotel uploaded (Website photos in settings). */
+  photos: { hero: string | null; gallery: string[]; rooms: Record<string, string[]> };
+};
+
+const MEDIA = /<(div|span) class="media(?: [^"]*)?"[^>]*>(?:(?!<\/\1>)[\s\S])*?<\/\1>/g;
+
+/** Puts a photo into a template's .media placeholder (the template's own CSS fills it edge to edge). */
+function withPhoto(media: string, url: string, alt: string, extra = "") {
+  const open = /^<(div|span) [^>]*>/.exec(media)?.[0] ?? "";
+  const tag = media.startsWith("<span") ? "span" : "div";
+  return `${open}<img src="${esc(url)}" alt="${esc(alt)}" loading="lazy" decoding="async"${extra}></${tag}>`;
+}
+
+/** The sample hotel name each template was built with. */
+const TEMPLATE_BRAND: Record<string, string> = { aldwin: "The Aldwin", "coral-tide": "Coral Tide", fernhollow: "Fernhollow" };
+
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+export async function loadHotelPublicInfo(
+  tenant: { id: string; name: string | null; display_name: string | null; logo_url?: string | null; room_types: unknown; pricing_setup: unknown },
+  reservationsEmail: string | null,
+): Promise<HotelPublicInfo> {
+  let profile: { address: string | null; city: string | null; country: string | null; contact_phone: string | null } | null = null;
+  try {
+    const { data } = await createServerSupabaseClient().schema("hotel").from("profiles").select("address, city, country, contact_phone").eq("tenant_id", tenant.id).limit(1).maybeSingle();
+    profile = data;
+  } catch {
+    profile = null;
+  }
+  const clean = (v: string | null | undefined) => (v && v.trim() ? v.trim() : null);
+  const roomTypes = normalizeRoomTypes(tenant.room_types);
+  const sitePhotos = await listSitePhotos(tenant.id, roomTypes.map((r) => r.id)).catch(() => null);
+  return {
+    photos: {
+      hero: sitePhotos?.hero[0]?.url ?? null,
+      gallery: (sitePhotos?.gallery ?? []).map((p) => p.url),
+      rooms: Object.fromEntries(Object.entries(sitePhotos?.rooms ?? {}).map(([id, list]) => [id, list.map((p) => p.url)])),
+    },
+    name: clean(tenant.display_name) || clean(tenant.name) || "Our hotel",
+    logoUrl: /^https?:\/\//i.test(tenant.logo_url || "") ? (tenant.logo_url as string) : null,
+    phone: clean(profile?.contact_phone),
+    email: clean(reservationsEmail),
+    address: clean(profile?.address),
+    city: clean(profile?.city),
+    country: clean(profile?.country),
+    currency: normalizePricingSetup(tenant.pricing_setup).currency,
+    rooms: roomTypes.map((r) => ({ id: r.id, name: r.name, maxOccupancy: r.maxOccupancy, baseRate: r.baseRate, boardBasis: r.boardBasis, count: r.rooms })),
+  };
+}
+
+function money(amount: number, currency: string) {
+  try {
+    return new Intl.NumberFormat("en-GB", { style: "currency", currency: /^[A-Z]{3}$/.test(currency) ? currency : "NGN", maximumFractionDigits: 0 }).format(amount);
+  } catch {
+    return String(Math.round(amount));
+  }
+}
+
+/** Removes the <p> or <li> that holds a placeholder the hotel has no value for. */
+function dropBlockWith(html: string, token: string) {
+  const t = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // The contact page's "detail" rows are a div holding a div.
+  html = html.replace(new RegExp(`<div class="detail">(?:(?!<div class="detail">)[\\s\\S])*?${t}[\\s\\S]*?</div></div>\\s*`, "g"), "");
+  return html.replace(new RegExp(`<(p|li)\\b[^>]*>(?:(?!</\\1>)[\\s\\S])*?${t}(?:(?!</\\1>)[\\s\\S])*?</\\1>`, "g"), "");
+}
+
+function roomCard(card: string, room: HotelPublicInfo["rooms"][number], info: HotelPublicInfo, tone: number) {
+  const currency = info.currency;
+  let out = card;
+  const name = esc(room.name);
+  const cover = info.photos.rooms[room.id]?.[0];
+  if (cover) out = out.replace(MEDIA, (m) => withPhoto(m, cover, room.name));
+  out = out.replace(/<span class="tag">[^<]*<\/span>/g, "");
+  out = out.replace(/(class="room-card-h__title"><a href=")[^"]*(">)[^<]*(<\/a>)/, `$1room.html?room=${encodeURIComponent(room.id)}$2${name}$3`);
+  out = out.replace(/(<span class="media__label">)[^<]*(<\/span>)/, `$1${name}$2`);
+  out = out.replace(/tone-\d/, `tone-${tone}`);
+  // Only what the HMS knows: how many it sleeps. Bed type and size are the sample's.
+  out = out.replace(/<li>(?:(?!<\/li>)[\s\S])*?icons\.svg#(?:bed|ruler)(?:(?!<\/li>)[\s\S])*?<\/li>\s*/g, "");
+  out = out.replace(/Sleeps \d+/, `Sleeps ${room.maxOccupancy}`);
+  out = out.replace(/(<p class="room-card-h__summary">)[^<]*(<\/p>)/, `$1${esc(room.boardBasis)}. Sleeps up to ${room.maxOccupancy} ${room.maxOccupancy === 1 ? "guest" : "guests"}.$2`);
+  if (room.baseRate > 0) out = out.replace(/(<p class="room-price">From <strong>)[^<]*(<\/strong>)/, `$1${esc(money(room.baseRate, currency))}$2`);
+  else out = out.replace(/<p class="room-price">[\s\S]*?<\/p>\s*/, "");
+  out = out.replace(/(<a class="btn[^"]*" href=")[^"]*(" data-carry-stay>Book<span class="visually-hidden"> )[^<]*(<\/span>)/, `$1book.html?room=${encodeURIComponent(room.id)}$2${name}$3`);
+  out = out.replace(/(<a class="link-arrow" href=")[^"]*(">Details<span class="visually-hidden"> of )[^<]*(<\/span>)/, `$1room.html?room=${encodeURIComponent(room.id)}$2${name}$3`);
+  return out;
+}
+
+/** The single-room page, filled from the room type named in ?room= (the first room type when it is missing or unknown). */
+function personalizeRoomPage(html: string, info: HotelPublicInfo, roomId: string | null) {
+  const room = info.rooms.find((r) => r.id === roomId) ?? info.rooms[0];
+  if (!room) return html;
+  const name = esc(room.name);
+  const guests = `${room.maxOccupancy} ${room.maxOccupancy === 1 ? "guest" : "guests"}`;
+  let out = html;
+
+  const description = `${name} at {HOTEL}: ${esc(room.boardBasis)}, for up to ${guests}. Book direct.`;
+  out = out.replace(/(<title>)[^<]*(<\/title>)/, `$1${name} | {HOTEL}$2`);
+  out = out.replace(/(<meta (?:name="description"|property="og:description") content=")[^"]*(")/g, `$1${description}$2`);
+  out = out.replace(/(<meta property="og:title" content=")[^"]*(")/, `$1${name} | {HOTEL}$2`);
+  out = out.replace(/(<span aria-current="page">)[^<]*(<\/span>)/, `$1${name}$2`);
+  out = out.replace(/(<ul class="thumbs" aria-label=")[^"]*( photos">)/, `$1${name}$2`);
+  out = out.replace(/(<div class="pdp__head">\s*)<p class="eyebrow">[^<]*<\/p>\s*/, "$1");
+  out = out.replace(/(<h1 class="h-page">)[^<]*(<\/h1>)/, `$1${name}$2`);
+  out = out.replace(/<ul class="room-facts">[\s\S]*?<\/ul>/, (facts) => facts.replace(/<li>(?:(?!<\/li>)[\s\S])*?icons\.svg#(?:bed|ruler)(?:(?!<\/li>)[\s\S])*?<\/li>\s*/g, ""));
+  out = out.replace(/Sleeps \d+/, `Sleeps ${room.maxOccupancy}`);
+  out =
+    room.baseRate > 0
+      ? out.replace(/(<p class="pdp__price">)[^<]*(<small>)[^<]*(<\/small>)/, `$1From ${esc(money(room.baseRate, info.currency))} $2a night, taxes shown when you choose dates$3`)
+      : out.replace(/<p class="pdp__price">[\s\S]*?<\/p>\s*/, "");
+  out = out.replace(/(<div class="pdp__info">[\s\S]*?<p class="body-copy">)[^<]*(<\/p>)/, `$1${esc(room.boardBasis)}. Sleeps up to ${guests}.$2`);
+  out = out.replace(/(<input type="hidden" name="room" value=")[^"]*(")/, `$1${esc(room.id)}$2`);
+
+  // What the HMS does not hold (amenities, size, view) is not claimed.
+  out = out.replace(/<section aria-labelledby="amenities-title">[\s\S]*?<\/section>\s*/, "");
+  out = out.replace(/(<summary>About the room[\s\S]*?<div class="accordion__body">)[\s\S]*?(<\/div>)/, `$1<p>${name}: ${esc(room.boardBasis)}, for up to ${guests}.</p>$2`);
+  out = out.replace(/(<summary>What's included[\s\S]*?<div class="accordion__body">)[\s\S]*?(<\/div>)/, `$1<ul><li>${esc(room.boardBasis)}</li></ul>$2`);
+  out = out.replace(/(<summary>Policies[\s\S]*?<div class="accordion__body">)[\s\S]*?(<\/div>)/, `$1<p>The cancellation terms and any deposit for your dates are shown before you book. <a href="terms.html">Booking terms</a></p>$2`);
+
+  // This room's photos: the big picture and the thumbnails (clicking one shows it in the big picture).
+  const shots = info.photos.rooms[room.id] ?? [];
+  if (shots.length > 0) {
+    out = out.replace(/<div class="media gallery-main[^"]*"[^>]*>[\s\S]*?<\/div>/, (m) => withPhoto(m, shots[0], room.name, ' fetchpriority="high" data-gallery-img'));
+    if (shots.length === 1) {
+      out = out.replace(/<ul class="thumbs"[\s\S]*?<\/ul>\s*/, "");
+    } else {
+      let i = 0;
+      out = out.replace(/<ul class="thumbs"[^>]*>[\s\S]*?<\/ul>/, (list) =>
+        list.replace(/<li><button class="thumb"([^>]*)>(<span class="media[^>]*>[^]*?<\/span>)<\/button><\/li>\s*/g, (_m, attrs: string, media: string) => {
+          const url = shots[i++];
+          return url ? `<li><button class="thumb"${attrs} data-photo="${esc(url)}">${withPhoto(media, url, "")}</button></li>\n            ` : "";
+        }),
+      );
+      out = out.replace("</body>", `<script>document.querySelectorAll("[data-photo]").forEach(function(b){b.addEventListener("click",function(){var i=document.querySelector("[data-gallery-img]");if(i)i.src=b.getAttribute("data-photo")})})</script></body>`);
+    }
+  }
+
+  // Other rooms: the hotel's other room types.
+  const others = info.rooms.filter((r) => r.id !== room.id).slice(0, 3);
+  const first = /<li>\s*(<article class="room-card-h">[\s\S]*?<\/article>)\s*<\/li>/.exec(out);
+  if (!first) return out;
+  if (others.length === 0) return out.replace(/<section class="section section--tight-top" aria-labelledby="other-title">[\s\S]*?<\/section>\s*/, "");
+  const cards = others.map((r, i) => `<li>${roomCard(first[1], r, info, (i % 4) + 2)}</li>`).join("\n          ");
+  let done = false;
+  return out.replace(/<li>\s*<article class="room-card-h">[\s\S]*?<\/article>\s*<\/li>/g, () => (done ? "" : ((done = true), cards)));
+}
+
+export function personalizeHotelPage(html: string, templateId: string, info: HotelPublicInfo, file: string, roomId: string | null = null): string {
+  let out = file === "room.html" ? personalizeRoomPage(html, info, roomId) : html;
+
+  out = out.split("{HOTEL}").join(esc(info.name));
+
+  // "You're viewing a template" banner.
+  out = out.replace(/<div class="preview-notice"[\s\S]*?<\/div>\s*/, "");
+
+  // The hotel's logo in place of the template's icon, and as the tab icon and share image.
+  if (info.logoUrl) {
+    const src = esc(info.logoUrl);
+    out = out.replace(/<svg class="logo__icon"[^>]*>[\s\S]*?<\/svg>/g, `<img class="logo__icon" src="${src}" alt="" style="height:2.5rem;width:auto;max-width:6rem;object-fit:contain">`);
+    out = out.replace(/<link rel="icon"[^>]*>/, `<link rel="icon" href="${src}">`);
+    out = out.replace(/(<meta property="og:image" content=")[^"]*(")/, `$1${src}$2`);
+  }
+  // Sample descriptions in the page head.
+  if (file !== "room.html") {
+    const description = `Book direct with ${esc(info.name)}: live rooms and prices, and nothing to pay online.`;
+    out = out.replace(/(<meta (?:name="description"|property="og:description") content=")[^"]*(")/g, `$1${description}$2`);
+    out = out.replace(/(<title>)[^<]*\|[^<]*(<\/title>)/, `$1${esc(info.name)}$2`);
+    out = out.replace(/(<meta property="og:title" content=")[^"]*(")/, `$1${esc(info.name)}$2`);
+  }
+
+  // The header's Rooms menu links to one sample room.
+  if (info.rooms[0]) {
+    const r0 = info.rooms[0];
+    out = out.replace(/(<ul class="subnav" id="sub-rooms">[\s\S]*?)<li><a href="room\.html"[^>]*>[^<]*<\/a><\/li>/, `$1<li><a href="room.html?room=${encodeURIComponent(r0.id)}">${esc(r0.name)}</a></li>`);
+  }
+
+  const brand = TEMPLATE_BRAND[templateId];
+  if (brand) out = out.split(brand).join(esc(info.name));
+
+  // Contact details.
+  if (info.phone) {
+    const digits = info.phone.replace(/[^\d+]/g, "");
+    out = out.replace(/href="tel:[^"]*"/g, `href="tel:${esc(digits)}"`).split("[Phone number]").join(esc(info.phone));
+  } else {
+    out = dropBlockWith(out, "[Phone number]");
+  }
+  if (info.email) {
+    out = out.replace(/href="mailto:[^"]*"/g, `href="mailto:${esc(info.email)}"`).split("[Email address]").join(esc(info.email));
+  } else {
+    out = dropBlockWith(out, "[Email address]");
+  }
+  out = out.replace(/\[Street address\](<br>)?\s*\[Town\](?:,\s*)?\[Postcode\]/g, () => {
+    const place = [info.city, info.country].filter(Boolean).map((p) => esc(p as string)).join(", ");
+    return [info.address ? esc(info.address) : "", place].filter(Boolean).join("<br>") || "Contact the hotel for directions";
+  });
+  // Getting-here directions are the sample's; the HMS holds none.
+  out = out.replace(/<section class="section section--tight-top" id="getting-here"[\s\S]*?<\/section>\s*/, "");
+
+  // Rooms: the hotel's own room types, from its first card as the pattern.
+  if (info.rooms.length > 0 && (file === "index.html" || file === "rooms.html")) {
+    const limit = file === "index.html" ? 3 : info.rooms.length;
+    const item = /<li>\s*(<article class="room-card-h">[\s\S]*?<\/article>)\s*<\/li>/g;
+    const first = item.exec(out);
+    if (first) {
+      const pattern = first[1];
+      const rooms = info.rooms.slice(0, limit);
+      const cards = rooms.map((r, i) => `<li>${roomCard(pattern, r, info, (i % 4) + 2)}</li>`).join("\n          ");
+      let done = false;
+      // The first list gets every card, any further sample card goes.
+      out = out.replace(/<li>\s*<article class="room-card-h">[\s\S]*?<\/article>\s*<\/li>/g, () => {
+        if (done) return "";
+        done = true;
+        return cards;
+      });
+    }
+    // The "browse by type" tiles on the home page.
+    out = out.replace(/(<ul class="room-tiles">)[\s\S]*?(<\/ul>)/, (_m, open: string, close: string) => {
+      const tiles = info.rooms
+        .slice(0, 5)
+        .map((r, i) => `<li><a class="room-tile" href="rooms.html"><span class="media tone-${(i % 4) + 2} room-tile__media" aria-hidden="true">${info.photos.rooms[r.id]?.[0] ? `<img src="${esc(info.photos.rooms[r.id][0])}" alt="" loading="lazy" decoding="async">` : ""}</span><span class="room-tile__label"><strong>${esc(r.name)}</strong><span>${r.count} ${r.count === 1 ? "room" : "rooms"}</span></span></a></li>`)
+        .join("\n          ");
+      return `${open}${tiles}${close}`;
+    });
+  }
+
+  // The main photo, then the gallery photos in the other picture spots (restaurant, lobby and so on).
+  let hero = info.photos.hero;
+  let heroPlaced = false;
+  out = out.replace(MEDIA, (m) => {
+    if (hero && /class="media [^"]*hero[^"]*__media/.test(m)) {
+      const photo = hero;
+      hero = null;
+      heroPlaced = true;
+      return withPhoto(m, photo, info.name, ' fetchpriority="high"');
+    }
+    return m;
+  });
+  // The templates' heroes are plain colour under dark text; over a photo the words need a dark scrim and light type.
+  if (heroPlaced) {
+    out = out.replace(
+      "</head>",
+      `<style>[class*="hero-"][class*="__media"]::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgba(0,0,0,.62),rgba(0,0,0,.28))}[class*="hero-"][class*="__content"] :is(h1,.eyebrow,.lead){color:#fff!important}</style>\n</head>`,
+    );
+  }
+  if (info.photos.gallery.length > 0 && file !== "room.html") {
+    let n = 0;
+    out = out.replace(MEDIA, (m) => {
+      if (m.includes("<img") && !m.includes("<!--")) return m;
+      if (/room-card-h__media|room-tile__media|hero[^"]*__media/.test(m)) return m;
+      return withPhoto(m, info.photos.gallery[n++ % info.photos.gallery.length], info.name);
+    });
+  }
+  return out;
+}
