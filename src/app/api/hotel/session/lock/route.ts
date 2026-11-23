@@ -19,7 +19,7 @@ export async function POST(req: Request) {
 
     const people = await listSwitchablePeople(createServerSupabaseClient(), tenant.id, user.id);
     if (people.length === 0) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    if (!people.some((p) => p.hasPin && !p.pinLocked)) {
+    if (!people.some((p) => p.userId === user.id && p.hasPin && !p.pinLocked)) {
       return NextResponse.json({ error: "Set a PIN first (account menu, My PIN), so you can unlock the screen again." }, { status: 400 });
     }
     await setActiveState(tenant.id, user.id, null);

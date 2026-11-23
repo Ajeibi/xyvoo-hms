@@ -75,6 +75,8 @@ type HMSLayoutShellProps = {
   locked?: boolean;
   /** People who can take the keys on this screen. */
   lockPeople?: LockPerson[];
+  /** The login this screen is signed in with; the lock screen asks for this person's PIN only. */
+  lockUserId?: string;
   /** Lock after this many idle minutes; 0 = never. */
   idleLockMinutes?: number;
 };
@@ -129,6 +131,7 @@ export default function HMSLayoutShell({
   places = [],
   locked = false,
   lockPeople = [],
+  lockUserId,
   idleLockMinutes = 0,
 }: HMSLayoutShellProps) {
   const [switchOpen, setSwitchOpen] = useState(false);
@@ -609,6 +612,7 @@ export default function HMSLayoutShell({
           slug={slug}
           locked={locked}
           people={lockPeople}
+          lockUserId={lockUserId}
           idleMinutes={idleLockMinutes}
           switchOpen={switchOpen}
           onSwitchClose={() => setSwitchOpen(false)}

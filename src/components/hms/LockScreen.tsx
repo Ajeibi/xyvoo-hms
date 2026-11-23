@@ -18,6 +18,8 @@ type Props = {
   /** Shown as a full-screen lock the person cannot dismiss. */
   locked: boolean;
   people: LockPerson[];
+  /** The signed-in login. When locked, only this person is offered. */
+  lockUserId?: string;
   /** Lock after this many idle minutes; 0 means never. */
   idleMinutes: number;
   /** Opened from the account menu: pick a person and enter their PIN. */
@@ -27,9 +29,10 @@ type Props = {
   onPinClose: () => void;
 };
 
+const SET_PIN_FLAG = "hms-set-pin-after-unlock";
 const ACTIVITY_EVENTS = ["pointerdown", "keydown", "mousemove", "scroll", "touchstart"] as const;
 
-export default function LockScreen({ slug, locked, people, idleMinutes, switchOpen, onSwitchClose, pinOpen, onPinClose }: Props) {
+export default function LockScreen({ slug, locked, people, lockUserId, idleMinutes, switchOpen, onSwitchClose, pinOpen, onPinClose }: Props) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const lockNow = useCallback(async () => {
@@ -61,11 +64,36 @@ export default function LockScreen({ slug, locked, people, idleMinutes, switchOp
     };
   }, [locked, idleMinutes, lockNow]);
 
-  if (locked) return <PersonPicker slug={slug} people={people} dismissible={false} onClose={() => {}} />;
+  // After a password unlock the person has no PIN yet: open "My PIN" straight away.
+  const [autoPin, setAutoPin] = useState(false);
+  useEffect(() => {
+    if (locked) return;
+    try {
+      if (sessionStorage.getItem(SET_PIN_FLAG) === slug) {
+        sessionStorage.removeItem(SET_PIN_FLAG);
+        setAutoPin(true);
+      }
+    } catch {
+      /* storage unavailable */
+    }
+  }, [locked, slug]);
+
+  if (locked) {
+    const mine = lockUserId ? people.filter((p) => p.userId === lockUserId) : people;
+    return <PersonPicker slug={slug} people={mine} dismissible={false} onClose={() => {}} />;
+  }
   return (
     <>
       {switchOpen ? <PersonPicker slug={slug} people={people} dismissible onClose={onSwitchClose} /> : null}
-      {pinOpen ? <MyPinPanel slug={slug} onClose={onPinClose} /> : null}
+      {pinOpen || autoPin ? (
+        <MyPinPanel
+          slug={slug}
+          onClose={() => {
+            setAutoPin(false);
+            onPinClose();
+          }}
+        />
+      ) : null}
     </>
   );
 }
@@ -183,7 +211,69 @@ function PersonPicker({ slug, people, dismissible, onClose }: { slug: string; pe
         </form>
       )}
       {!picked && error ? <p role="alert" className="mt-3 text-sm text-red-700">{error}</p> : null}
+      {!dismissible && !picked && people.length > 0 && people.every((p) => !p.hasPin || p.pinLocked) ? <PasswordUnlock slug={slug} /> : null}
+      {!dismissible ? (
+        <form action="/auth/logout" method="post" className="mt-4 border-t border-slate-100 pt-3 text-center">
+          <button type="submit" className="text-sm font-medium text-slate-500 hover:text-slate-800">
+            Sign out instead
+          </button>
+        </form>
+      ) : null}
     </Overlay>
+  );
+}
+
+/** For someone with no working PIN: prove who they are with this login's password, then set a PIN. */
+function PasswordUnlock({ slug }: { slug: string }) {
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setError("");
+    setBusy(true);
+    try {
+      const res = await fetch("/api/hotel/session/unlock-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ slug, password }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(typeof data.error === "string" ? data.error : "Unable to unlock.");
+        setPassword("");
+        return;
+      }
+      try {
+        sessionStorage.setItem(SET_PIN_FLAG, slug);
+      } catch {
+        /* storage unavailable */
+      }
+      window.location.reload();
+    } catch {
+      setError("We couldn't reach the server. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={submit} className="mt-4 space-y-2 border-t border-slate-100 pt-4">
+      <p className="text-sm text-slate-600">No PIN to enter? Unlock with your account password, then set a PIN.</p>
+      <input
+        type="password"
+        autoComplete="current-password"
+        value={password}
+        onChange={(e) => setPassword(e.target.value)}
+        placeholder="Account password"
+        className="h-11 w-full rounded-xl border border-slate-200 px-3 outline-none focus:border-blue-300"
+      />
+      {error ? <p role="alert" className="text-sm text-red-700">{error}</p> : null}
+      <button type="submit" disabled={busy || !password} className="h-10 w-full rounded-xl bg-blue-600 text-sm font-semibold text-white disabled:opacity-50">
+        {busy ? "Checking…" : "Unlock with password"}
+      </button>
+    </form>
   );
 }
 

@@ -100,7 +100,7 @@ export default async function HmsSlugLayout({
       const enabled = settings.error ? true : (settings.data?.idle_lock_enabled ?? true);
       const minutes = settings.error ? 5 : (settings.data?.idle_lock_minutes ?? 5);
       // Only lock when someone has a PIN to unlock with; otherwise nobody could get back in.
-      const canUnlock = people.some((p) => p.hasPin && !p.pinLocked);
+      const canUnlock = people.some((p) => p.userId === sessionUserId && p.hasPin && !p.pinLocked);
       idleLockMinutes = enabled && canUnlock ? Number(minutes) : 0;
     } catch {
       lockPeople = [];
@@ -130,6 +130,7 @@ export default async function HmsSlugLayout({
       places={places}
       locked={Boolean(access.locked)}
       lockPeople={lockPeople}
+      lockUserId={access.sessionUserId ?? access.userId}
       idleLockMinutes={idleLockMinutes}
     >
       <Suspense
