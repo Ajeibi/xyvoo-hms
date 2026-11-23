@@ -27,6 +27,9 @@ const n = (v: unknown) => {
 
 export type Actor = { userId: string | null; name: string | null };
 
+/** What a queued action adds to the activity line it writes. */
+export type EventExtras = { clientRef?: string; offlineAt?: Date | null; photos?: string[] };
+
 export async function addEvent(
   service: SupabaseClient,
   tenantId: string,
@@ -34,16 +37,26 @@ export async function addEvent(
   kind: string,
   body: string | null,
   actor: Actor,
-) {
-  const { error } = await service.schema("hotel").from("maintenance_work_order_events").insert({
-    tenant_id: tenantId,
-    work_order_id: workOrderId,
-    kind,
-    body,
-    actor_user_id: actor.userId,
-    actor_name: actor.name,
-  });
+  extras?: EventExtras,
+): Promise<{ duplicate: boolean }> {
+  const { error } = await service
+    .schema("hotel")
+    .from("maintenance_work_order_events")
+    .insert({
+      tenant_id: tenantId,
+      work_order_id: workOrderId,
+      kind,
+      body,
+      actor_user_id: actor.userId,
+      actor_name: actor.name,
+      ...(extras?.clientRef ? { client_ref: extras.clientRef } : {}),
+      ...(extras?.offlineAt ? { offline_at: extras.offlineAt.toISOString() } : {}),
+      ...(extras?.photos?.length ? { photos: extras.photos } : {}),
+    });
+  // The same queued action sent twice hits the unique (tenant, client_ref) index: that is a duplicate, not a failure.
+  if (error?.code === "23505" && extras?.clientRef) return { duplicate: true };
   if (error) console.warn("[maintenance addEvent]", error.message);
+  return { duplicate: false };
 }
 
 async function lookups(service: SupabaseClient, tenantId: string, rows: any[]) {
@@ -117,6 +130,9 @@ export type CreateWorkOrderInput = {
   scheduleId?: string | null;
   scheduleDueOn?: string | null;
   actor: Actor;
+  /** A queued fault: its id comes from the action's ref, and offlineAt records when it was really logged. */
+  id?: string;
+  offlineAt?: Date | null;
 };
 
 export async function createWorkOrder(
@@ -182,6 +198,8 @@ export async function createWorkOrder(
     .schema("hotel")
     .from("maintenance_work_orders")
     .insert({
+      ...(input.id ? { id: input.id } : {}),
+      ...(input.offlineAt ? { offline_at: input.offlineAt.toISOString() } : {}),
       tenant_id: tenantId,
       wo_number: woNumber,
       title,
@@ -208,6 +226,11 @@ export async function createWorkOrder(
   if (error || !row) {
     // The schedule's unique index stops a second order for the same due date.
     if (error?.code === "23505" && input.scheduleId) return { error: null, workOrder: null, existing: true };
+    // A queued fault sent twice at once: the second hits the primary key, and the first one's order is the answer.
+    if (error?.code === "23505" && input.id) {
+      const { data: again } = await service.schema("hotel").from("maintenance_work_orders").select("*").eq("tenant_id", tenantId).eq("id", input.id).maybeSingle();
+      if (again) return { error: null, workOrder: mapRow(again, await lookups(service, tenantId, [again])), existing: true };
+    }
     return { error: error?.message ?? "Could not save the work order.", workOrder: null };
   }
 
@@ -290,7 +313,7 @@ export async function getWorkOrder(
   ]);
   return {
     workOrder: mapRow(row, l),
-    events: (events.data ?? []).map((e: any) => ({ id: e.id, kind: e.kind, body: e.body ?? null, actorName: e.actor_name ?? null, createdAt: e.created_at })),
+    events: (events.data ?? []).map((e: any) => ({ id: e.id, kind: e.kind, body: e.body ?? null, actorName: e.actor_name ?? null, createdAt: e.created_at, photos: Array.isArray(e.photos) ? (e.photos as string[]) : undefined })),
     parts: (parts.data ?? []).map((p: any) => ({
       id: p.id,
       itemId: p.item_id ?? null,
@@ -307,13 +330,13 @@ async function loadRow(service: SupabaseClient, tenantId: string, id: string) {
   return data as any | null;
 }
 
-export async function addComment(service: SupabaseClient, tenantId: string, id: string, text: string, actor: Actor) {
+export async function addComment(service: SupabaseClient, tenantId: string, id: string, text: string, actor: Actor, extras?: EventExtras) {
   const body = text.trim();
-  if (!body) return { error: "Write a note first." };
+  if (!body) return { error: "Write a note first.", duplicate: false };
   const row = await loadRow(service, tenantId, id);
-  if (!row) return { error: "Work order not found." };
-  await addEvent(service, tenantId, id, "comment", body, actor);
-  return { error: null };
+  if (!row) return { error: "Work order not found.", duplicate: false };
+  const { duplicate } = await addEvent(service, tenantId, id, extras?.photos?.length ? "photo" : "comment", body, actor, extras);
+  return { error: null, duplicate };
 }
 
 export async function assignTechnician(
@@ -392,7 +415,7 @@ export async function changeStatus(
   id: string,
   to: WoStatus,
   actor: Actor,
-  opts?: { holdReason?: string; resolutionNotes?: string; labourMinutes?: number },
+  opts?: { holdReason?: string; resolutionNotes?: string; labourMinutes?: number; extras?: EventExtras },
 ): Promise<{ error: string | null; roomReleased?: boolean }> {
   const row = await loadRow(service, tenantId, id);
   if (!row) return { error: "Work order not found." };
@@ -437,6 +460,7 @@ export async function changeStatus(
     "status",
     to === "on_hold" ? `On hold: ${opts?.holdReason?.trim()}` : to === "completed" ? `Completed: ${opts?.resolutionNotes?.trim()}` : `Marked ${label}`,
     actor,
+    opts?.extras,
   );
   await writeAuditLog({
     tenantId,

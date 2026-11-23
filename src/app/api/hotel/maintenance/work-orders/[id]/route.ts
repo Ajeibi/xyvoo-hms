@@ -5,6 +5,8 @@ import { addComment, assignTechnician, changePriority, changeStatus, getWorkOrde
 import { adoptBlock, releaseRoomForOrder, takeRoomOutOfOrder } from "@/lib/hms/maintenance-rooms";
 import { setLabour } from "@/lib/hms/maintenance-parts";
 import { WO_PRIORITIES, WO_STATUSES } from "@/lib/hms/maintenance-shared";
+import { MT_MAX_ACTION_AGE_HOURS, mtMetaSchema, mtPhotosSchema, storeMaintenancePhotos, workOrderConflictMessage } from "@/lib/hms/maintenance-offline";
+import { runQueueableAction } from "@/lib/hms/pwa/queueable";
 
 const Body = z.discriminatedUnion("action", [
   z.object({ slug: z.string().min(1), action: z.literal("comment"), text: z.string().min(1).max(2000) }),
@@ -90,6 +92,76 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     }
     if (result.error) return fail(result.error);
     return NextResponse.json({ ok: true, roomReleased: result.roomReleased ?? false });
+  } catch (e) {
+    if (e instanceof z.ZodError) return fail(e.issues[0]?.message ?? "Check the details and try again.");
+    return fail("Could not update the work order.", 500);
+  }
+}
+
+/**
+ * POST: the actions a technician can queue on a device and send later (plan section 7). Every one carries a
+ * clientRef (sent twice = done once), is refused when older than a day, stamps offline_at and writes the
+ * `offline_action_synced` audit line. An order someone else already closed goes back as a conflict (needs review).
+ * Assigning, priority, room blocks and parts are not here: they stay online only (PATCH and /parts).
+ */
+const QueuedBody = z
+  .object({
+    slug: z.string().min(1),
+    clientRef: z.string().min(8),
+    action: z.enum(["comment", "start", "complete"]),
+    text: z.string().max(2000).optional(),
+    resolutionNotes: z.string().max(2000).optional(),
+    labourMinutes: z.number().min(0).max(100000).optional(),
+    photos: mtPhotosSchema,
+  })
+  .merge(mtMetaSchema.pick({ offlineAt: true, clockSkewMs: true }));
+
+export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  try {
+    const { id } = await params;
+    const body = QueuedBody.parse(await req.json());
+    const a = await authMaintenance(body.slug, body.action === "comment" ? "canReport" : "canManage");
+    if (isFailure(a)) return a;
+    const { auth, actor } = a;
+    const tenantId = auth.tenant.id;
+    const db = auth.service;
+
+    const out = await runQueueableAction({
+      service: db,
+      tenantId,
+      kind: `maintenance-${body.action}`,
+      meta: { clientRef: body.clientRef, offlineAt: body.offlineAt, clockSkewMs: body.clockSkewMs },
+      maxAgeHours: MT_MAX_ACTION_AGE_HOURS,
+      handler: async (ctx) => {
+        const conflict = await workOrderConflictMessage(db, tenantId, id, body.action === "comment" ? "note" : body.action);
+        if (conflict) return { conflict };
+        const extras = { clientRef: body.clientRef, offlineAt: ctx.offlineAt ?? undefined };
+
+        if (body.action === "comment") {
+          const text = body.text?.trim() || (body.photos?.length ? "Photo added" : "");
+          if (!text) return { error: "Write a note first." };
+          const stored = await storeMaintenancePhotos(db, tenantId, id, body.photos);
+          if ("error" in stored) return { error: stored.error };
+          const r = await addComment(db, tenantId, id, text, actor, { ...extras, photos: stored.urls });
+          if (r.error) return { error: r.error };
+          if (r.duplicate) return { duplicate: true, result: { id } };
+          return { ok: true, entityType: "maintenance_work_order", entityId: id };
+        }
+
+        if (body.action === "complete" && !body.resolutionNotes?.trim()) return { error: "Say what was done to fix it." };
+        const stored = await storeMaintenancePhotos(db, tenantId, id, body.photos);
+        if ("error" in stored) return { error: stored.error };
+        const r = await changeStatus(db, tenantId, id, body.action === "start" ? "in_progress" : "completed", actor, {
+          resolutionNotes: body.resolutionNotes,
+          labourMinutes: body.labourMinutes,
+          extras,
+        });
+        if (r.error) return { error: r.error };
+        if (stored.urls.length) await addComment(db, tenantId, id, "Photo added", actor, { photos: stored.urls });
+        return { ok: true, entityType: "maintenance_work_order", entityId: id, result: { roomReleased: r.roomReleased ?? false } };
+      },
+    });
+    return NextResponse.json(out.body, { status: out.status });
   } catch (e) {
     if (e instanceof z.ZodError) return fail(e.issues[0]?.message ?? "Check the details and try again.");
     return fail("Could not update the work order.", 500);

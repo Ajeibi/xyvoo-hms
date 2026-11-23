@@ -148,6 +148,7 @@ export type WorkOrderEvent = {
   body: string | null;
   actorName: string | null;
   createdAt: string;
+  photos?: string[];
 };
 
 export type WorkOrderPart = {

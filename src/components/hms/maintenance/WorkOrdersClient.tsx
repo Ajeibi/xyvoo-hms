@@ -1,12 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Plus, Wrench } from "lucide-react";
 import { HmsCard, HmsEmptyState, hmsButton, hmsInput } from "@/components/hms/hms-ui";
-import { DueText, PriorityPill, StatusPill, callApi } from "@/components/hms/maintenance/maint-ui";
+import { DueText, PriorityPill, StatusPill } from "@/components/hms/maintenance/maint-ui";
 import { WorkOrderForm, type AssetChoice, type RoomChoice } from "@/components/hms/maintenance/WorkOrderForm";
+import { useMaintenanceAction, type MtRunResult } from "@/components/hms/maintenance/useMaintenanceAction";
+import { useOffline } from "@/components/hms/pwa/offline/offline-context";
+import { NotSentYet } from "@/components/hms/pwa/offline/SavedCopyBanner";
+import { completeAction, overlayStatus, queuedFaults, startAction } from "@/lib/hms/pwa/offline/maintenance-actions";
 import { SOURCE_LABEL, type CategoryRow, type Technician, type WorkOrder, whereOf } from "@/lib/hms/maintenance-shared";
 
 export function WorkOrdersClient({
@@ -38,6 +42,35 @@ export function WorkOrdersClient({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [q, setQ] = useState(filter.q);
+  const [notice, setNotice] = useState("");
+  const [finishing, setFinishing] = useState<string | null>(null);
+  const [doneNotes, setDoneNotes] = useState("");
+  const [doneMinutes, setDoneMinutes] = useState("");
+  const { state: offline } = useOffline();
+  const run = useMaintenanceAction(slug);
+  const waitingFaults = queuedFaults(offline.items);
+
+  // When queued actions get sent, pull the server's truth back in.
+  const syncedCount = offline.items.filter((i) => i.state === "synced").length;
+  const lastSynced = useRef(syncedCount);
+  useEffect(() => {
+    if (syncedCount > lastSynced.current && offline.online) router.refresh();
+    lastSynced.current = syncedCount;
+  }, [syncedCount, offline.online, router]);
+
+  function report(r: MtRunResult, done: string): boolean {
+    if (r.kind === "sent") {
+      setNotice(done);
+      router.refresh();
+      return true;
+    }
+    if (r.kind === "queued") {
+      setNotice(`${done} Kept on this device. It will be sent when the connection is back.`);
+      return true;
+    }
+    setError(r.kind === "conflict" ? `Someone else got there first. ${r.message}` : r.message);
+    return false;
+  }
 
   function setParam(key: string, value: string) {
     const next = new URLSearchParams(params.toString());
@@ -49,15 +82,32 @@ export function WorkOrdersClient({
 
   async function quick(wo: WorkOrder, status: "in_progress" | "completed") {
     setError("");
+    setNotice("");
     if (status === "completed") {
-      router.push(`/hms/${slug}/maintenance/orders/${wo.id}?finish=1`);
+      // Online, the order page has the full form. With no signal that page can't load, so finish it here.
+      if (offline.online) router.push(`/hms/${slug}/maintenance/orders/${wo.id}?finish=1`);
+      else {
+        setFinishing(wo.id);
+        setDoneNotes("");
+        setDoneMinutes("");
+      }
       return;
     }
     setBusyId(wo.id);
-    const { error: err } = await callApi(`/api/hotel/maintenance/work-orders/${wo.id}`, "PATCH", { slug, action: "status", status });
+    const r = await run(startAction(wo.id, wo.woNumber));
     setBusyId(null);
-    if (err) return setError(err);
-    router.refresh();
+    report(r, `${wo.woNumber}: work started.`);
+  }
+
+  async function finishHere(wo: WorkOrder) {
+    setError("");
+    if (!doneNotes.trim()) return setError("Say what was done to fix it.");
+    const minutes = doneMinutes.trim() === "" ? undefined : Number(doneMinutes);
+    if (minutes !== undefined && !Number.isFinite(minutes)) return setError("Time spent must be a number of minutes.");
+    setBusyId(wo.id);
+    const r = await run(completeAction(wo.id, wo.woNumber, doneNotes.trim(), minutes));
+    setBusyId(null);
+    if (report(r, `${wo.woNumber}: marked done.`)) setFinishing(null);
   }
 
   return (
@@ -136,6 +186,23 @@ export function WorkOrdersClient({
         />
       ) : null}
 
+      {notice ? (
+        <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+          {notice}
+        </p>
+      ) : null}
+      {waitingFaults.length > 0 ? (
+        <HmsCard title={`Faults not sent yet (${waitingFaults.length})`} description="Logged on this device. They are sent when the connection is back.">
+          <ul className="space-y-1 text-sm text-slate-800">
+            {waitingFaults.map((f) => (
+              <li key={f.clientRef}>
+                {f.label}
+                <NotSentYet />
+              </li>
+            ))}
+          </ul>
+        </HmsCard>
+      ) : null}
       {error ? (
         <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
           {error}
@@ -152,7 +219,10 @@ export function WorkOrdersClient({
       ) : (
         <HmsCard flush title={`${orders.length} ${orders.length === 1 ? "job" : "jobs"}`}>
           <ul className="divide-y divide-slate-100">
-            {orders.map((wo) => (
+            {orders.map((order) => {
+              const shown = overlayStatus(order.id, order.status, offline.items);
+              const wo = { ...order, status: shown.status as WorkOrder["status"] };
+              return (
               <li key={wo.id} className="flex flex-wrap items-center gap-3 px-3 py-3 sm:px-6">
                 <div className="min-w-0 flex-1 basis-64">
                   <div className="flex flex-wrap items-center gap-2">
@@ -161,6 +231,7 @@ export function WorkOrdersClient({
                     </Link>
                     <PriorityPill priority={wo.priority} />
                     <StatusPill status={wo.status} />
+                    {shown.notSent ? <NotSentYet /> : null}
                   </div>
                   <p className="mt-0.5 text-sm text-slate-600">
                     {wo.woNumber} · {whereOf(wo)}
@@ -182,8 +253,29 @@ export function WorkOrdersClient({
                     </button>
                   </div>
                 ) : null}
+                {finishing === wo.id ? (
+                  <div className="basis-full space-y-2 rounded-xl bg-slate-50 p-3">
+                    <label htmlFor={`done-${wo.id}`} className="block text-xs font-medium text-slate-600">
+                      What was done?
+                    </label>
+                    <textarea id={`done-${wo.id}`} className={hmsInput} rows={2} value={doneNotes} onChange={(e) => setDoneNotes(e.target.value)} maxLength={2000} />
+                    <label htmlFor={`mins-${wo.id}`} className="block text-xs font-medium text-slate-600">
+                      Time spent (minutes), optional
+                    </label>
+                    <input id={`mins-${wo.id}`} inputMode="numeric" className={hmsInput} value={doneMinutes} onChange={(e) => setDoneMinutes(e.target.value)} />
+                    <div className="flex gap-2">
+                      <button type="button" disabled={busyId === wo.id} className={hmsButton.primary} onClick={() => finishHere(wo)}>
+                        Mark done
+                      </button>
+                      <button type="button" className={hmsButton.secondary} onClick={() => setFinishing(null)}>
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
               </li>
-            ))}
+              );
+            })}
           </ul>
         </HmsCard>
       )}

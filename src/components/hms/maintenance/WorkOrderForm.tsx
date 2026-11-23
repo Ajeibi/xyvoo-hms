@@ -4,6 +4,10 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { HmsAlert, HmsCard, HmsField, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { callApi } from "@/components/hms/maintenance/maint-ui";
+import { MtPhotoPicker } from "@/components/hms/maintenance/MtPhotoPicker";
+import { useMaintenanceAction } from "@/components/hms/maintenance/useMaintenanceAction";
+import { useOffline } from "@/components/hms/pwa/offline/offline-context";
+import { faultAction } from "@/lib/hms/pwa/offline/maintenance-actions";
 import { PRIORITY_LABEL, WO_PRIORITIES, type CategoryRow, type Technician, type WoPriority } from "@/lib/hms/maintenance-shared";
 
 export type RoomChoice = { id: string; code: string };
@@ -45,6 +49,10 @@ export function WorkOrderForm({
   const [backAt, setBackAt] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [photos, setPhotos] = useState<string[]>([]);
+  const [savedOffline, setSavedOffline] = useState(false);
+  const { state: offline } = useOffline();
+  const run = useMaintenanceAction(slug);
 
   const activeTechs = technicians.filter((t) => t.active);
   const roomChosen = where === "room" ? roomUnitId : where === "asset" ? (assets.find((a) => a.id === assetId)?.roomUnitId ?? "") : "";
@@ -62,6 +70,39 @@ export function WorkOrderForm({
     if (where === "room" && !roomUnitId) return setError("Pick the room.");
     if (where === "area" && !area.trim()) return setError("Say which area it is in, for example 'Lobby' or 'Pool'.");
     if (where === "asset" && !assetId) return setError("Pick the equipment.");
+    if (!offline.online) {
+      // No signal: the fault is kept on this device and sent later. Assigning and room blocks need a connection.
+      if ((canManage && technicianId) || (canManage && outOfOrder)) {
+        return setError("Giving it to someone or taking a room out of order needs a connection. Raise the fault now and do that from the order later.");
+      }
+      const roomCode = rooms.find((r) => r.id === roomUnitId)?.code;
+      const whereLabel = where === "room" ? `room ${roomCode ?? ""}` : where === "area" ? area.trim() : (assets.find((a) => a.id === assetId)?.label ?? "equipment");
+      setBusy(true);
+      const r = await run(
+        faultAction(
+          {
+            title: title.trim(),
+            description: description.trim() || undefined,
+            category: category || undefined,
+            priority,
+            roomUnitId: where === "room" ? roomUnitId : undefined,
+            locationText: where === "area" ? area.trim() : undefined,
+            assetId: where === "asset" ? assetId : undefined,
+            photos: photos.length ? photos : undefined,
+          },
+          whereLabel,
+        ),
+      );
+      setBusy(false);
+      if (r.kind === "queued") {
+        setSavedOffline(true);
+        setTitle("");
+        setDescription("");
+        setPhotos([]);
+        return;
+      }
+      return setError(r.kind === "sent" ? "" : r.message);
+    }
     setBusy(true);
     const { error: err, data } = await callApi<{ roomError?: string | null; workOrder?: { id: string } }>("/api/hotel/maintenance/work-orders", "POST", {
       slug,
@@ -92,6 +133,16 @@ export function WorkOrderForm({
     <HmsCard id="new-work-order" title="Report a fault" description="Describe the problem and where it is. Maintenance will see it straight away.">
       <form onSubmit={submit} className="space-y-4">
         <HmsAlert message={error} />
+        {savedOffline ? (
+          <p role="status" className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
+            Fault saved on this device. It will be sent when the connection is back. You can log another.
+          </p>
+        ) : null}
+        {!offline.online ? (
+          <p role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            No connection. The fault will be kept on this device and sent when the signal is back.
+          </p>
+        ) : null}
         <HmsField id="wo-title" label="What is wrong?">
           <input id="wo-title" className={hmsInput} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} placeholder="For example: Basin tap is leaking" />
         </HmsField>
@@ -155,7 +206,8 @@ export function WorkOrderForm({
         <HmsField id="wo-desc" label="More detail" optional>
           <textarea id="wo-desc" className={hmsInput} rows={3} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={2000} />
         </HmsField>
-        {canManage ? (
+        <MtPhotoPicker photos={photos} onChange={setPhotos} onProblem={setError} disabled={busy} />
+        {canManage && offline.online ? (
           <div className="space-y-3 rounded-xl bg-slate-50 p-3">
             <HmsField id="wo-tech" label="Give it to" optional>
               <select id="wo-tech" className={hmsInput} value={technicianId} onChange={(e) => setTechnicianId(e.target.value)}>

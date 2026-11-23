@@ -105,7 +105,7 @@
         clientRef: ref(),
         userId: pointer.userId,
         slug: slug,
-        dept: "housekeeping",
+        dept: input.dept || "housekeeping",
         kind: input.kind,
         recordKey: input.recordKey,
         endpoint: input.endpoint,
@@ -235,6 +235,210 @@
     return card;
   }
 
+
+  /* ---------- Maintenance: my work orders, equipment, log a fault ---------- */
+  var MT_ORDERS = "maintenance:orders";
+  var MT_RANK = { open: 0, assigned: 0, in_progress: 1, completed: 2 };
+
+  function mtStatusFor(order, queue) {
+    var status = order.status;
+    var unsent = false;
+    queue.forEach(function (i) {
+      if (i.recordKey !== "mt-wo:" + order.id || (i.state !== "pending" && i.state !== "sending")) return;
+      unsent = true;
+      var to = i.kind === "mt-start" ? "in_progress" : i.kind === "mt-complete" ? "completed" : null;
+      if (to && MT_RANK[to] > (MT_RANK[status] === undefined ? -1 : MT_RANK[status])) status = to;
+    });
+    return { status: status, unsent: unsent };
+  }
+  function mtQueue(db, queue, input, after) {
+    input.dept = "maintenance";
+    enqueue(db, queue, input).then(function () {
+      if (after) after();
+      paint(db);
+    });
+  }
+  function mtOrderCard(db, data, order, queue) {
+    var st = mtStatusFor(order, queue);
+    var row = el("div", null, "task");
+    var head = el("div", null, "task-head");
+    head.appendChild(el("strong", order.woNumber + " · " + order.title));
+    head.appendChild(el("span", String(st.status).replace(/_/g, " "), "chip chip-off"));
+    if (order.priority === "urgent" || order.priority === "high") head.appendChild(el("span", order.priority, "chip chip-off"));
+    if (st.unsent) head.appendChild(el("span", "Not sent yet", "chip chip-ok"));
+    row.appendChild(head);
+    var where = order.roomCode ? "Room " + order.roomCode + (order.roomStatus ? " (" + String(order.roomStatus).replace(/_/g, " ") + ")" : "") : order.locationText || "No location";
+    row.appendChild(el("p", where + (order.technicianName ? " · With " + order.technicianName : " · Nobody assigned"), "muted"));
+    if (order.description) row.appendChild(el("p", order.description));
+    if (order.holdReason) row.appendChild(el("p", "On hold: " + order.holdReason, "muted"));
+    var asset = null;
+    (data.assets || []).forEach(function (a) {
+      if (a.id === order.assetId) asset = a;
+    });
+    if (asset) {
+      var parts = [asset.tag + " " + asset.name, [asset.make, asset.model].filter(Boolean).join(" "), asset.serial ? "Serial " + asset.serial : "", asset.warrantyUntil ? "Warranty to " + asset.warrantyUntil : ""].filter(Boolean);
+      row.appendChild(el("p", "Equipment: " + parts.join(" · "), "muted"));
+    }
+    (order.events || []).slice(-3).forEach(function (e) {
+      if (e.body) row.appendChild(el("p", e.body + " (" + (e.actorName || "System") + ")", "muted"));
+    });
+    queue.forEach(function (i) {
+      if (i.recordKey === "mt-wo:" + order.id && i.kind === "mt-note" && (i.state === "pending" || i.state === "sending")) {
+        row.appendChild(el("p", "Your note, not sent yet: " + ((i.payload && i.payload.text) || "photo"), "muted"));
+      }
+    });
+    var open = st.status !== "completed";
+    var actions = el("div", null, "task-head");
+    if (open && data.canManage && order.technicianId && st.status !== "in_progress" && st.status !== "on_hold") {
+      var start = el("button", "Start work");
+      start.type = "button";
+      start.onclick = function () {
+        start.disabled = true;
+        mtQueue(db, queue, { kind: "mt-start", recordKey: "mt-wo:" + order.id, endpoint: "/api/hotel/maintenance/work-orders/" + order.id, payload: { action: "start" }, label: order.woNumber + ": start work" });
+      };
+      actions.appendChild(start);
+    }
+    var form = el("div");
+    form.hidden = true;
+    var input = el("textarea");
+    input.rows = 2;
+    input.setAttribute("aria-label", "Text");
+    var minutes = el("input");
+    minutes.setAttribute("inputmode", "numeric");
+    minutes.placeholder = "Minutes spent (optional)";
+    minutes.setAttribute("aria-label", "Minutes spent");
+    var send = el("button", "Save");
+    send.type = "button";
+    var mode = "";
+    function openForm(m, hint) {
+      mode = m;
+      form.hidden = false;
+      input.placeholder = hint;
+      minutes.hidden = m !== "complete";
+      input.focus();
+    }
+    send.onclick = function () {
+      var text = input.value.trim();
+      if (!text) return;
+      send.disabled = true;
+      if (mode === "complete") {
+        var m = minutes.value.trim() === "" ? undefined : Number(minutes.value);
+        mtQueue(db, queue, {
+          kind: "mt-complete",
+          recordKey: "mt-wo:" + order.id,
+          endpoint: "/api/hotel/maintenance/work-orders/" + order.id,
+          payload: { action: "complete", resolutionNotes: text, labourMinutes: m !== undefined && isFinite(m) ? m : undefined },
+          label: order.woNumber + ": mark done",
+        });
+      } else {
+        mtQueue(db, queue, {
+          kind: "mt-note",
+          recordKey: "mt-wo:" + order.id,
+          endpoint: "/api/hotel/maintenance/work-orders/" + order.id,
+          payload: { action: "comment", text: text },
+          label: order.woNumber + ": note, " + text.slice(0, 40),
+        });
+      }
+    };
+    form.appendChild(input);
+    form.appendChild(minutes);
+    form.appendChild(send);
+    if (open && data.canManage && st.status !== "on_hold") {
+      var done = el("button", "Mark done");
+      done.type = "button";
+      done.onclick = function () {
+        openForm("complete", "What was done to fix it?");
+      };
+      actions.appendChild(done);
+    }
+    var note = el("button", "Add note");
+    note.type = "button";
+    note.onclick = function () {
+      openForm("note", "Write a note");
+    };
+    actions.appendChild(note);
+    row.appendChild(actions);
+    row.appendChild(form);
+    return row;
+  }
+  function mtFaultForm(db, data, queue) {
+    var card = el("section", null, "card");
+    card.appendChild(el("h2", "Log a new fault"));
+    card.appendChild(el("p", "Saved on this device and sent when you are back online. Assigning someone, room blocks and parts need a connection.", "muted"));
+    var title = el("input");
+    title.placeholder = "What is wrong?";
+    title.setAttribute("aria-label", "What is wrong?");
+    var room = el("select");
+    room.setAttribute("aria-label", "Room");
+    var none = el("option", "A public area (type it below)");
+    none.value = "";
+    room.appendChild(none);
+    (data.rooms || []).forEach(function (r) {
+      var o = el("option", "Room " + r.code);
+      o.value = r.id;
+      room.appendChild(o);
+    });
+    var area = el("input");
+    area.placeholder = "Area, e.g. Lobby or Pool";
+    area.setAttribute("aria-label", "Area");
+    var prio = el("select");
+    prio.setAttribute("aria-label", "How urgent?");
+    ["normal", "low", "high", "urgent"].forEach(function (p) {
+      var o = el("option", p);
+      o.value = p;
+      prio.appendChild(o);
+    });
+    var msg = el("p", null, "muted");
+    var btn = el("button", "Save fault");
+    btn.type = "button";
+    btn.onclick = function () {
+      if (!title.value.trim()) {
+        msg.textContent = "Say what is wrong in a few words.";
+        return;
+      }
+      if (!room.value && !area.value.trim()) {
+        msg.textContent = "Pick a room or type the area.";
+        return;
+      }
+      btn.disabled = true;
+      mtQueue(db, queue, {
+        kind: "mt-new-fault",
+        recordKey: "mt-fault:" + ref(),
+        endpoint: "/api/hotel/maintenance/work-orders",
+        payload: { title: title.value.trim(), priority: prio.value, roomUnitId: room.value || undefined, locationText: room.value ? undefined : area.value.trim(), source: "staff" },
+        label: "New fault: " + title.value.trim().slice(0, 40),
+      });
+    };
+    [title, room, area, prio, btn, msg].forEach(function (n) {
+      card.appendChild(n);
+    });
+    return card;
+  }
+  function renderMaintenance(db, snap, queue) {
+    var data = snap.data || {};
+    var wrap = el("div");
+    var card = el("section", null, "card");
+    card.appendChild(el("h2", "Work orders"));
+    card.appendChild(el("p", "Saved at " + hhmm(snap.fetchedAt) + ". Buttons here save your work on this device and send it when you are back online.", "muted"));
+    if (!(data.orders || []).length) card.appendChild(el("p", "No open work orders in this saved copy."));
+    (data.orders || []).forEach(function (o) {
+      card.appendChild(mtOrderCard(db, data, o, queue));
+    });
+    wrap.appendChild(card);
+    wrap.appendChild(mtFaultForm(db, data, queue));
+    var eq = el("section", null, "card");
+    eq.appendChild(el("h2", "Equipment"));
+    if (!(data.assets || []).length) eq.appendChild(el("p", "No equipment in this saved copy."));
+    var ul = el("ul");
+    (data.assets || []).slice(0, 60).forEach(function (a) {
+      var loc = a.roomCode ? "Room " + a.roomCode : a.locationText || "";
+      ul.appendChild(el("li", [a.tag + " " + a.name, loc, [a.make, a.model].filter(Boolean).join(" ")].filter(Boolean).join(" · ")));
+    });
+    eq.appendChild(ul);
+    wrap.appendChild(eq);
+    return wrap;
+  }
+
   function paint(db) {
     Promise.all([readAll(db, "snapshots"), readAll(db, "outbox")]).then(function (res) {
       listEl.textContent = "";
@@ -261,6 +465,10 @@
         snaps.forEach(function (s) {
           if (s.key === HK_TASKS && s.data && s.data.tasks) {
             listEl.appendChild(renderHousekeeping(db, s, queue));
+            return;
+          }
+          if (s.key === MT_ORDERS && s.data && s.data.orders) {
+            listEl.appendChild(renderMaintenance(db, s, queue));
             return;
           }
           var card = el("section", null, "card");

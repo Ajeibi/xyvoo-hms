@@ -184,3 +184,85 @@ export async function loadReport(service: SupabaseClient, tenantId: string, from
 }
 
 export { OPEN_STATUSES };
+
+/** What a technician's device keeps for working without a signal: open orders with recent activity, equipment and rooms. No costs. */
+export type OfflineBundle = {
+  canManage: boolean;
+  orders: {
+    id: string;
+    woNumber: string;
+    title: string;
+    description: string | null;
+    category: string | null;
+    priority: string;
+    status: string;
+    roomCode: string | null;
+    roomStatus: string | null;
+    locationText: string | null;
+    assetId: string | null;
+    assetName: string | null;
+    technicianId: string | null;
+    technicianName: string | null;
+    slaDueAt: string | null;
+    holdReason: string | null;
+    events: { kind: string; body: string | null; actorName: string | null; createdAt: string }[];
+  }[];
+  assets: { id: string; tag: string; name: string; roomCode: string | null; locationText: string | null; make: string | null; model: string | null; serial: string | null; warrantyUntil: string | null; status: string }[];
+  rooms: { id: string; code: string }[];
+};
+
+export async function loadOfflineBundle(service: SupabaseClient, tenantId: string, canManage: boolean): Promise<OfflineBundle> {
+  const [open, rooms, settings] = await Promise.all([
+    listWorkOrders(service, tenantId, { status: "open", limit: 80 }),
+    listRoomUnitsForTenant(tenantId),
+    getMaintenanceSettings(service, tenantId),
+  ]);
+  const assets = await listAssets(service, tenantId, { repeatThreshold: settings.repeatFaultThreshold });
+  const ids = open.map((o) => o.id);
+  const { data: events } = ids.length
+    ? await service
+        .schema("hotel")
+        .from("maintenance_work_order_events")
+        .select("work_order_id, kind, body, actor_name, created_at")
+        .in("work_order_id", ids)
+        .order("created_at", { ascending: false })
+        .limit(ids.length * 6)
+    : { data: [] as any[] };
+  const byOrder = new Map<string, OfflineBundle["orders"][number]["events"]>();
+  for (const e of (events ?? []) as any[]) {
+    const list = byOrder.get(e.work_order_id) ?? [];
+    if (list.length < 6) list.push({ kind: e.kind, body: e.body ?? null, actorName: e.actor_name ?? null, createdAt: e.created_at });
+    byOrder.set(e.work_order_id, list);
+  }
+  const roomIds = [...new Set(open.map((o) => o.roomUnitId).filter(Boolean))] as string[];
+  const { data: statuses } = roomIds.length
+    ? await service.schema("hotel").from("room_units").select("id, status").eq("tenant_id", tenantId).in("id", roomIds)
+    : { data: [] as any[] };
+  const roomStatus = new Map(((statuses ?? []) as any[]).map((r) => [r.id as string, (r.status as string | null) ?? null]));
+  return {
+    canManage,
+    orders: open.map((o) => ({
+      id: o.id,
+      woNumber: o.woNumber,
+      title: o.title,
+      description: o.description,
+      category: o.category,
+      priority: o.priority,
+      status: o.status,
+      roomCode: o.roomCode,
+      roomStatus: o.roomUnitId ? (roomStatus.get(o.roomUnitId) ?? null) : null,
+      locationText: o.locationText,
+      assetId: o.assetId,
+      assetName: o.assetName,
+      technicianId: o.technicianId,
+      technicianName: o.technicianName,
+      slaDueAt: o.slaDueAt,
+      holdReason: o.holdReason,
+      events: (byOrder.get(o.id) ?? []).slice().reverse(),
+    })),
+    assets: assets
+      .filter((a) => a.status !== "retired")
+      .map((a) => ({ id: a.id, tag: a.assetTag, name: a.name, roomCode: a.roomCode, locationText: a.locationText, make: a.make, model: a.model, serial: a.serialNumber, warrantyUntil: a.warrantyUntil, status: a.status })),
+    rooms: rooms.map((r: any) => ({ id: r.id, code: r.room_code })),
+  };
+}

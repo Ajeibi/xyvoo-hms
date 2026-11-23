@@ -1,9 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { HmsAlert, HmsCard, HmsField, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { DueText, PriorityPill, StatusPill, callApi } from "@/components/hms/maintenance/maint-ui";
+import { MtPhotoPicker } from "@/components/hms/maintenance/MtPhotoPicker";
+import { useMaintenanceAction, type MtRunResult } from "@/components/hms/maintenance/useMaintenanceAction";
+import { useOffline } from "@/components/hms/pwa/offline/offline-context";
+import { NotSentYet } from "@/components/hms/pwa/offline/SavedCopyBanner";
+import { completeAction, noteAction, overlayStatus, queuedNotes, startAction } from "@/lib/hms/pwa/offline/maintenance-actions";
 import {
   PRIORITY_LABEL,
   SOURCE_LABEL,
@@ -58,8 +63,26 @@ export function WorkOrderDetailClient({
   const [partItem, setPartItem] = useState("");
   const [partStore, setPartStore] = useState(stores[0]?.id ?? "");
   const [partQty, setPartQty] = useState("1");
+  const [finishPhotos, setFinishPhotos] = useState<string[]>([]);
+  const [notePhotos, setNotePhotos] = useState<string[]>([]);
+  const { state: offline } = useOffline();
+  const run = useMaintenanceAction(slug);
+  const online = offline.online;
 
-  const open = isOpenStatus(wo.status);
+  // What this order shows now: the server's status moved on by actions still waiting to be sent from this device.
+  const shown = overlayStatus(wo.id, wo.status, offline.items);
+  const status = shown.status as WorkOrder["status"];
+  const waitingNotes = queuedNotes(wo.id, offline.items);
+
+  // When queued actions get sent, pull the server's truth back in.
+  const syncedCount = offline.items.filter((i) => i.state === "synced").length;
+  const lastSynced = useRef(syncedCount);
+  useEffect(() => {
+    if (syncedCount > lastSynced.current && offline.online) router.refresh();
+    lastSynced.current = syncedCount;
+  }, [syncedCount, offline.online, router]);
+
+  const open = isOpenStatus(status);
   const api = `/api/hotel/maintenance/work-orders/${wo.id}`;
 
   async function patch(body: Record<string, unknown>, success?: string): Promise<boolean> {
@@ -77,9 +100,62 @@ export function WorkOrderDetailClient({
     return true;
   }
 
-  async function setStatus(status: string, extra: Record<string, unknown> = {}) {
-    const ok = await patch({ action: "status", status, ...extra }, status === "completed" ? "Marked completed." : undefined);
+  /** Shows the result of a queueable action. Returns true when it was sent or saved. */
+  function report(r: MtRunResult, done: string): boolean {
+    if (r.kind === "sent") {
+      setNotice(done);
+      router.refresh();
+      return true;
+    }
+    if (r.kind === "queued") {
+      setNotice(`${done} Kept on this device. It will be sent when the connection is back.`);
+      return true;
+    }
+    setError(r.kind === "conflict" ? `Someone else got there first. ${r.message}` : r.message);
+    return false;
+  }
+
+  async function setStatus(next: string, extra: Record<string, unknown> = {}) {
+    // Starting and finishing can wait on the device. Hold, cancel and reopen need a connection.
+    if (next === "in_progress" && wo.status !== "on_hold") {
+      setError("");
+      setNotice("");
+      setBusy(true);
+      const r = await run(startAction(wo.id, wo.woNumber));
+      setBusy(false);
+      if (report(r, "Work started.")) setMode("");
+      return;
+    }
+    if (next === "completed") {
+      setError("");
+      setNotice("");
+      const notesText = String(extra.resolutionNotes ?? "").trim();
+      if (!notesText) return setError("Say what was done to fix it.");
+      const minutes = typeof extra.labourMinutes === "number" && Number.isFinite(extra.labourMinutes) ? extra.labourMinutes : undefined;
+      setBusy(true);
+      const r = await run(completeAction(wo.id, wo.woNumber, notesText, minutes, finishPhotos));
+      setBusy(false);
+      if (report(r, "Marked completed.")) {
+        setMode("");
+        setFinishPhotos([]);
+      }
+      return;
+    }
+    const ok = await patch({ action: "status", status: next, ...extra });
     if (ok) setMode("");
+  }
+
+  async function addNote() {
+    if (!comment.trim() && notePhotos.length === 0) return;
+    setError("");
+    setNotice("");
+    setBusy(true);
+    const r = await run(noteAction(wo.id, wo.woNumber, comment.trim(), notePhotos));
+    setBusy(false);
+    if (report(r, "Note added.")) {
+      setComment("");
+      setNotePhotos([]);
+    }
   }
 
   async function issuePart(e: React.FormEvent) {
@@ -121,9 +197,15 @@ export function WorkOrderDetailClient({
       <HmsCard id="wo-summary" title={wo.title} description={`${wo.woNumber} · ${whereOf(wo)}`}>
         <div className="flex flex-wrap items-center gap-2">
           <PriorityPill priority={wo.priority} />
-          <StatusPill status={wo.status} />
-          <DueText wo={wo} />
+          <StatusPill status={status} />
+          {shown.notSent ? <NotSentYet /> : null}
+          <DueText wo={{ ...wo, status }} />
         </div>
+        {!online ? (
+          <p role="status" className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            No connection. You can start work, mark it done and add notes or photos: they are kept on this device and sent when the signal is back. Assigning, priority, room changes and parts need a connection.
+          </p>
+        ) : null}
         {wo.description ? <p className="mt-3 whitespace-pre-line text-sm text-slate-700">{wo.description}</p> : null}
         <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-3">
           <div>
@@ -164,7 +246,7 @@ export function WorkOrderDetailClient({
                   id="d-tech"
                   className={hmsInput}
                   value={wo.technicianId ?? ""}
-                  disabled={busy || !open}
+                  disabled={busy || !open || !online}
                   onChange={(e) => patch({ action: "assign", technicianId: e.target.value || null })}
                 >
                   <option value="">Nobody</option>
@@ -180,7 +262,7 @@ export function WorkOrderDetailClient({
                   id="d-priority"
                   className={hmsInput}
                   value={wo.priority}
-                  disabled={busy || !open}
+                  disabled={busy || !open || !online}
                   onChange={(e) => patch({ action: "priority", priority: e.target.value as WoPriority })}
                 >
                   {WO_PRIORITIES.map((p) => (
@@ -193,18 +275,18 @@ export function WorkOrderDetailClient({
             </div>
 
             <div className="flex flex-wrap gap-2">
-              {wo.status !== "in_progress" && open && wo.status !== "on_hold" ? (
+              {status !== "in_progress" && open && status !== "on_hold" ? (
                 <button type="button" disabled={busy} className={hmsButton.secondary} onClick={() => setStatus("in_progress")}>
                   Start work
                 </button>
               ) : null}
-              {wo.status === "on_hold" ? (
-                <button type="button" disabled={busy} className={hmsButton.secondary} onClick={() => setStatus("in_progress")}>
+              {status === "on_hold" ? (
+                <button type="button" disabled={busy || !online} className={hmsButton.secondary} onClick={() => setStatus("in_progress")}>
                   Resume
                 </button>
               ) : null}
-              {open && wo.status !== "on_hold" ? (
-                <button type="button" disabled={busy} className={hmsButton.secondary} onClick={() => setMode(mode === "hold" ? "" : "hold")}>
+              {open && status !== "on_hold" ? (
+                <button type="button" disabled={busy || !online} className={hmsButton.secondary} onClick={() => setMode(mode === "hold" ? "" : "hold")}>
                   Put on hold
                 </button>
               ) : null}
@@ -214,11 +296,11 @@ export function WorkOrderDetailClient({
                 </button>
               ) : null}
               {open ? (
-                <button type="button" disabled={busy} className={hmsButton.danger} onClick={() => setMode(mode === "cancel" ? "" : "cancel")}>
+                <button type="button" disabled={busy || !online} className={hmsButton.danger} onClick={() => setMode(mode === "cancel" ? "" : "cancel")}>
                   Cancel order
                 </button>
               ) : (
-                <button type="button" disabled={busy} className={hmsButton.secondary} onClick={() => setStatus("open")}>
+                <button type="button" disabled={busy || !online} className={hmsButton.secondary} onClick={() => setStatus("open")}>
                   Reopen
                 </button>
               )}
@@ -229,7 +311,7 @@ export function WorkOrderDetailClient({
                 <HmsField id="d-hold" label="Why is it on hold?">
                   <input id="d-hold" className={hmsInput} value={holdReason} onChange={(e) => setHoldReason(e.target.value)} placeholder="Waiting for a part, guest in room…" maxLength={500} />
                 </HmsField>
-                <button type="button" disabled={busy} className={hmsButton.primary} onClick={() => setStatus("on_hold", { holdReason })}>
+                <button type="button" disabled={busy || !online} className={hmsButton.primary} onClick={() => setStatus("on_hold", { holdReason })}>
                   Put on hold
                 </button>
               </div>
@@ -242,6 +324,7 @@ export function WorkOrderDetailClient({
                 <HmsField id="d-labour" label="Time spent (minutes)" optional>
                   <input id="d-labour" inputMode="numeric" className={hmsInput} value={labour} onChange={(e) => setLabour(e.target.value)} />
                 </HmsField>
+                <MtPhotoPicker photos={finishPhotos} onChange={setFinishPhotos} onProblem={setError} disabled={busy} />
                 {wo.roomBlockId ? <p className="text-sm text-slate-600">The room will be released to housekeeping to clean.</p> : null}
                 <button
                   type="button"
@@ -256,7 +339,7 @@ export function WorkOrderDetailClient({
             {mode === "cancel" ? (
               <div className="space-y-2 rounded-xl bg-slate-50 p-3">
                 <p className="text-sm text-slate-700">Cancel this order? {wo.roomBlockId ? "The room block will be lifted too." : ""}</p>
-                <button type="button" disabled={busy} className={hmsButton.danger} onClick={() => setStatus("cancelled")}>
+                <button type="button" disabled={busy || !online} className={hmsButton.danger} onClick={() => setStatus("cancelled")}>
                   Yes, cancel it
                 </button>
               </div>
@@ -274,7 +357,7 @@ export function WorkOrderDetailClient({
           {canManage && open ? (
             <div className="mt-3 space-y-3">
               {wo.roomBlockId ? (
-                <button type="button" disabled={busy} className={hmsButton.secondary} onClick={() => patch({ action: "release_room" }, "Room released to housekeeping.")}>
+                <button type="button" disabled={busy || !online} className={hmsButton.secondary} onClick={() => patch({ action: "release_room" }, "Room released to housekeeping.")}>
                   Put the room back in service
                 </button>
               ) : (
@@ -285,7 +368,7 @@ export function WorkOrderDetailClient({
                     </HmsField>
                     <button
                       type="button"
-                      disabled={busy}
+                      disabled={busy || !online}
                       className={hmsButton.primary}
                       onClick={() => patch({ action: "out_of_order", expectedBackAt: backAt ? new Date(backAt).toISOString() : undefined }, "Room taken out of order.")}
                     >
@@ -301,7 +384,7 @@ export function WorkOrderDetailClient({
                             <span>
                               {b.reason} (since {formatDateTime(b.since)})
                             </span>
-                            <button type="button" disabled={busy} className={hmsButton.small} onClick={() => patch({ action: "adopt_block", blockId: b.id }, "Linked. Finishing this order will lift that block.")}>
+                            <button type="button" disabled={busy || !online} className={hmsButton.small} onClick={() => patch({ action: "adopt_block", blockId: b.id }, "Linked. Finishing this order will lift that block.")}>
                               Link this block
                             </button>
                           </li>
@@ -329,7 +412,7 @@ export function WorkOrderDetailClient({
                 <span className="flex items-center gap-3">
                   <span className="tabular-nums text-slate-700">{money(p.qty * p.unitCost, currency)}</span>
                   {canManage ? (
-                    <button type="button" disabled={busy} className={hmsButton.quiet} onClick={() => returnPart(p.id)}>
+                    <button type="button" disabled={busy || !online} className={hmsButton.quiet} onClick={() => returnPart(p.id)}>
                       Put back
                     </button>
                   ) : null}
@@ -362,7 +445,7 @@ export function WorkOrderDetailClient({
             <HmsField id="p-qty" label="How many">
               <input id="p-qty" inputMode="decimal" className={hmsInput} value={partQty} onChange={(e) => setPartQty(e.target.value)} />
             </HmsField>
-            <button type="submit" disabled={busy} className={hmsButton.primary}>
+            <button type="submit" disabled={busy || !online} className={hmsButton.primary}>
               Use part
             </button>
           </form>
@@ -374,9 +457,28 @@ export function WorkOrderDetailClient({
           {events.map((ev) => (
             <li key={ev.id} className="text-sm">
               <p className="text-slate-900">{ev.body ?? ev.kind}</p>
+              {ev.photos?.length ? (
+                <div className="mt-1 flex flex-wrap gap-2">
+                  {ev.photos.map((u, i) => (
+                    <a key={i} href={u} target="_blank" rel="noreferrer">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={u} alt={`Photo ${i + 1}`} className="h-16 w-16 rounded-lg object-cover" />
+                    </a>
+                  ))}
+                </div>
+              ) : null}
               <p className="text-xs text-slate-500">
                 {ev.actorName ?? "System"} · {formatDateTime(ev.createdAt)}
               </p>
+            </li>
+          ))}
+          {waitingNotes.map((n) => (
+            <li key={n.clientRef} className="text-sm">
+              <p className="text-slate-900">
+                {n.text}
+                <NotSentYet />
+              </p>
+              <p className="text-xs text-slate-500">You · {formatDateTime(new Date(n.at).toISOString())}</p>
             </li>
           ))}
         </ol>
@@ -384,8 +486,7 @@ export function WorkOrderDetailClient({
           className="mt-4 flex flex-wrap items-end gap-2"
           onSubmit={async (e) => {
             e.preventDefault();
-            if (!comment.trim()) return;
-            if (await patch({ action: "comment", text: comment })) setComment("");
+            await addNote();
           }}
         >
           <div className="min-w-0 flex-1 basis-64">
@@ -393,7 +494,10 @@ export function WorkOrderDetailClient({
               <input id="d-comment" className={hmsInput} value={comment} onChange={(e) => setComment(e.target.value)} maxLength={2000} />
             </HmsField>
           </div>
-          <button type="submit" disabled={busy || !comment.trim()} className={hmsButton.secondary}>
+          <div className="basis-full">
+            <MtPhotoPicker photos={notePhotos} onChange={setNotePhotos} onProblem={setError} disabled={busy} />
+          </div>
+          <button type="submit" disabled={busy || (!comment.trim() && notePhotos.length === 0)} className={hmsButton.secondary}>
             Add note
           </button>
         </form>

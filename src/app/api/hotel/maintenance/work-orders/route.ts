@@ -4,6 +4,9 @@ import { authMaintenance, fail, isFailure } from "@/lib/hms/maintenance-api";
 import { createWorkOrder, listWorkOrders } from "@/lib/hms/maintenance-orders";
 import { takeRoomOutOfOrder } from "@/lib/hms/maintenance-rooms";
 import { WO_PRIORITIES, WO_SOURCES, WO_STATUSES } from "@/lib/hms/maintenance-shared";
+import { MT_MAX_ACTION_AGE_HOURS, mtMetaSchema, mtPhotosSchema, storeMaintenancePhotos } from "@/lib/hms/maintenance-offline";
+import { addEvent } from "@/lib/hms/maintenance-orders";
+import { runQueueableAction } from "@/lib/hms/pwa/queueable";
 
 /**
  * GET  /api/hotel/maintenance/work-orders?slug=...&status=open|all|<status>&priority=&technicianId=&roomUnitId=&assetId=&q=
@@ -27,6 +30,9 @@ const PostSchema = z.object({
   externalRef: z.string().max(120).optional(),
   takeRoomOutOfOrder: z.boolean().optional(),
   expectedBackAt: z.string().optional(),
+  /** A fault logged on a device and sent later: the queued contract (clientRef, offlineAt, photos). */
+  photos: mtPhotosSchema,
+  ...mtMetaSchema.shape,
 });
 
 export async function GET(req: Request) {
@@ -54,6 +60,53 @@ export async function POST(req: Request) {
     const { auth, caps, actor } = a;
     if ((body.technicianId || body.takeRoomOutOfOrder) && !caps.canManage) {
       return fail("Only Maintenance or a manager can assign a technician or take a room out of order.", 403);
+    }
+
+    if (body.clientRef) {
+      // A queued fault. Assigning and room blocks stay online only (plan 7), so they are refused here.
+      if (body.technicianId || body.takeRoomOutOfOrder) {
+        return fail("Assigning a technician or taking a room out of order needs a connection. Raise the fault, then do it from the order.");
+      }
+      const clientRef = body.clientRef;
+      const out = await runQueueableAction({
+        service: auth.service,
+        tenantId: auth.tenant.id,
+        kind: "maintenance-new-fault",
+        meta: { clientRef, offlineAt: body.offlineAt, clockSkewMs: body.clockSkewMs },
+        maxAgeHours: MT_MAX_ACTION_AGE_HOURS,
+        handler: async (ctx) => {
+          let roomUnitId = body.roomUnitId;
+          if (!roomUnitId && body.roomCode) {
+            const { data: unit } = await auth.service.schema("hotel").from("room_units").select("id").eq("tenant_id", auth.tenant.id).eq("room_code", body.roomCode.trim()).maybeSingle();
+            if (!unit) return { error: `Room ${body.roomCode} was not found.`, status: 404 };
+            roomUnitId = unit.id as string;
+          }
+          const stored = await storeMaintenancePhotos(auth.service, auth.tenant.id, ctx.entityId, body.photos);
+          if ("error" in stored) return { error: stored.error };
+          const created = await createWorkOrder(auth.service, {
+            tenantId: auth.tenant.id,
+            id: ctx.entityId,
+            offlineAt: ctx.offlineAt,
+            title: body.title,
+            description: body.description,
+            category: body.category,
+            priority: body.priority,
+            source: body.source,
+            roomUnitId,
+            locationText: body.locationText,
+            assetId: body.assetId,
+            externalRef: clientRef,
+            actor,
+          });
+          if (created.error || !created.workOrder) return { error: created.error ?? "Could not save." };
+          if (created.existing) return { duplicate: true, result: { id: created.workOrder.id, workOrder: created.workOrder } };
+          if (stored.urls.length) {
+            await addEvent(auth.service, auth.tenant.id, created.workOrder.id, "photo", "Photo added", actor, { photos: stored.urls });
+          }
+          return { ok: true, entityType: "maintenance_work_order", entityId: created.workOrder.id, result: { workOrder: created.workOrder } };
+        },
+      });
+      return NextResponse.json(out.body, { status: out.status });
     }
 
     let roomUnitId = body.roomUnitId;
