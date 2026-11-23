@@ -4,13 +4,16 @@ import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { getHousekeepingCapabilities } from "@/lib/hms/housekeeping-rbac";
 import { appendGuestRequestEvent, canTransitionStatus } from "@/lib/hms/guest-services";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
+import { runQueueableAction } from "@/lib/hms/pwa/queueable";
+import { HK_MAX_ACTION_AGE_HOURS, hkMetaSchema } from "@/lib/hms/housekeeping-offline";
 
-const BodySchema = z.object({ slug: z.string().min(1) });
+const BodySchema = hkMetaSchema.extend({ slug: z.string().min(1) });
 
 /**
  * HK-11: completing a guest-request checklist item on a Housekeeping task marks the
  * corresponding `hotel.guest_requests` row `completed`, reusing Front Desk's existing
  * status lifecycle rather than a parallel Housekeeping-owned "done" flag.
+ * Queueable: a request someone else already closed goes to review instead of failing silently.
  */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -35,46 +38,63 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       return NextResponse.json({ error: "This request does not belong to Housekeeping." }, { status: 403 });
     }
 
-    const status = request.status as string;
-    const canCompleteDirectly = canTransitionStatus(status, "completed");
-    /** "pending"/"assigned" can't jump straight to "completed" in the status machine — bridge
-     * through "in_progress" first so a single "Mark done" click always works regardless of
-     * where Front Desk left the request, instead of forcing staff to click through each step. */
-    if (!canCompleteDirectly && !canTransitionStatus(status, "in_progress")) {
-      return NextResponse.json({ error: `Cannot complete a request in status ${status}.` }, { status: 400 });
-    }
-
-    if (!canCompleteDirectly) {
-      await auth.service
-        .schema("hotel")
-        .from("guest_requests")
-        .update({ status: "in_progress", updated_at: new Date().toISOString() })
-        .eq("id", id);
-    }
-
-    await auth.service
-      .schema("hotel")
-      .from("guest_requests")
-      .update({ status: "completed", completed_at: new Date().toISOString(), updated_at: new Date().toISOString() })
-      .eq("id", id);
-
-    await appendGuestRequestEvent(auth.service, {
+    const queued = Boolean(body.clientRef);
+    const out = await runQueueableAction({
+      service: auth.service,
       tenantId: auth.tenant.id,
-      guestRequestId: id,
-      action: "completed",
-      payload: { source: "housekeeping_task" },
-      actorUserId: auth.user.id,
-    });
+      kind: "hk-guest-request-done",
+      meta: body,
+      maxAgeHours: HK_MAX_ACTION_AGE_HOURS,
+      handler: async (ctx) => {
+        const status = request.status as string;
+        if (queued && (status === "completed" || status === "cancelled")) {
+          return {
+            conflict: `This guest request was already ${status === "completed" ? "marked done" : "cancelled"} by someone else, so your update was not applied.`,
+          };
+        }
+        const canCompleteDirectly = canTransitionStatus(status, "completed");
+        /** "pending"/"assigned" can't jump straight to "completed" in the status machine — bridge
+         * through "in_progress" first so a single "Mark done" click always works regardless of
+         * where Front Desk left the request, instead of forcing staff to click through each step. */
+        if (!canCompleteDirectly && !canTransitionStatus(status, "in_progress")) {
+          return queued
+            ? { conflict: `This guest request is now ${status}, so your update was not applied.` }
+            : { error: `Cannot complete a request in status ${status}.` };
+        }
 
-    await writeAuditLog({
-      tenantId: auth.tenant.id,
-      actorUserId: auth.user.id,
-      action: "guest_service_request_completed",
-      entityType: "guest_request",
-      entityId: id,
-    });
+        const nowIso = new Date().toISOString();
+        if (!canCompleteDirectly) {
+          await auth.service.schema("hotel").from("guest_requests").update({ status: "in_progress", updated_at: nowIso }).eq("id", id);
+        }
+        await auth.service
+          .schema("hotel")
+          .from("guest_requests")
+          .update({
+            status: "completed",
+            completed_at: ctx.offlineAt ? ctx.offlineAt.toISOString() : nowIso,
+            updated_at: nowIso,
+          })
+          .eq("id", id);
 
-    return NextResponse.json({ ok: true });
+        await appendGuestRequestEvent(auth.service, {
+          tenantId: auth.tenant.id,
+          guestRequestId: id,
+          action: "completed",
+          payload: { source: "housekeeping_task", offline: ctx.tookOffline },
+          actorUserId: auth.user.id,
+        });
+
+        await writeAuditLog({
+          tenantId: auth.tenant.id,
+          actorUserId: auth.user.id,
+          action: "guest_service_request_completed",
+          entityType: "guest_request",
+          entityId: id,
+        });
+        return { ok: true, entityType: "guest_request", entityId: id };
+      },
+    });
+    return NextResponse.json(out.body, { status: out.status });
   } catch (e) {
     if (e instanceof z.ZodError) {
       return NextResponse.json({ error: e.issues[0]?.message }, { status: 400 });

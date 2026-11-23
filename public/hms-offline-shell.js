@@ -70,12 +70,175 @@
     return;
   }
 
-  openDb(pointer.db).then(function (db) {
-    if (!db) {
-      copyEl.textContent = "Saved data could not be opened on this device.";
-      return;
-    }
+  var HK_TASKS = "housekeeping:my-tasks";
+  var NEXT = { dirty: ["Start cleaning", "cleaning_in_progress"], cleaning_in_progress: ["Mark cleaned", "cleaned"] };
+  var RANK = { dirty: 0, cleaning_in_progress: 1, cleaned: 2 };
+
+  function ref() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    return "hk-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+  }
+  function readOne(db, store, key) {
+    return new Promise(function (resolve) {
+      try {
+        var r = db.transaction(store).objectStore(store).get(key);
+        r.onsuccess = function () {
+          resolve(r.result);
+        };
+        r.onerror = function () {
+          resolve(undefined);
+        };
+      } catch (e) {
+        resolve(undefined);
+      }
+    });
+  }
+  /* Saves one action in the outbox in the same shape the app writes (see outbox-core createItem). The app sends it when it is open and online. */
+  function enqueue(db, items, input) {
+    return readOne(db, "meta", "offsetMs").then(function (row) {
+      var seq =
+        items.reduce(function (m, i) {
+          return Math.max(m, i.seq || 0);
+        }, 0) + 1;
+      var item = {
+        format: 1,
+        clientRef: ref(),
+        userId: pointer.userId,
+        slug: slug,
+        dept: "housekeeping",
+        kind: input.kind,
+        recordKey: input.recordKey,
+        endpoint: input.endpoint,
+        payload: input.payload,
+        label: input.label,
+        createdAt: Date.now(),
+        createdOffsetMs: row && typeof row.value === "number" ? row.value : null,
+        seq: seq,
+        state: "pending",
+        attempts: 0,
+        message: null,
+        nextAttemptAt: 0,
+        syncedAt: null,
+        maxAgeHours: 24,
+      };
+      return new Promise(function (resolve) {
+        var tx = db.transaction("outbox", "readwrite");
+        tx.objectStore("outbox").put(item);
+        tx.oncomplete = function () {
+          resolve(true);
+        };
+        tx.onerror = function () {
+          resolve(false);
+        };
+      });
+    });
+  }
+  function statusFor(task, queue) {
+    var status = task.status;
+    var unsent = false;
+    queue.forEach(function (i) {
+      if (i.recordKey !== "hk-task:" + task.id || (i.state !== "pending" && i.state !== "sending")) return;
+      var to = i.payload && i.payload.status;
+      if (RANK[to] !== undefined && RANK[to] > (RANK[status] === undefined ? -1 : RANK[status])) status = to;
+      unsent = true;
+    });
+    return { status: status, unsent: unsent };
+  }
+  function doneRequestIds(queue) {
+    var out = {};
+    queue.forEach(function (i) {
+      if (i.kind === "hk-guest-request-done" && (i.state === "pending" || i.state === "sending")) out[String(i.recordKey).replace("hk-request:", "")] = true;
+    });
+    return out;
+  }
+  function renderHousekeeping(db, snap, queue) {
+    var data = snap.data || {};
+    var tasks = data.tasks || [];
+    var card = el("section", null, "card");
+    card.appendChild(el("h2", "My tasks"));
+    card.appendChild(el("p", "Saved at " + hhmm(snap.fetchedAt) + ". Buttons here save your work on this device and send it when you are back online.", "muted"));
+    if (!tasks.length) card.appendChild(el("p", "No open housekeeping tasks in this saved copy."));
+    var doneReq = doneRequestIds(queue);
+    tasks.forEach(function (t) {
+      var st = statusFor(t, queue);
+      var row = el("div", null, "task");
+      var head = el("div", null, "task-head");
+      head.appendChild(el("strong", "Room " + t.roomCode));
+      head.appendChild(el("span", String(st.status).replace(/_/g, " "), "chip chip-off"));
+      if (st.unsent) head.appendChild(el("span", "Not sent yet", "chip chip-ok"));
+      row.appendChild(head);
+      row.appendChild(el("p", String(t.taskType || "").replace(/_/g, " "), "muted"));
+      var next = NEXT[st.status];
+      var reqs = (data.guestRequestsByTask && data.guestRequestsByTask[t.id]) || [];
+      reqs.forEach(function (r) {
+        if (doneReq[r.id]) return;
+        var line = el("p", "Guest asked: " + r.requestType + (r.details ? " - " + r.details : ""), "muted");
+        var b = el("button", "Mark done", "small");
+        b.type = "button";
+        b.onclick = function () {
+          b.disabled = true;
+          enqueue(db, queue, {
+            kind: "hk-guest-request-done",
+            recordKey: "hk-request:" + r.id,
+            endpoint: "/api/hotel/housekeeping/guest-requests/" + r.id + "/complete",
+            payload: {},
+            label: "Guest request done: " + r.requestType,
+          }).then(function () {
+            paint(db);
+          });
+        };
+        line.appendChild(b);
+        row.appendChild(line);
+      });
+      if (next) {
+        var btn = el("button", next[0]);
+        btn.type = "button";
+        btn.onclick = function () {
+          btn.disabled = true;
+          var pars = (data.parsByTask && data.parsByTask[t.id]) || [];
+          var input =
+            next[1] === "cleaned" && pars.length
+              ? {
+                  kind: "hk-task-complete",
+                  recordKey: "hk-task:" + t.id,
+                  endpoint: "/api/hotel/housekeeping/tasks/" + t.id + "/complete",
+                  payload: {
+                    status: "cleaned",
+                    lines: pars
+                      .filter(function (p) {
+                        return p.parQty > 0;
+                      })
+                      .map(function (p) {
+                        return { itemId: p.itemId, qty: p.parQty };
+                      }),
+                    missingLines: [],
+                  },
+                  label: "Room " + t.roomCode + ": mark cleaned",
+                }
+              : {
+                  kind: "hk-task-advance",
+                  recordKey: "hk-task:" + t.id,
+                  endpoint: "/api/hotel/housekeeping/tasks/" + t.id,
+                  payload: { status: next[1] },
+                  label: "Room " + t.roomCode + ": " + (next[1] === "cleaned" ? "mark cleaned" : "start cleaning"),
+                };
+          enqueue(db, queue, input).then(function () {
+            paint(db);
+          });
+        };
+        row.appendChild(btn);
+      } else if (st.status === "cleaned") {
+        row.appendChild(el("p", "Cleaned. Waiting for inspection.", "muted"));
+      }
+      card.appendChild(row);
+    });
+    return card;
+  }
+
+  function paint(db) {
     Promise.all([readAll(db, "snapshots"), readAll(db, "outbox")]).then(function (res) {
+      listEl.textContent = "";
+      queueEl.textContent = "";
       var now = Date.now();
       var snaps = res[0].filter(function (s) {
         return now - s.fetchedAt <= s.ttlMs;
@@ -96,6 +259,10 @@
         );
         copyEl.textContent = "Saved copy from " + hhmm(latest) + ". Not live.";
         snaps.forEach(function (s) {
+          if (s.key === HK_TASKS && s.data && s.data.tasks) {
+            listEl.appendChild(renderHousekeeping(db, s, queue));
+            return;
+          }
           var card = el("section", null, "card");
           card.appendChild(el("h2", (s.summary && s.summary.title) || s.key));
           card.appendChild(el("p", "Saved at " + hhmm(s.fetchedAt), "muted"));
@@ -127,7 +294,14 @@
         card.appendChild(ul2);
         queueEl.appendChild(card);
       }
-      db.close();
     });
+  }
+
+  openDb(pointer.db).then(function (db) {
+    if (!db) {
+      copyEl.textContent = "Saved data could not be opened on this device.";
+      return;
+    }
+    paint(db);
   });
 })();

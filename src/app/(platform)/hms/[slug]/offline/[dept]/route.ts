@@ -37,6 +37,7 @@ main{max-width:40rem;margin:0 auto;padding:1rem}
 .card{margin:0 0 1rem;padding:1rem;border-radius:.75rem;background:#fff;border:1px solid #e2e8f0}
 .card h2{margin:0 0 .25rem;font-size:1rem}.card ul{margin:.5rem 0 0;padding-left:1.25rem}.card li{margin:.25rem 0}
 .muted{color:#475569;font-size:.875rem;margin:.25rem 0}
+.task{padding:.75rem 0;border-top:1px solid #e2e8f0}.task-head{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}.task button{margin-top:.5rem;width:100%}button.small{min-height:36px;padding:.25rem .75rem;margin:0 0 0 .5rem;width:auto}
 .actions{display:flex;flex-wrap:wrap;gap:.75rem;margin-top:1rem}
 button,a.btn{min-height:44px;padding:.75rem 1.25rem;border-radius:.5rem;font:inherit;font-weight:600;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center}
 button{border:0;background:var(--theme);color:#fff}a.btn{border:2px solid var(--theme);color:inherit}
@@ -55,7 +56,7 @@ button:focus-visible,a.btn:focus-visible{outline:3px solid var(--ink);outline-of
 <a id="shell-open" class="btn" href="/hms/${esc(slug)}" hidden>Open the app</a>
 </div>
 </main>
-<script src="/hms-offline-shell.js?v=v1"></script>
+<script src="/hms-offline-shell.js?v=v2"></script>
 </body>
 </html>`;
 

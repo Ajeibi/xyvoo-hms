@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { BellRing, ClipboardCheck, Sparkles } from "lucide-react";
+import { BellRing, ClipboardCheck, MessageSquarePlus, PackageSearch, Sparkles, Wrench } from "lucide-react";
 import { HmsEmptyState, HmsPage, HmsPageHeader, hmsButton } from "@/components/hms/hms-ui";
 import { HmsSectionIntro } from "@/components/hms/hms-ui-client";
 import { useFrontDeskRealtime } from "@/hooks/useFrontDeskRealtime";
@@ -15,6 +15,20 @@ import { PriorityBadge, RoomFlagBadges, SlaCountdown, StatusBadge, taskTypeLabel
 import { HousekeepingSubNav } from "@/components/hms/housekeeping/HousekeepingSubNav";
 import { HousekeepingAssigneeField } from "@/components/hms/housekeeping/HousekeepingAssigneeField";
 import { HousekeepingNewTaskDialog, type HousekeepingRoomOption } from "@/components/hms/housekeeping/HousekeepingNewTaskDialog";
+import { HousekeepingQuickDialog, type HkQuickMode } from "@/components/hms/housekeeping/HousekeepingQuickDialog";
+import { useHousekeepingAction, type HkRunResult } from "@/components/hms/housekeeping/useHousekeepingAction";
+import { useOffline } from "@/components/hms/pwa/offline/offline-context";
+import { NotSentYet, SavedCopyBanner } from "@/components/hms/pwa/offline/SavedCopyBanner";
+import {
+  HK_SNAPSHOT_ROOMS,
+  HK_SNAPSHOT_TASKS,
+  HK_SNAPSHOT_TTL_MS,
+  advanceAction,
+  completeAction,
+  guestDoneAction,
+  overlayStatus,
+  queuedGuestDoneIds,
+} from "@/lib/hms/pwa/offline/housekeeping-actions";
 
 const NEXT_STATUS: Record<string, { label: string; status: string } | null> = {
   dirty: { label: "Start cleaning", status: "cleaning_in_progress" },
@@ -54,7 +68,53 @@ export function HousekeepingMyTasksClient({
   const [completingTaskId, setCompletingTaskId] = useState<string | null>(null);
   const [draft, setDraft] = useState<Record<string, SupplyDraft>>({});
   const [now] = useClientNow();
+  const [quick, setQuick] = useState<{ mode: HkQuickMode; roomCode?: string } | null>(null);
+  const { manager, state: offline } = useOffline();
+  const run = useHousekeepingAction(slug);
   useFrontDeskRealtime(tenantId, true);
+
+  // Keep a saved copy of this list on the device (with a time to live) for when the signal drops.
+  const tasksKey = useMemo(() => JSON.stringify({ tasks, guestRequestsByTask, parsByTask }), [tasks, guestRequestsByTask, parsByTask]);
+  const [savedAt, setSavedAt] = useState<number | null>(null);
+  useEffect(() => {
+    if (!manager || !offline.ready) return;
+    const lines = tasks.map((t) => `Room ${t.roomCode} · ${taskTypeLabel(t.taskType)} · ${t.status.replace(/_/g, " ")}`);
+    void manager
+      .saveSnapshot(
+        HK_SNAPSHOT_TASKS,
+        { slug, tasks, settings, guestRequestsByTask, parsByTask },
+        { title: "My tasks", lines: lines.length ? lines : ["No open housekeeping tasks."] },
+        HK_SNAPSHOT_TTL_MS,
+      )
+      .then((ok) => (ok ? setSavedAt(Date.now()) : undefined));
+    void manager.saveSnapshot(HK_SNAPSHOT_ROOMS, { slug, rooms }, { title: "Rooms", lines: [`${rooms.length} rooms saved`] }, HK_SNAPSHOT_TTL_MS);
+    // The key covers tasks, requests and par lists; settings and rooms change rarely and ride along.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [manager, offline.ready, tasksKey]);
+
+  // When queued actions get sent, pull the server's truth back in.
+  const syncedCount = offline.items.filter((i) => i.state === "synced").length;
+  const lastSynced = useRef(syncedCount);
+  useEffect(() => {
+    if (syncedCount > lastSynced.current && offline.online) router.refresh();
+    lastSynced.current = syncedCount;
+  }, [syncedCount, offline.online, router]);
+
+  const hkItems = offline.items;
+  const doneRequests = useMemo(() => queuedGuestDoneIds(hkItems), [hkItems]);
+
+  const report = (r: HkRunResult, okMessage: string) => {
+    if (r.kind === "sent") {
+      toastSuccess(okMessage);
+      return true;
+    }
+    if (r.kind === "queued") {
+      toastSuccess(okMessage, "Kept on this device. It will be sent when the connection is back.");
+      return true;
+    }
+    toastError(r.kind === "conflict" ? "Someone else got there first" : "Could not update", r.message);
+    return false;
+  };
 
   const startBusy = (id: string) => setBusyIds((prev) => new Set(prev).add(id));
   const stopBusy = (id: string) =>
@@ -64,23 +124,13 @@ export function HousekeepingMyTasksClient({
       return next;
     });
 
-  const advance = async (taskId: string, status: string, label: string) => {
-    startBusy(taskId);
+  const advance = async (task: HousekeepingTaskRow, status: "cleaning_in_progress" | "cleaned", label: string) => {
+    startBusy(task.id);
     try {
-      const res = await fetch(`/api/hotel/housekeeping/tasks/${taskId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug, status }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        toastError("Could not update task", data.error ?? "Try again.");
-        return;
-      }
-      toastSuccess(label);
-      router.refresh();
+      const r = await run(advanceAction(task.id, task.roomCode, status));
+      if (report(r, label) && r.kind === "sent") router.refresh();
     } finally {
-      stopBusy(taskId);
+      stopBusy(task.id);
     }
   };
 
@@ -102,45 +152,29 @@ export function HousekeepingMyTasksClient({
         .filter((p) => draft[p.itemId]?.missing)
         .map((p) => ({ itemId: p.itemId, qty: p.parQty }));
 
-      const res = await fetch(`/api/hotel/housekeeping/tasks/${task.id}/complete`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug, lines, missingLines }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        toastError("Could not complete task", data.error ?? "Try again.");
+      const r = await run(completeAction(task.id, task.roomCode, lines, missingLines));
+      if (r.kind === "sent" && Array.isArray(r.data.warnings) && r.data.warnings.length) {
+        toastError("Completed with a supply issue", (r.data.warnings as string[]).join(" "));
+        setCompletingTaskId(null);
+        router.refresh();
         return;
       }
-      if (data.warnings?.length) {
-        toastError("Completed with a supply issue", data.warnings.join(" "));
-      } else {
-        toastSuccess(`Room ${task.roomCode}: Mark cleaned`);
+      if (report(r, `Room ${task.roomCode}: Mark cleaned`)) {
+        setCompletingTaskId(null);
+        if (r.kind === "sent") router.refresh();
       }
-      setCompletingTaskId(null);
-      router.refresh();
     } finally {
       stopBusy(task.id);
     }
   };
 
-  const completeGuestRequest = async (requestId: string) => {
-    startBusy(requestId);
+  const completeGuestRequest = async (request: HousekeepingGuestRequest) => {
+    startBusy(request.id);
     try {
-      const res = await fetch(`/api/hotel/housekeeping/guest-requests/${requestId}/complete`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        toastError("Could not update request", data.error ?? "Try again.");
-        return;
-      }
-      toastSuccess("Guest request marked done.");
-      router.refresh();
+      const r = await run(guestDoneAction(request.id, request.requestType));
+      if (report(r, "Guest request marked done.") && r.kind === "sent") router.refresh();
     } finally {
-      stopBusy(requestId);
+      stopBusy(request.id);
     }
   };
 
@@ -152,13 +186,23 @@ export function HousekeepingMyTasksClient({
         title="Housekeeping tasks"
         description="Every open room for this property, highest priority first."
         actions={
-          canCreateManualTask ? (
-            <HousekeepingNewTaskDialog slug={slug} rooms={rooms} onCreated={() => router.refresh()} />
-          ) : null
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={`${hmsButton.secondary} min-h-11`} onClick={() => setQuick({ mode: "issue" })}>
+              <Wrench className="mr-1.5 h-4 w-4" aria-hidden />
+              Report issue
+            </button>
+            <button type="button" className={`${hmsButton.secondary} min-h-11`} onClick={() => setQuick({ mode: "lost" })}>
+              <PackageSearch className="mr-1.5 h-4 w-4" aria-hidden />
+              Lost &amp; found
+            </button>
+            {canCreateManualTask ? <HousekeepingNewTaskDialog slug={slug} rooms={rooms} onCreated={() => router.refresh()} /> : null}
+          </div>
         }
       />
 
       <HousekeepingSubNav slug={slug} canAccessAllDepartments={canAccessAllDepartments} />
+
+      {!offline.online ? <SavedCopyBanner fetchedAt={savedAt ?? Date.now()} /> : null}
 
       <HmsSectionIntro
         id="housekeeping-my-tasks"
@@ -180,7 +224,9 @@ export function HousekeepingMyTasksClient({
         />
       ) : (
         <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {tasks.map((t) => {
+          {tasks.map((task) => {
+            const { status: shownStatus, notSent } = overlayStatus(task.id, task.status, hkItems);
+            const t = shownStatus === task.status ? task : { ...task, status: shownStatus as HousekeepingTaskRow["status"] };
             const next = NEXT_STATUS[t.status];
             const requests = guestRequestsByTask[t.id] ?? [];
             const pars = parsByTask[t.id] ?? [];
@@ -201,6 +247,7 @@ export function HousekeepingMyTasksClient({
 
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   <StatusBadge status={t.status} />
+                  {notSent ? <NotSentYet /> : null}
                   {now != null ? (
                     <SlaCountdown dueBy={effectiveTaskDueBy(t.createdAt, t.taskType, t.dueBy, settings)} now={now} />
                   ) : null}
@@ -223,7 +270,7 @@ export function HousekeepingMyTasksClient({
                       Guest requests
                     </p>
                     <ul className="mt-2 space-y-2">
-                      {requests.map((r) => (
+                      {requests.filter((r) => !doneRequests.has(r.id)).map((r) => (
                         <li key={r.id} className="flex items-center justify-between gap-2 text-sm text-slate-800">
                           <span>
                             {r.requestType}
@@ -233,7 +280,7 @@ export function HousekeepingMyTasksClient({
                             type="button"
                             className={`${hmsButton.secondary} min-h-9 shrink-0 px-3 py-1.5`}
                             disabled={busyIds.has(r.id)}
-                            onClick={() => void completeGuestRequest(r.id)}
+                            onClick={() => void completeGuestRequest(r)}
                           >
                             {busyIds.has(r.id) ? "Saving…" : "Mark done"}
                           </button>
@@ -312,7 +359,7 @@ export function HousekeepingMyTasksClient({
                     onClick={() =>
                       next.status === "cleaned" && pars.length > 0
                         ? openCompletion(t.id)
-                        : void advance(t.id, next.status, `Room ${t.roomCode}: ${next.label}`)
+                        : void advance(task, next.status as "cleaning_in_progress" | "cleaned", `Room ${t.roomCode}: ${next.label}`)
                     }
                   >
                     {busyIds.has(t.id) ? "Saving…" : next.label}
@@ -323,11 +370,33 @@ export function HousekeepingMyTasksClient({
                     Awaiting supervisor inspection
                   </p>
                 ) : null}
+
+                <div className="mt-3 flex flex-wrap gap-2 border-t border-violet-100 pt-3">
+                  <button type="button" className={`${hmsButton.secondary} min-h-10 px-3 py-1.5 text-sm`} onClick={() => setQuick({ mode: "issue", roomCode: t.roomCode })}>
+                    <Wrench className="mr-1 h-4 w-4" aria-hidden />
+                    Issue
+                  </button>
+                  <button type="button" className={`${hmsButton.secondary} min-h-10 px-3 py-1.5 text-sm`} onClick={() => setQuick({ mode: "lost", roomCode: t.roomCode })}>
+                    <PackageSearch className="mr-1 h-4 w-4" aria-hidden />
+                    Lost item
+                  </button>
+                  <button type="button" className={`${hmsButton.secondary} min-h-10 px-3 py-1.5 text-sm`} onClick={() => setQuick({ mode: "request", roomCode: t.roomCode })}>
+                    <MessageSquarePlus className="mr-1 h-4 w-4" aria-hidden />
+                    Guest asked
+                  </button>
+                </div>
               </li>
             );
           })}
         </ul>
       )}
+      <HousekeepingQuickDialog
+        slug={slug}
+        mode={quick?.mode ?? null}
+        roomCode={quick?.roomCode}
+        roomCodes={rooms.map((r) => r.roomCode)}
+        onClose={() => setQuick(null)}
+      />
     </HmsPage>
   );
 }

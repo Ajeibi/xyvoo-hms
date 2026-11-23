@@ -97,9 +97,17 @@ export async function createLostFoundItem(
     description: string;
     photoUrl?: string | null;
     foundByUserId: string;
+    /** Fixed id for a queued action, so a second send hits the primary key instead of inserting twice. */
+    id?: string;
+    /** When it was really found, for an item logged offline. */
+    foundAt?: string | null;
+    offlineAt?: string | null;
   },
-) {
+): Promise<{ duplicate: boolean }> {
   const { error } = await service.schema("hotel").from("lost_found_items").insert({
+    ...(params.id ? { id: params.id } : {}),
+    ...(params.foundAt ? { found_at: params.foundAt } : {}),
+    ...(params.offlineAt ? { offline_at: params.offlineAt } : {}),
     tenant_id: params.tenantId,
     room_unit_id: params.roomUnitId ?? null,
     reservation_id: params.reservationId ?? null,
@@ -107,7 +115,9 @@ export async function createLostFoundItem(
     photo_url: params.photoUrl ?? null,
     found_by: params.foundByUserId,
   });
+  if (error && (error as { code?: string }).code === "23505") return { duplicate: true };
   if (error) throw new Error(error.message);
+  return { duplicate: false };
 }
 
 export async function updateLostFoundItemStatus(
