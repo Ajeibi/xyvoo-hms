@@ -439,6 +439,76 @@
     return wrap;
   }
 
+  /* ---------- Kitchen: open tickets, mark a dish started / ready / served ---------- */
+  var KT_BOARD = "kitchen:board";
+  var KT_RANK = { pending: 0, preparing: 1, ready: 2, served: 3 };
+  var KT_KIND = { preparing: "kitchen-preparing", ready: "kitchen-ready", served: "kitchen-served" };
+  function ktStatusFor(item, queue) {
+    var status = item.kitchen_status;
+    var unsent = false;
+    queue.forEach(function (i) {
+      if (i.recordKey !== "kitchen-item:" + item.id || (i.state !== "pending" && i.state !== "sending")) return;
+      unsent = true;
+      var to = i.payload && i.payload.kitchenStatus;
+      if (KT_RANK[to] !== undefined && KT_RANK[to] > (KT_RANK[status] === undefined ? -1 : KT_RANK[status])) status = to;
+    });
+    return { status: status, unsent: unsent };
+  }
+  function ktMove(db, queue, ticket, item, move) {
+    var verb = move === "preparing" ? "started" : move;
+    enqueue(db, queue, {
+      dept: "kitchen",
+      kind: KT_KIND[move],
+      recordKey: "kitchen-item:" + item.id,
+      endpoint: "/api/hotel/fb/order-items/" + item.id,
+      payload: { kitchenStatus: move },
+      label: "#" + ticket.order_number + " " + item.name + ": " + verb,
+    }).then(function () {
+      paint(db);
+    });
+  }
+  function renderKitchen(db, snap, queue) {
+    var data = snap.data || {};
+    var wrap = el("section", null, "card");
+    wrap.appendChild(el("h2", "Kitchen tickets"));
+    wrap.appendChild(el("p", "Saved at " + hhmm(snap.fetchedAt) + ". Waiting for connection: new orders from the till and other devices cannot arrive, so this list may be missing tickets. Buttons here save your work on this device and send it when you are back online.", "muted"));
+    var shown = 0;
+    (data.tickets || []).forEach(function (t) {
+      var items = [];
+      (t.items || []).forEach(function (it) {
+        var st = ktStatusFor(it, queue);
+        if (st.status !== "served") items.push({ it: it, st: st });
+      });
+      if (!items.length) return;
+      shown++;
+      var row = el("div", null, "task");
+      var head = el("div", null, "task-head");
+      head.appendChild(el("strong", "#" + t.order_number + " · " + t.table_label));
+      if (t.rush) head.appendChild(el("span", "Rush", "chip chip-off"));
+      row.appendChild(head);
+      items.forEach(function (x) {
+        var line = el("div", null, "task-head");
+        line.appendChild(el("span", x.it.quantity + "× " + x.it.name + (x.it.notes ? " (" + x.it.notes + ")" : "")));
+        line.appendChild(el("span", x.st.status, "chip chip-off"));
+        if (x.st.unsent) line.appendChild(el("span", "Not sent yet", "chip chip-ok"));
+        [["preparing", "Preparing", x.st.status === "pending"], ["ready", "Ready", x.st.status === "pending" || x.st.status === "preparing"], ["served", "Served", x.st.status === "ready"]].forEach(function (m) {
+          if (!m[2]) return;
+          var b = el("button", m[1]);
+          b.type = "button";
+          b.onclick = function () {
+            b.disabled = true;
+            ktMove(db, queue, t, x.it, m[0]);
+          };
+          line.appendChild(b);
+        });
+        row.appendChild(line);
+      });
+      wrap.appendChild(row);
+    });
+    if (!shown) wrap.appendChild(el("p", "No tickets in this saved copy. There may be new orders you cannot see until the connection is back."));
+    return wrap;
+  }
+
   function paint(db) {
     Promise.all([readAll(db, "snapshots"), readAll(db, "outbox")]).then(function (res) {
       listEl.textContent = "";
@@ -469,6 +539,10 @@
           }
           if (s.key === MT_ORDERS && s.data && s.data.orders) {
             listEl.appendChild(renderMaintenance(db, s, queue));
+            return;
+          }
+          if (s.key === KT_BOARD && s.data && s.data.tickets) {
+            listEl.appendChild(renderKitchen(db, s, queue));
             return;
           }
           var card = el("section", null, "card");

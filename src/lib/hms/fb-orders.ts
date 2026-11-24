@@ -1054,6 +1054,8 @@ export async function markFbOrderServed(
   tenantId: string,
   orderId: string,
   performedBy?: string,
+  /** Serve only these items (the kitchen marks one dish served). Omit to serve everything that is ready. */
+  onlyItemIds?: string[],
 ) {
   const order = await loadOrderById(supabase, tenantId, orderId);
   if (!order) return { order: null, error: "Order not found." };
@@ -1062,7 +1064,9 @@ export async function markFbOrderServed(
     return { order: null, error: "Order is not ready for service." };
   }
 
-  const readyItems = order.items.filter((item) => item.kitchen_status === "ready");
+  const readyItems = order.items.filter(
+    (item) => item.kitchen_status === "ready" && (!onlyItemIds || onlyItemIds.includes(item.id)),
+  );
   if (!readyItems.length) {
     return { order: null, error: "No ready items to mark as served." };
   }
@@ -1074,6 +1078,7 @@ export async function markFbOrderServed(
     .update({ kitchen_status: "served", updated_at: now })
     .eq("order_id", orderId)
     .eq("tenant_id", tenantId)
+    .in("id", readyItems.map((item) => item.id))
     .eq("kitchen_status", "ready");
 
   if (error) return { order: null, error: error.message };

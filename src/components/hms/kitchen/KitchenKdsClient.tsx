@@ -5,6 +5,16 @@ import { AlarmClock, AlertTriangle, Check, Clock, Flame, Loader2, Printer } from
 import type { FbKitchenTicket, FbStationRow } from "@/lib/hms/fb-types";
 import { filterKitchenTicketsByStation } from "@/lib/hms/kitchen-tickets";
 import { useFbRealtime } from "@/hooks/useFbRealtime";
+import { useOffline } from "@/components/hms/pwa/offline/offline-context";
+import { NotSentYet, SavedCopyBanner } from "@/components/hms/pwa/offline/SavedCopyBanner";
+import { useKitchenAction } from "@/components/hms/kitchen/useKitchenAction";
+import {
+  KITCHEN_SNAPSHOT,
+  KITCHEN_SNAPSHOT_TTL_MS,
+  kitchenMoveAction,
+  overlayKitchenStatus,
+  type KitchenMove,
+} from "@/lib/hms/pwa/offline/kitchen-actions";
 import { useClientNow } from "@/hooks/useClientNow";
 import { HmsEmptyState, HmsPageHeader, HmsPill } from "@/components/hms/hms-ui";
 import { HmsFilterChips } from "@/components/hms/hms-ui-client";
@@ -35,7 +45,7 @@ import {
 const ACK_SNOOZE_MS = 3 * 60_000;
 const CLOCK_MS = 15_000;
 
-type KitchenItemAction = "preparing" | "ready" | "sold-out";
+type KitchenItemAction = "preparing" | "ready" | "served" | "sold-out";
 
 const KDS_BUTTON =
   "inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50";
@@ -107,29 +117,84 @@ export function KitchenKdsClient({
 }) {
   const [station, setStation] = useState("all");
   const [stations, setStations] = useState<FbStationRow[]>(initial.stations);
-  const [tickets, setTickets] = useState<FbKitchenTicket[]>(initial.tickets);
+  const [serverTickets, setTickets] = useState<FbKitchenTicket[]>(initial.tickets);
   const [overdueMinutes, setOverdueMinutes] = useState(initialOverdueMinutes);
   const [busyKeys, setBusyKeys] = useState<Set<string>>(new Set());
   const [now, refreshNow] = useClientNow(CLOCK_MS);
   const [overdueAlertOpen, setOverdueAlertOpen] = useState(false);
   const [snoozedUntil, setSnoozedUntil] = useState(0);
+  const [loadedAt, setLoadedAt] = useState(0);
   const lastBuzzAt = useRef(0);
+  const { manager, state: offline } = useOffline();
+  const runAction = useKitchenAction(slug);
+  const isOffline = !offline.online;
 
   const load = useCallback(async () => {
-    const res = await fetch(
-      `/api/hotel/fb/kitchen/board?slug=${encodeURIComponent(slug)}&station=all`,
-    );
-    const data = await res.json();
-    if (res.ok) {
-      setTickets(data.tickets ?? []);
-      setStations(data.stations ?? []);
-      if (typeof data.kitchenOverdueMinutes === "number") {
-        setOverdueMinutes(data.kitchenOverdueMinutes);
+    if (typeof navigator !== "undefined" && !navigator.onLine) return;
+    try {
+      const res = await fetch(
+        `/api/hotel/fb/kitchen/board?slug=${encodeURIComponent(slug)}&station=all`,
+        { cache: "no-store" },
+      );
+      const data = await res.json();
+      if (res.ok) {
+        setTickets(data.tickets ?? []);
+        setStations(data.stations ?? []);
+        setLoadedAt(Date.now());
+        if (typeof data.kitchenOverdueMinutes === "number") {
+          setOverdueMinutes(data.kitchenOverdueMinutes);
+        }
       }
+    } catch {
+      /* No connection: keep showing what is on the screen. */
     }
   }, [slug]);
 
   useFbRealtime(tenantId, () => void load());
+
+  // Moves still waiting to be sent show on the board as if done, marked "Not sent yet". Served dishes leave it.
+  const tickets = useMemo(
+    () =>
+      serverTickets.map((t) => ({
+        ...t,
+        items: t.items
+          .map((i) => {
+            const shown = overlayKitchenStatus(i.id, i.kitchen_status, offline.items);
+            return { ...i, kitchen_status: shown.status as typeof i.kitchen_status, notSent: shown.notSent };
+          })
+          .filter((i) => i.kitchen_status !== "served"),
+      })),
+    [serverTickets, offline.items],
+  );
+
+  useEffect(() => {
+    setLoadedAt(Date.now());
+  }, []);
+
+  // Keep a saved copy of the board on the device (with a time to live) for the offline screen.
+  useEffect(() => {
+    if (!manager || !offline.ready || !offline.online || observerMode) return;
+    const lines = serverTickets
+      .filter((t) => t.items.length > 0)
+      .map((t) => `#${t.order_number} · ${t.table_label} · ${t.items.map((i) => `${i.quantity}× ${i.name}`).join(", ")}`);
+    void manager.saveSnapshot(
+      KITCHEN_SNAPSHOT,
+      { slug, tickets: serverTickets, stations, overdueMinutes },
+      { title: "Kitchen tickets", lines: lines.length ? lines : ["No open tickets."] },
+      KITCHEN_SNAPSHOT_TTL_MS,
+    );
+  }, [manager, offline.ready, offline.online, serverTickets, stations, overdueMinutes, slug, observerMode]);
+
+  // Coming back online, or a send finishing: fetch the real board so new tickets and other devices' moves appear.
+  const wasOnline = useRef(offline.online);
+  const wasSyncing = useRef(offline.syncing);
+  useEffect(() => {
+    const cameBack = offline.online && !wasOnline.current;
+    const finishedSync = !offline.syncing && wasSyncing.current && offline.online;
+    wasOnline.current = offline.online;
+    wasSyncing.current = offline.syncing;
+    if (cameBack || finishedSync) void load();
+  }, [offline.online, offline.syncing, load]);
 
   const filtered = useMemo(
     () => filterKitchenTicketsByStation(tickets, station),
@@ -236,24 +301,32 @@ export function KitchenKdsClient({
     }
   };
 
-  const updateItem = async (itemId: string, kitchenStatus: "preparing" | "ready") => {
+  const updateItem = async (
+    itemId: string,
+    kitchenStatus: KitchenMove,
+    ticket: FbKitchenTicket,
+    itemName: string,
+  ) => {
     await withBusy(itemId, kitchenStatus, async () => {
-      const res = await fetch(`/api/hotel/fb/order-items/${itemId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug, kitchenStatus }),
-      });
-      if (!res.ok) {
-        const data = await res.json();
-        toastError("Update failed", data.error ?? "Try again.");
+      const verb = kitchenStatus === "preparing" ? "started" : kitchenStatus;
+      const result = await runAction(
+        kitchenMoveAction(itemId, kitchenStatus, `#${ticket.order_number} ${itemName}: ${verb}`),
+      );
+      if (result.kind === "queued") {
+        toastSuccess("Kept on this device", "It will be sent when the connection is back.");
         return;
+      }
+      if (result.kind === "conflict") {
+        toastError("Already moved on", result.message);
+      } else if (result.kind === "refused") {
+        toastError("Update failed", result.message);
       }
       await load();
     });
   };
 
   const markSoldOut = async (orderItemId: string, menuItemId: string | null, itemName: string) => {
-    if (!menuItemId) return;
+    if (!menuItemId || isOffline) return;
     await withBusy(orderItemId, "sold-out", async () => {
       const res = await fetch(`/api/hotel/fb/menu-items/${menuItemId}/eighty-six`, {
         method: "POST",
@@ -292,6 +365,20 @@ export function KitchenKdsClient({
           ) : null
         }
       />
+
+      {isOffline ? (
+        <div className="space-y-2">
+          <SavedCopyBanner fetchedAt={loadedAt || Date.now()} />
+          <div
+            role="alert"
+            className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-2.5 text-sm font-semibold text-rose-900"
+          >
+            Waiting for connection. New tickets from the till and other devices cannot arrive, so this list
+            may be missing orders. You can still mark dishes started, ready or served: they are kept on this
+            device and sent when the connection is back.
+          </div>
+        </div>
+      ) : null}
 
       {!observerMode ? (
       <AlertDialog
@@ -365,8 +452,12 @@ export function KitchenKdsClient({
             <HmsEmptyState
               art="basket"
               meaning="food"
-              title="No open tickets"
-              description="New orders appear here as soon as they're sent from the POS."
+              title={isOffline ? "No tickets in the saved copy" : "No open tickets"}
+              description={
+                isOffline
+                  ? "There may be new orders you cannot see until the connection is back."
+                  : "New orders appear here as soon as they're sent from the POS."
+              }
             />
           </div>
         ) : (
@@ -449,7 +540,8 @@ export function KitchenKdsClient({
                   const preparingLoading = busyKeys.has(busyKey(item.id, "preparing"));
                   const readyLoading = busyKeys.has(busyKey(item.id, "ready"));
                   const soldOutLoading = busyKeys.has(busyKey(item.id, "sold-out"));
-                  const itemBusy = preparingLoading || readyLoading || soldOutLoading;
+                  const servedLoading = busyKeys.has(busyKey(item.id, "served"));
+                  const itemBusy = preparingLoading || readyLoading || servedLoading || soldOutLoading;
                   const showCourse =
                     (multiCourse.has(ticket.id) || ticket.held.length > 0) &&
                     (index === 0 || ticket.items[index - 1].course !== item.course);
@@ -469,9 +561,12 @@ export function KitchenKdsClient({
                         {item.quantity}× {item.name}
                         {item.seat ? <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-xs font-bold text-slate-700">Seat {item.seat}</span> : null}
                       </p>
-                      <HmsPill tone={ITEM_STATUS_TONE[item.kitchen_status] ?? "slate"}>
-                        {ITEM_STATUS_LABEL[item.kitchen_status] ?? item.kitchen_status}
-                      </HmsPill>
+                      <span className="inline-flex items-center">
+                        <HmsPill tone={ITEM_STATUS_TONE[item.kitchen_status] ?? "slate"}>
+                          {ITEM_STATUS_LABEL[item.kitchen_status] ?? item.kitchen_status}
+                        </HmsPill>
+                        {(item as { notSent?: boolean }).notSent ? <NotSentYet /> : null}
+                      </span>
                     </div>
                     {item.modifiers?.length ? (
                       <ul className="mt-1 space-y-0.5 text-base font-medium text-slate-900">
@@ -495,7 +590,7 @@ export function KitchenKdsClient({
                         <button
                           type="button"
                           disabled={itemBusy}
-                          onClick={() => void updateItem(item.id, "preparing")}
+                          onClick={() => void updateItem(item.id, "preparing", ticket, item.name)}
                           className={cn(KDS_BUTTON, "border border-orange-300 bg-orange-50 text-orange-900 hover:bg-orange-100")}
                         >
                           {preparingLoading ? (
@@ -508,7 +603,7 @@ export function KitchenKdsClient({
                         <button
                           type="button"
                           disabled={itemBusy}
-                          onClick={() => void updateItem(item.id, "ready")}
+                          onClick={() => void updateItem(item.id, "ready", ticket, item.name)}
                           className={cn(KDS_BUTTON, "bg-emerald-700 text-white hover:bg-emerald-800")}
                         >
                           {readyLoading ? (
@@ -519,14 +614,25 @@ export function KitchenKdsClient({
                           Ready
                         </button>
                       ) : null}
+                      {item.kitchen_status === "ready" ? (
+                        <button
+                          type="button"
+                          disabled={itemBusy}
+                          onClick={() => void updateItem(item.id, "served", ticket, item.name)}
+                          className={cn(KDS_BUTTON, "border border-blue-300 bg-blue-50 text-blue-900 hover:bg-blue-100")}
+                        >
+                          {servedLoading ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null}
+                          Served
+                        </button>
+                      ) : null}
                       {item.menu_item_id &&
                       item.kitchen_status !== "ready" &&
                       item.kitchen_status !== "served" &&
                       item.kitchen_status !== "voided" ? (
                         <button
                           type="button"
-                          disabled={itemBusy}
-                          title="Mark this dish sold out. It will be greyed out on the POS."
+                          disabled={itemBusy || isOffline}
+                          title={isOffline ? "Needs a connection." : "Mark this dish sold out. It will be greyed out on the POS."}
                           onClick={() => void markSoldOut(item.id, item.menu_item_id, item.name)}
                           className={cn(KDS_BUTTON, "text-red-700 hover:bg-red-50")}
                         >
