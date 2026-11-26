@@ -100,6 +100,7 @@ export async function sendAlert(input: AlertInput): Promise<AlertResult> {
       severity: input.severity ?? "info",
       department: input.department ?? null,
       assigneeUserId: input.assigneeUserId ?? null,
+      entityId: input.entityId ?? null,
     });
     return { id: data.id as string };
   } catch (e) {

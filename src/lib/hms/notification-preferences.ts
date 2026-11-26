@@ -62,17 +62,22 @@ export async function saveAlertChoices(
   userId: string | null,
   choices: AlertChoices,
 ): Promise<{ ok: boolean; error?: string }> {
-  const rows = ALERT_GROUPS.map((g) => ({
-    tenant_id: tenantId,
-    ...(userId ? { user_id: userId } : {}),
-    category: g.key,
-    ...choices[g.key],
-    updated_at: new Date().toISOString(),
-  }));
-  const { error } = await service
-    .schema("hotel")
-    .from(userId ? "notification_preferences" : "notification_defaults")
-    .upsert(rows, { onConflict: userId ? "tenant_id,user_id,category" : "tenant_id,category" });
+  const toRows = (groups: readonly { key: AlertGroup }[]) =>
+    groups.map((g) => ({
+      tenant_id: tenantId,
+      ...(userId ? { user_id: userId } : {}),
+      category: g.key,
+      ...choices[g.key],
+      updated_at: new Date().toISOString(),
+    }));
+  const save = (rows: ReturnType<typeof toRows>) =>
+    service
+      .schema("hotel")
+      .from(userId ? "notification_preferences" : "notification_defaults")
+      .upsert(rows, { onConflict: userId ? "tenant_id,user_id,category" : "tenant_id,category" });
+  let { error } = await save(toRows(ALERT_GROUPS));
+  // Until migration 20261223100000 has run, the table refuses the kitchen and maintenance groups: save the rest.
+  if (error?.code === "23514") ({ error } = await save(toRows(ALERT_GROUPS.filter((g) => g.key !== "kitchen" && g.key !== "maintenance"))));
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 

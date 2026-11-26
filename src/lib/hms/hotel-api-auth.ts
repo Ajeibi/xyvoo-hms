@@ -2,7 +2,9 @@ import { getSessionUser } from "@/lib/supabase/auth-server";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getHotelTenantBySlug } from "@/lib/hms/data";
 import { effectiveDepartmentRole, readHotelMembership } from "@/lib/hms/membership-role";
-import { getDepartmentScopeDefinition, hasFullHotelAccess, type HmsSectionKey } from "@/lib/hms/department-access";
+import { hasFullHotelAccess, type HmsSectionKey } from "@/lib/hms/department-access";
+import { effectiveDepartments, sectionsForDepartments } from "@/lib/hms/department-merges";
+import { loadDepartmentMerges } from "@/lib/hms/department-merges-store";
 import { resolveEffectiveUser } from "@/lib/hms/active-person";
 import { actorDisplayName, attributedService, type Actor } from "@/lib/hms/attribution";
 import { verifyPersonalApproval } from "@/lib/hms/approvals";
@@ -49,6 +51,8 @@ export async function requireHotelApiMember(slug: string) {
     ? { id: effective.userId, email: undefined, user_metadata: effective.name ? { full_name: effective.name } : {}, app_metadata: {} }
     : user;
   const departmentRole = effectiveDepartmentRole(membership, acting.user_metadata);
+  // Their own department plus what it absorbs (the hotel's merge setting), worked out here and never taken from the request.
+  const departmentRoles = effectiveDepartments(departmentRole, await loadDepartmentMerges(tenant.id));
 
   // Who is acting. Everything the routes write through `service` is stamped with this person, taken
   // from the session here on the server and never from the request.
@@ -67,6 +71,8 @@ export async function requireHotelApiMember(slug: string) {
     service: attributed,
     role: membership.role as string,
     departmentRole,
+    /** Every department they hold: their own first, then any it absorbs. Everything that decides access reads this. */
+    departmentRoles,
     staffLevel: membership.staffLevel,
     actor,
   };
@@ -86,6 +92,7 @@ export async function requireHotelApiCapability(slug: string, action: HodAction,
     membershipRole: auth.role,
     staffLevel: auth.staffLevel,
     departmentRole: auth.departmentRole,
+    departmentRoles: auth.departmentRoles,
     action,
   });
   if (!allowed) {
@@ -112,7 +119,7 @@ export async function requireHotelApiSection(slug: string, sections: HmsSectionK
   const auth = await requireHotelApiMember(slug);
   if ("error" in auth) return auth;
   if (hasFullHotelAccess(auth.role, auth.departmentRole)) return auth;
-  const allowed = getDepartmentScopeDefinition(auth.departmentRole)?.allowedSections ?? [];
+  const allowed = sectionsForDepartments(auth.departmentRoles);
   if (!sections.some((s) => allowed.includes(s))) {
     return { error: "Your role can't use guest bills. Ask a manager if you need to." as const, status: 403 as const };
   }

@@ -1,4 +1,5 @@
 import { isAdminLikeRole } from "@/lib/hms/department-access";
+import { everyDepartmentIn } from "@/lib/hms/department-merges";
 
 export type FbRoleCapabilities = {
   canConfigure: boolean;
@@ -16,11 +17,11 @@ export type FbRoleCapabilities = {
 
 export function getFbCapabilities(
   membershipRole: string,
-  departmentRole: string | null,
+  departmentRoles: readonly string[],
 ): FbRoleCapabilities {
   const admin = isAdminLikeRole(membershipRole);
-  const isKitchen = departmentRole === "Kitchen";
-  const isFbStaff = departmentRole === "F&B Staff";
+  const isKitchen = departmentRoles.includes("Kitchen");
+  const isFbStaff = departmentRoles.includes("F&B Staff");
   const canOperate = admin || isFbStaff;
   const canKitchen = admin || isKitchen;
 
@@ -34,7 +35,8 @@ export function getFbCapabilities(
     canPostFolio: canOperate,
     canTakePayment: canOperate,
     canVoidOrder: canOperate,
-    hidePrices: isKitchen && !admin,
+    // Hidden only when EVERY department the person holds hides prices: Kitchen plus F&B sees them.
+    hidePrices: !admin && everyDepartmentIn(departmentRoles, ["Kitchen"]),
   };
 }
 

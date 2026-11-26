@@ -1,5 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { departmentScopeForRole } from "@/lib/hms/guest-services-rbac";
+import { departmentScopesForRoles } from "@/lib/hms/guest-services-rbac";
+import { effectiveDepartments } from "@/lib/hms/department-merges";
+import { loadDepartmentMerges } from "@/lib/hms/department-merges-store";
 import { alertGroupForType, roleSeesGroup, type AlertGroup } from "@/lib/hms/notification-catalogue";
 import { DEFAULT_FB_TIME_ZONE, isValidTimeZone } from "@/lib/hms/fb-price-rules";
 import { applyChoices, getHotelDefaults, type AlertChannel, type AlertChoices } from "@/lib/hms/notification-preferences";
@@ -27,9 +29,11 @@ export type SavedAlert = {
   department: string | null;
   /** Set when the alert is for one person: it then goes to them and their head of department only. */
   assigneeUserId?: string | null;
+  /** The record the alert is about, so a tap can open it. */
+  entityId?: string | null;
 };
 
-type Recipient = { userId: string; email: string | null; departmentScope: string | null; departmentRole: string | null; settings: NotificationUserSettings };
+type Recipient = { userId: string; email: string | null; departmentScopes: string[] | null; departmentRoles: string[]; settings: NotificationUserSettings };
 
 const missingTable = (error: { code?: string } | null) => Boolean(error && (error.code === "42P01" || error.code === "PGRST205"));
 
@@ -44,8 +48,9 @@ export async function getHotelIdentity(service: SupabaseClient, tenantId: string
   return { slug, hotelName: (data?.display_name as string | null)?.trim() || slug };
 }
 
-/** Whether a person scoped to a department should see an alert aimed at `department`. */
-export const visibleToScope = (alertDepartment: string | null, scope: string | null) => !alertDepartment || !scope || alertDepartment === scope;
+/** Whether a person scoped to departments (a set, for someone who holds several) should see an alert aimed at `department`. */
+export const visibleToScope = (alertDepartment: string | null, scope: readonly string[] | string | null) =>
+  !alertDepartment || !scope || (typeof scope === "string" ? alertDepartment === scope : scope.length === 0 || scope.includes(alertDepartment));
 
 /** Members' choices for one group, keyed by user id, with the hotel's defaults underneath. */
 async function choicesByUser(service: SupabaseClient, tenantId: string, userIds: string[]) {
@@ -68,7 +73,18 @@ async function membersWithRole(service: SupabaseClient, tenantId: string): Promi
   return new Map((members ?? []).map((m) => [m.user_id as string, (m.role as string | null) ?? null]));
 }
 
-export type RoutingMember = { role: string | null; staffLevel: "hod" | "staff"; department: string | null };
+export type RoutingMember = {
+  role: string | null;
+  staffLevel: "hod" | "staff";
+  department: string | null;
+  /** Every department the person holds (own plus absorbed). Omit for just `department`. */
+  departments?: string[];
+};
+
+const heldBy = (m: RoutingMember): string[] => m.departments ?? (m.department ? [m.department] : []);
+
+/** Two people share a department when they hold one in common (two people with none at all count as sharing, as before). */
+const sharesDepartment = (a: string[], b: string[]) => (a.length === 0 && b.length === 0) || a.some((d) => b.includes(d));
 
 /**
  * Who may be told about an alert. A person's own staff login only hears about what was given to them;
@@ -77,6 +93,7 @@ export type RoutingMember = { role: string | null; staffLevel: "hod" | "staff"; 
  */
 export function routeMembers(members: Map<string, RoutingMember>, assigneeUserId: string | null | undefined): string[] {
   const assignee = assigneeUserId ? members.get(assigneeUserId) : undefined;
+  const assigneeDepartments = assignee ? heldBy(assignee) : [];
   const out: string[] = [];
   for (const [id, m] of members) {
     if (m.staffLevel === "staff" && m.role !== "owner" && m.role !== "admin") {
@@ -84,29 +101,42 @@ export function routeMembers(members: Map<string, RoutingMember>, assigneeUserId
       continue;
     }
     // Owners, admins and heads of department.
-    if (assigneeUserId && m.role !== "owner" && m.role !== "admin" && (!assignee || assignee.department !== m.department)) continue;
+    // A person's alert also reaches the heads of every department they hold, so one given to a merged person
+    // never lands with a department that has no staff.
+    if (assigneeUserId && m.role !== "owner" && m.role !== "admin" && (!assignee || !sharesDepartment(heldBy(m), assigneeDepartments))) continue;
     out.push(id);
   }
   return out;
 }
 
 async function routingMembers(service: SupabaseClient, tenantId: string): Promise<Map<string, RoutingMember>> {
+  const merges = await loadDepartmentMerges(tenantId, service);
   const full = await service.schema("hotel").from("memberships").select("user_id,role,staff_level,department_role").eq("tenant_id", tenantId);
   if (!full.error) {
     return new Map(
       (full.data ?? []).map((m) => [
         m.user_id as string,
-        {
-          role: (m.role as string | null) ?? null,
-          staffLevel: m.staff_level === "staff" ? "staff" : "hod",
-          department: typeof m.department_role === "string" && m.department_role.trim() ? (m.department_role as string) : null,
-        } satisfies RoutingMember,
+        (() => {
+          const department = typeof m.department_role === "string" && m.department_role.trim() ? (m.department_role as string) : null;
+          return {
+            role: (m.role as string | null) ?? null,
+            staffLevel: m.staff_level === "staff" ? "staff" : "hod",
+            department,
+            departments: effectiveDepartments(department, merges),
+          } satisfies RoutingMember;
+        })(),
       ]),
     );
   }
   // Before the staff-logins migration everyone is a head of their department.
   const { data } = await service.schema("hotel").from("memberships").select("user_id,role").eq("tenant_id", tenantId);
   return new Map((data ?? []).map((m) => [m.user_id as string, { role: (m.role as string | null) ?? null, staffLevel: "hod", department: null } satisfies RoutingMember]));
+}
+
+/** Logins a manager has suspended. They are never sent anything, even if an old device is still registered. */
+async function suspendedMemberIds(service: SupabaseClient, tenantId: string): Promise<Set<string>> {
+  const { data, error } = await service.schema("hotel").from("memberships").select("user_id").eq("tenant_id", tenantId).eq("status", "suspended");
+  return error ? new Set() : new Set((data ?? []).map((m) => m.user_id as string));
 }
 
 async function memberIds(service: SupabaseClient, tenantId: string): Promise<string[]> {
@@ -118,6 +148,7 @@ async function loadRecipients(service: SupabaseClient, tenantId: string, ids: st
   const settings = await getUserSettingsFor(service, tenantId, ids);
   // The department comes from the membership; the login's metadata only for an old login that has none.
   const { data: deptRows } = await service.schema("hotel").from("memberships").select("user_id,department_role").eq("tenant_id", tenantId).in("user_id", ids);
+  const merges = await loadDepartmentMerges(tenantId, service);
   const deptByUser = new Map((deptRows ?? []).map((r) => [r.user_id as string, typeof r.department_role === "string" && r.department_role.trim() ? (r.department_role as string) : null]));
   const people = await Promise.all(
     ids.map(async (userId) => {
@@ -127,8 +158,8 @@ async function loadRecipients(service: SupabaseClient, tenantId: string, ids: st
       return {
         userId,
         email: data?.user?.email ?? null,
-        departmentScope: departmentScopeForRole(dept),
-        departmentRole: dept,
+        departmentScopes: departmentScopesForRoles(effectiveDepartments(dept, merges)),
+        departmentRoles: effectiveDepartments(dept, merges),
         settings: settings.get(userId)!,
       } satisfies Recipient;
     }),
@@ -180,22 +211,23 @@ export async function deliverAlert(service: SupabaseClient, alert: SavedAlert, n
     const group: AlertGroup = alertGroupForType(alert.type);
     const roles = await membersWithRole(service, alert.tenantId);
     const routed = new Set(routeMembers(await routingMembers(service, alert.tenantId), alert.assigneeUserId));
-    const ids = [...roles.keys()].filter((id) => routed.has(id));
+    const suspended = await suspendedMemberIds(service, alert.tenantId);
+    const ids = [...roles.keys()].filter((id) => routed.has(id) && !suspended.has(id));
     if (ids.length === 0) return;
     // Most alerts reach nobody outside the app, so find that out before looking anyone up.
     const choices = await choicesByUser(service, alert.tenantId, ids);
     const interested = ids.filter((id) => OUTSIDE_CHANNELS.some((c) => choices.get(id)?.[group][c]));
     if (interested.length === 0) return;
-    const people = (await loadRecipients(service, alert.tenantId, interested)).filter((p) => visibleToScope(alert.department, p.departmentScope))
+    const people = (await loadRecipients(service, alert.tenantId, interested)).filter((p) => visibleToScope(alert.department, p.departmentScopes))
       // A role only gets the alert groups that concern it: no kitchen alerts on the front desk's phone.
-      .filter((p) => roleSeesGroup(roles.get(p.userId) ?? null, p.departmentRole, group));
+      .filter((p) => roleSeesGroup(roles.get(p.userId) ?? null, p.departmentRoles, group));
     const wanted = people
       .map((p) => ({ person: p, channels: OUTSIDE_CHANNELS.filter((c) => choices.get(p.userId)?.[group][c]) }))
       .filter((w) => w.channels.length > 0);
     if (wanted.length === 0) return;
 
     const [timeZone, identity] = await Promise.all([getHotelTimeZone(service, alert.tenantId), getHotelIdentity(service, alert.tenantId)]);
-    const message: AlertMessage = { type: alert.type, title: alert.title, body: alert.body, severity: alert.severity, ...identity };
+    const message: AlertMessage = { type: alert.type, title: alert.title, body: alert.body, severity: alert.severity, entityId: alert.entityId ?? null, ...identity };
 
     for (const { person, channels } of wanted) {
       const hold = shouldHoldAlert(person.settings, alert.severity, now, timeZone);
@@ -252,7 +284,7 @@ export async function releaseHeldDeliveries(service: SupabaseClient, now = new D
     const { data: n } = await service
       .schema("hotel")
       .from("notifications")
-      .select("id,type,title,body,severity")
+      .select("id,type,title,body,severity,entity_id")
       .eq("id", h.notification_id)
       .maybeSingle();
     const base = { tenantId, notificationId: h.notification_id as string, userId: h.user_id as string, channel: h.channel as OutsideChannel };
@@ -268,6 +300,7 @@ export async function releaseHeldDeliveries(service: SupabaseClient, now = new D
       title: n.title as string,
       body: n.body as string,
       severity,
+      entityId: (n.entity_id as string | null) ?? null,
       ...identity,
     });
     await recordDelivery(service, { ...base, ...outcome });

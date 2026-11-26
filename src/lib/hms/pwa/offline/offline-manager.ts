@@ -2,6 +2,7 @@ import { HMS_APP_VERSION, shellPath } from "@/lib/hms/pwa/offline/constants";
 import { openLocalStore, retireOtherUsersStore, type LocalStore, type SnapshotSummary } from "@/lib/hms/pwa/offline/idb-store";
 import { clockIsOff, countItems, type Counts, type OutboxItem, type SendResult } from "@/lib/hms/pwa/offline/outbox-core";
 import { createSyncEngine, type SyncEngine } from "@/lib/hms/pwa/offline/sync-engine";
+import { disableDevicePush } from "@/lib/hms/pwa/push-client";
 
 /*
  * Browser side of offline mode, one per signed-in user and hotel on this page:
@@ -116,6 +117,7 @@ export function createOfflineManager(cfg: { slug: string; userId: string; app: s
       // Server time was taken about halfway through the round trip.
       const offsetMs = json.serverTime - Math.round((started + finished) / 2);
       if (json.session === "suspended" || json.session === "none") {
+        void disableDevicePush(cfg.slug);
         await wipe(json.session === "suspended" ? "This login is suspended, so saved data was removed from this device." : "You are signed out, so saved data was removed from this device.");
         return;
       }
@@ -304,7 +306,8 @@ export function createOfflineManager(cfg: { slug: string; userId: string; app: s
       const unsent = state.counts.pending + state.counts.sending + state.counts.review + state.counts.failed;
       const go = unsent === 0 || window.confirm(`You have ${unsent} saved ${unsent === 1 ? "action" : "actions"} not sent yet. If you sign out now they will be deleted from this device. Sign out anyway?`);
       if (!go) return;
-      void wipe().finally(() => {
+      // This device stops getting the signed-out person's alerts (they are still signed in for the request).
+      void Promise.all([disableDevicePush(cfg.slug), wipe()]).finally(() => {
         form.dataset.offlineChecked = "1";
         if (form.requestSubmit) form.requestSubmit();
         else form.submit();

@@ -64,6 +64,17 @@ export function HousekeepingMyTasksClient({
   rooms: HousekeepingRoomOption[];
 }) {
   const router = useRouter();
+  // An alert for one task opens this page with ?task=<id>: scroll to it and outline it.
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("task");
+    if (!id || !/^[0-9a-f-]{36}$/i.test(id)) return;
+    const timer = window.setTimeout(() => {
+      const card = document.getElementById(`task-${id}`);
+      card?.classList.add("ring-2", "ring-violet-400", "border-violet-500");
+      card?.scrollIntoView({ block: "center", behavior: "smooth" });
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, []);
   const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
   const [completingTaskId, setCompletingTaskId] = useState<string | null>(null);
   const [draft, setDraft] = useState<Record<string, SupplyDraft>>({});
@@ -232,7 +243,7 @@ export function HousekeepingMyTasksClient({
             const pars = parsByTask[t.id] ?? [];
             const isCompleting = completingTaskId === t.id;
             return (
-              <li key={t.id} className="rounded-2xl border border-violet-100 bg-violet-50/50 p-4 shadow-sm">
+              <li key={t.id} id={`task-${t.id}`} className="rounded-2xl border border-violet-100 bg-violet-50/50 p-4 shadow-sm">
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <p className="font-heading text-lg font-semibold text-slate-900">Room {t.roomCode}</p>

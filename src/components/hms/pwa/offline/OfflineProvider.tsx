@@ -5,6 +5,7 @@ import { createOfflineManager, type OfflineManager } from "@/lib/hms/pwa/offline
 import { emptyOfflineState, OfflineContext, type OfflineCtx } from "@/components/hms/pwa/offline/offline-context";
 import { SyncQueuePanel } from "@/components/hms/pwa/offline/SyncQueuePanel";
 import { UpdatePrompt } from "@/components/hms/pwa/offline/UpdatePrompt";
+import { AppAlertsSetup } from "@/components/hms/pwa/AppAlertsSetup";
 
 /**
  * Mounts offline mode for one signed-in person at one hotel: the local store, the outbox, the service
@@ -46,6 +47,7 @@ export function OfflineProvider({
     <OfflineContext.Provider value={value}>
       {children}
       <UpdatePrompt />
+      <AppAlertsSetup slug={slug} userId={userId} app={app} />
       <SyncQueuePanel open={queueOpen} onClose={() => setQueueOpen(false)} showTools={showTools} />
     </OfflineContext.Provider>
   );

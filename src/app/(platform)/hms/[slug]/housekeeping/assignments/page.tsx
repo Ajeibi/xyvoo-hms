@@ -4,6 +4,8 @@ import { getHotelTenantBySlug } from "@/lib/hms/data";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { listOpenHousekeepingTasks } from "@/lib/hms/housekeeping-tasks";
 import { getDepartmentLoginsBySlug } from "@/lib/hms/department-logins";
+import { loadDepartmentMerges } from "@/lib/hms/department-merges-store";
+import { effectiveDepartments } from "@/lib/hms/department-merges";
 import { HousekeepingAssignmentsClient } from "@/components/hms/housekeeping/HousekeepingAssignmentsClient";
 
 export default async function HousekeepingAssignmentsPage({ params }: { params: Promise<{ slug: string }> }) {
@@ -22,13 +24,15 @@ export default async function HousekeepingAssignmentsPage({ params }: { params: 
   }
 
   const service = createServerSupabaseClient();
-  const [tasks, logins] = await Promise.all([
+  const [tasks, logins, merges] = await Promise.all([
     listOpenHousekeepingTasks(service, tenant.id),
     getDepartmentLoginsBySlug(slug),
+    loadDepartmentMerges(tenant.id),
   ]);
 
   const attendants = logins
-    .filter((l) => l.departmentRole === "Housekeeping")
+    // Everyone who holds Housekeeping: its own staff and any department that also handles it.
+    .filter((l) => effectiveDepartments(l.departmentRole, merges).includes("Housekeeping"))
     .map((l) => ({ userId: l.userId, name: l.fullName || l.email }));
 
   return (

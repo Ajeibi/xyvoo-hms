@@ -6,8 +6,8 @@ export type GuestServicesRoleCapabilities = {
   canUpdate: boolean;
   canPostFolio: boolean;
   canViewManagerNotes: boolean;
-  /** When set, list/detail only rows assigned to this department slug (lowercase). */
-  departmentScope: string | null;
+  /** When set, list/detail only rows assigned to one of these department slugs (lowercase). Null: every row. */
+  departmentScopes: string[] | null;
   readOnly: boolean;
 };
 
@@ -22,6 +22,16 @@ export function departmentScopeForRole(departmentRole: string | null): string | 
 }
 
 /**
+ * The department slugs a person's departments map to: null (every row) for front desk or when none of
+ * their departments maps to one, otherwise one slug per department they hold.
+ */
+export function departmentScopesForRoles(departmentRoles: readonly string[]): string[] | null {
+  if (departmentRoles.some(rLikeFrontDesk)) return null;
+  const scopes = [...new Set(departmentRoles.map(departmentScopeForRole).filter((s): s is string => s !== null))];
+  return scopes.length ? scopes : null;
+}
+
+/**
  * `membershipRole` (owner/admin/staff, from `hotel.memberships.role`) and `departmentRole`
  * (e.g. "Front Desk", "Housekeeping", from the user's `department_role` metadata) live in two
  * different role spaces — both must be passed explicitly. Passing only the membership role
@@ -30,29 +40,29 @@ export function departmentScopeForRole(departmentRole: string | null): string | 
  */
 export function getGuestServicesCapabilities(params: {
   membershipRole: string;
-  departmentRole: string | null;
+  departmentRoles: readonly string[];
 }): GuestServicesRoleCapabilities {
   const admin = isAdminLikeRole(params.membershipRole);
-  const accountant = params.departmentRole === "Accountant" || params.departmentRole === "accountant";
-  const manager =
-    admin ||
-    params.departmentRole === "Manager" ||
-    params.departmentRole === "manager" ||
-    params.departmentRole === "General Manager";
-  const frontDesk = rLikeFrontDesk(params.departmentRole);
-  const dept = departmentScopeForRole(params.departmentRole);
+  const roles = params.departmentRoles;
+  // Read-only only when every department the person holds is read-only.
+  const accountant = roles.length > 0 && roles.every((r) => r === "Accountant" || r === "accountant");
+  const manager = admin || roles.some((r) => r === "Manager" || r === "manager" || r === "General Manager");
+  const frontDesk = roles.some(rLikeFrontDesk);
+  const scopes = departmentScopesForRoles(roles) ?? [];
+  // Front desk and managers see every row; anyone else sees the rows of each department they hold (none mapped: every row, as before).
+  const unrestricted = accountant || frontDesk || manager || scopes.length === 0;
 
   return {
-    canView: !accountant || true,
+    canView: true,
     canCreate: (frontDesk || manager) && !accountant,
-    canUpdate: (frontDesk || manager || dept !== null) && !accountant,
+    canUpdate: (frontDesk || manager || scopes.length > 0) && !accountant,
     canPostFolio: (frontDesk || manager) && !accountant,
     canViewManagerNotes: manager || admin,
-    departmentScope: accountant ? null : dept,
+    departmentScopes: unrestricted ? null : scopes,
     readOnly: accountant,
   };
 }
 
-function rLikeFrontDesk(departmentRole: string | null) {
+function rLikeFrontDesk(departmentRole: string) {
   return departmentRole === "Front Desk" || departmentRole === "front_desk" || departmentRole === "Reception";
 }

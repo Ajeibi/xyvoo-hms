@@ -4,6 +4,7 @@ import { insertHotelMembership } from "@/lib/hms/membership-role";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
 import { linkLoginToEmployee } from "@/lib/hms/hr-link";
 import { normalizeUsername, staffInternalEmail } from "@/lib/hms/staff-identity";
+import { loadDepartmentMerges } from "@/lib/hms/department-merges-store";
 import { DepartmentRoleSchema, requireStaffManager } from "../_lib";
 
 const CreateStaffSchema = z.object({
@@ -33,8 +34,13 @@ export async function POST(req: Request) {
     if (parsed.level === "hod" && !manager.isAdmin) {
       return NextResponse.json({ error: "Only an owner or admin can create a head of department." }, { status: 403 });
     }
-    if (!manager.isAdmin && parsed.department_role !== manager.departmentRole) {
+    if (!manager.isAdmin && !manager.departmentRoles.includes(parsed.department_role)) {
       return NextResponse.json({ error: "You can only create staff in your own department." }, { status: 403 });
+    }
+    // A department another one handles has no logins of its own to add: they join the department that handles it.
+    const handledBy = (await loadDepartmentMerges(manager.tenantId)).find((m) => m.absorbed === parsed.department_role);
+    if (handledBy) {
+      return NextResponse.json({ error: `${parsed.department_role} is handled by ${handledBy.host}. Create this login under ${handledBy.host}.` }, { status: 400 });
     }
     if (isGm && (parsed.level !== "hod" || !manager.isAdmin)) {
       return NextResponse.json({ error: "Only an owner or admin can create an Admin / GM login." }, { status: 403 });

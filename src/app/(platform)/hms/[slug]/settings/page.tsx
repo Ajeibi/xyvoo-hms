@@ -38,6 +38,7 @@ import { SettingsDepartmentPointer } from "@/components/hms/settings/SettingsDep
 import { getHotelRoleAccess } from "@/lib/hms/access";
 import { listGuestServiceCategories } from "@/lib/hms/guest-service-categories";
 import { getDepartmentLoginsBySlug } from "@/lib/hms/department-logins";
+import { loadDepartmentMerges } from "@/lib/hms/department-merges-store";
 import { getHotelTenantBySlug, getRoomUnitCountForTenant, getTenantRoomCount } from "@/lib/hms/data";
 import { normalizeFloorPlan } from "@/lib/hms/floor-plan";
 import {
@@ -73,6 +74,9 @@ export default async function SettingsPage({ params }: { params: Promise<{ slug:
     getDepartmentLoginsBySlug(slug, { includeSuspended: true }),
     getHotelRoleAccess(slug),
   ]);
+  // Absorbed department -> the department that handles it: those take no logins of their own.
+  const handledBy: Record<string, string> = {};
+  if (tenant) for (const m of await loadDepartmentMerges(tenant.id)) handledBy[m.absorbed] ??= m.host;
   const displayName = tenant?.display_name || tenant?.name || slug;
   const logoUrl = tenant?.logo_url || null;
   const [signupRoomCount, inventoryRoomCount] = tenant
@@ -153,6 +157,9 @@ export default async function SettingsPage({ params }: { params: Promise<{ slug:
             description="The setup your whole hotel runs on. Most of this is done once and only revisited now and then."
             actions={
               <>
+                <Link href={`/hms/${slug}/settings/departments`} className={hmsButton.secondary}>
+                  Departments
+                </Link>
                 <Link href={`/hms/${slug}/settings/apps`} className={hmsButton.secondary}>
                   Department apps
                 </Link>
@@ -329,8 +336,14 @@ export default async function SettingsPage({ params }: { params: Promise<{ slug:
               slug={slug}
               initialDepartmentLogins={departmentLogins}
               hrEmployees={hrEmployees}
+              handledBy={handledBy}
               isAdmin
             />
+            <div className="mt-3">
+              <Link href={`/hms/${slug}/settings/departments`} className={hmsButton.secondary}>
+                Department merge: let one department also handle others
+              </Link>
+            </div>
             <ApprovalPinCard slug={slug} />
             <HodActionsSettings slug={slug} initial={hodOnlyByDepartment} />
             <IdleLockSettings slug={slug} initialEnabled={idleLock.enabled} initialMinutes={idleLock.minutes} />

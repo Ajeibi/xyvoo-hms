@@ -46,16 +46,44 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+// Which department app each open window is. The pages tell us (HMS_APP_HELLO); a restarted worker forgets and learns again.
+const windowApps = new Map();
+
 self.addEventListener("message", (event) => {
   const data = event.data || {};
   if (data.type === "SKIP_WAITING") self.skipWaiting();
   else if (data.type === "PRECACHE_SHELL") event.waitUntil(precacheShell(data));
+  else if (data.type === "HMS_APP_HELLO" && event.source && typeof data.app === "string" && /^[a-z]{2,20}$/.test(data.app)) {
+    windowApps.set(event.source.id, data.app);
+  }
 });
 
 // Only hotel pages on this site can be opened from an alert.
 const safeUrl = (path) => (typeof path === "string" && /^\/hms\/[a-z0-9-]+(\/[^\s]*)?$/i.test(path) ? path : "/hms");
+const safeApp = (app) => (typeof app === "string" && /^[a-z]{2,20}$/.test(app) ? app : "");
 
-/* ---------- Push (unchanged behaviour) ---------- */
+/* ---------- Push ---------- */
+
+// The icon badge: ask the server how many things are waiting for this person and show that number.
+async function refreshBadge(path) {
+  const hotel = /^\/hms\/([a-z0-9-]+)\//i.exec(path + "/");
+  const nav = self.navigator;
+  if (!hotel || !nav || typeof nav.setAppBadge !== "function") return;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch("/api/hms/app/badge?slug=" + hotel[1], { credentials: "same-origin", cache: "no-store", signal: controller.signal });
+    if (!res.ok) return;
+    const json = await res.json();
+    if (typeof json.count !== "number") return;
+    if (json.count > 0) await nav.setAppBadge(json.count);
+    else if (typeof nav.clearAppBadge === "function") await nav.clearAppBadge();
+  } catch (e) {
+    /* offline or signed out: leave the badge as it was */
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 self.addEventListener("push", (event) => {
   let data = {};
@@ -64,29 +92,45 @@ self.addEventListener("push", (event) => {
   } catch (e) {
     data = { body: event.data ? event.data.text() : "" };
   }
+  const url = safeUrl(data.url);
+  const app = safeApp(data.app);
   event.waitUntil(
-    self.registration.showNotification(typeof data.title === "string" && data.title ? data.title : "XYVOO", {
-      body: typeof data.body === "string" ? data.body : "",
-      icon: "/images/xyvoo-icon-512.png",
-      badge: "/images/xyvoo-icon-512.png",
-      tag: typeof data.tag === "string" ? data.tag : undefined,
-      data: { url: safeUrl(data.url) },
-      requireInteraction: false,
-    }),
+    Promise.all([
+      self.registration.showNotification(typeof data.title === "string" && data.title ? data.title : "XYVOO", {
+        body: typeof data.body === "string" ? data.body : "",
+        icon: app ? "/images/apps/" + app + "/icon-192.png" : "/images/xyvoo-icon-512.png",
+        badge: app ? "/images/apps/" + app + "/monochrome-512.png" : "/images/xyvoo-icon-512.png",
+        tag: typeof data.tag === "string" ? data.tag : undefined,
+        data: { url, app },
+        requireInteraction: false,
+      }),
+      refreshBadge(url),
+      // Open pages refresh their own number and lists.
+      self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => windows.forEach((w) => w.postMessage({ type: "BADGE_REFRESH" }))),
+    ]),
   );
 });
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const url = new URL((event.notification.data && event.notification.data.url) || "/hms", self.location.origin).href;
+  const info = event.notification.data || {};
+  const url = new URL(info.url || "/hms", self.location.origin).href;
+  const app = safeApp(info.app);
   event.waitUntil(
     (async () => {
-      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-      for (const client of windows) {
-        if (client.url.startsWith(self.location.origin + "/hms/") && "focus" in client) {
-          await client.focus();
-          if ("navigate" in client) await client.navigate(url);
+      const windows = (await self.clients.matchAll({ type: "window", includeUncontrolled: true })).filter(
+        (c) => c.url.startsWith(self.location.origin + "/hms/") && "focus" in c,
+      );
+      // The window of the right department app first; one we cannot place (the worker restarted) next. A window
+      // of another department's app is left alone, so Kitchen is never turned into Housekeeping.
+      const target = windows.find((c) => app && windowApps.get(c.id) === app) || windows.find((c) => !windowApps.has(c.id));
+      if (target) {
+        try {
+          await target.focus();
+          if ("navigate" in target) await target.navigate(url);
           return;
+        } catch (e) {
+          /* fall through to a new window */
         }
       }
       await self.clients.openWindow(url);

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
-import { getDepartmentScopeDefinition, hasFullHotelAccess, type HmsSectionKey } from "@/lib/hms/department-access";
+import { hasFullHotelAccess, type HmsSectionKey } from "@/lib/hms/department-access";
+import { sectionsForDepartments } from "@/lib/hms/department-merges";
 import { canDoWithoutApproval, HOD_ACTION_LABELS, type HodAction } from "@/lib/hms/capabilities";
 import { verifyManagerPin } from "@/lib/hms/folio";
 import { attributionOf } from "@/lib/hms/attribution";
@@ -25,21 +26,21 @@ export type CashierAuth = Member & {
   canReview: boolean;
 };
 
-export function allowedSectionsFor(departmentRole: string | null, role: string): HmsSectionKey[] | "all" {
+export function allowedSectionsFor(departmentRole: string | null, role: string, departmentRoles: readonly string[] = departmentRole ? [departmentRole] : []): HmsSectionKey[] | "all" {
   if (hasFullHotelAccess(role, departmentRole)) return "all";
-  return getDepartmentScopeDefinition(departmentRole)?.allowedSections ?? [];
+  return sectionsForDepartments(departmentRoles);
 }
 
 export async function requireCashier(slug: string | null, section: HmsSectionKey = "cashier"): Promise<CashierAuth | NextResponse> {
   if (!slug) return NextResponse.json({ error: "slug is required." }, { status: 400 });
   const auth = await requireHotelApiMember(slug);
   if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
-  const allowed = allowedSectionsFor(auth.departmentRole, auth.role);
+  const allowed = allowedSectionsFor(auth.departmentRole, auth.role, auth.departmentRoles);
   if (allowed !== "all" && !allowed.includes(section)) {
     return NextResponse.json({ error: "Your role can't use the Cashier. Ask a manager if you need to." }, { status: 403 });
   }
   const full = allowed === "all";
-  const accounts = auth.departmentRole === "Accounts";
+  const accounts = auth.departmentRoles.includes("Accounts");
   const hod = auth.staffLevel === "hod";
   return {
     ...auth,
@@ -73,6 +74,7 @@ export async function requireApproval(auth: CashierAuth, action: HodAction, pin?
     membershipRole: auth.role,
     staffLevel: auth.staffLevel,
     departmentRole: auth.departmentRole,
+    departmentRoles: auth.departmentRoles,
     action,
   });
   if (own) return { ok: true, approver: null };

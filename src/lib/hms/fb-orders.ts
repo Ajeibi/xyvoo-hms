@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { insertFolioLine } from "@/lib/hms/folio";
+import { sendAlert } from "@/lib/hms/alerts";
 import { isKitchenWorkComplete, isOrderFullyServed } from "@/lib/hms/fb-order-timing";
 import { listIngredientsForMenuItems } from "@/lib/hms/fb-menu-ingredients";
 import {
@@ -607,6 +608,17 @@ async function fireItemIds(supabase: SupabaseClient, tenantId: string, orderId: 
     .select("id");
   const fired = data?.length ?? 0;
   if (fired) {
+    // Tell the kitchen. Dish names and the guest stay out of it; the ticket itself is on the board.
+    await sendAlert({
+      tenantId,
+      type: "kitchen_ticket_new",
+      title: "New kitchen ticket",
+      body: `${fired} item${fired === 1 ? "" : "s"} sent to the kitchen.`,
+      severity: "info",
+      entityType: "fb_order",
+      entityId: orderId,
+      department: "food_beverage",
+    });
     // New work for the kitchen: the order is no longer "ready".
     await supabase
       .schema("hotel")

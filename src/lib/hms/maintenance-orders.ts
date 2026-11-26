@@ -255,6 +255,17 @@ export async function createWorkOrder(
       entityId: row.id as string,
       department: "maintenance",
     });
+  } else {
+    await sendAlert({
+      tenantId,
+      type: "work_order_new",
+      title: `New work order: ${title}`.slice(0, 80),
+      body: `${woNumber}${locationText ? ` at ${locationText}` : ""}.`,
+      severity: "info",
+      entityType: "maintenance_work_order",
+      entityId: row.id as string,
+      department: "maintenance",
+    });
   }
 
   return { error: null, workOrder: mapRow(row, await lookups(service, tenantId, [row])) };

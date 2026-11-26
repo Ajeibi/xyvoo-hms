@@ -7,6 +7,7 @@ import { DeliveryLog } from "@/components/hms/notifications/DeliveryLog";
 import { toastError, toastSuccess } from "@/lib/app-toast";
 import type { AlertChoices } from "@/lib/hms/notification-preferences";
 import type { NotificationUserSettings } from "@/lib/hms/notification-settings";
+import { devicePushState, disableDevicePush, enableDevicePush } from "@/lib/hms/pwa/push-client";
 
 type Group = { key: keyof AlertChoices; label: string; hint: string };
 type Loaded = {
@@ -30,17 +31,8 @@ const CHANNELS: { key: Channel; label: string }[] = [
   { key: "push", label: "Push" },
 ];
 
-const SW_URL = "/hms-alerts-sw.js"; // the one HMS worker (also registered by the app shell)
-const SW_SCOPE = "/hms/";
 const input = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500";
 const check = "h-5 w-5 rounded border-slate-300 text-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500";
-
-function urlBase64ToUint8Array(base64: string) {
-  const padded = (base64 + "=".repeat((4 - (base64.length % 4)) % 4)).replace(/-/g, "+").replace(/_/g, "/");
-  return Uint8Array.from(atob(padded), (c) => c.charCodeAt(0));
-}
-
-const pushSupported = () => typeof window !== "undefined" && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 
 function ChoiceGrid({
   groups,
@@ -124,20 +116,9 @@ export function MyAlertsClient({ slug }: { slug: string }) {
 
   useEffect(() => {
     let cancelled = false;
-    (async () => {
-      let next: typeof device = "off";
-      if (!pushSupported()) next = "unsupported";
-      else if (Notification.permission === "denied") next = "blocked";
-      else {
-        try {
-          const reg = await navigator.serviceWorker.getRegistration(SW_SCOPE);
-          next = (await reg?.pushManager.getSubscription()) ? "on" : "off";
-        } catch {
-          next = "off";
-        }
-      }
+    void devicePushState().then((next) => {
       if (!cancelled) setDevice(next);
-    })();
+    });
     return () => {
       cancelled = true;
     };
@@ -169,21 +150,9 @@ export function MyAlertsClient({ slug }: { slug: string }) {
     if (!data?.pushPublicKey) return;
     setBusy(true);
     try {
-      const permission = await Notification.requestPermission();
-      if (permission !== "granted") {
-        setDevice(permission === "denied" ? "blocked" : "off");
-        return;
-      }
-      const reg = (await navigator.serviceWorker.getRegistration(SW_SCOPE)) ?? (await navigator.serviceWorker.register(SW_URL, { scope: SW_SCOPE, updateViaCache: "none" }));
-      await navigator.serviceWorker.ready;
-      const sub = (await reg.pushManager.getSubscription()) || (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(data.pushPublicKey) }));
-      const res = await fetch("/api/hotel/notifications/devices", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug, subscription: sub.toJSON() }),
-      });
-      if (!res.ok) throw new Error("save failed");
-      setDevice("on");
+      const next = await enableDevicePush(slug, data.pushPublicKey);
+      setDevice(next);
+      if (next !== "on") return;
       toastSuccess("This device will get your alerts", "Choose Push for the alerts you want on it.");
       void load();
     } catch {
@@ -196,16 +165,7 @@ export function MyAlertsClient({ slug }: { slug: string }) {
   const turnOffDevice = async () => {
     setBusy(true);
     try {
-      const reg = await navigator.serviceWorker.getRegistration(SW_SCOPE);
-      const sub = await reg?.pushManager.getSubscription();
-      if (sub) {
-        await fetch("/api/hotel/notifications/devices", {
-          method: "DELETE",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ slug, endpoint: sub.endpoint }),
-        });
-        await sub.unsubscribe();
-      }
+      await disableDevicePush(slug);
       setDevice("off");
       void load();
     } finally {

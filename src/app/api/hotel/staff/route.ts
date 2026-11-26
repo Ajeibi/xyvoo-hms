@@ -28,7 +28,7 @@ export async function GET(req: Request) {
     if ("error" in manager) return NextResponse.json({ error: manager.error }, { status: manager.status });
 
     const all = await getDepartmentLoginsForTenant(manager.tenantId, { includeSuspended: true });
-    const logins = manager.isAdmin ? all : all.filter((l) => l.departmentRole === manager.departmentRole);
+    const logins = manager.isAdmin ? all : all.filter((l) => manager.departmentRoles.includes(l.departmentRole));
     return NextResponse.json({ logins });
   } catch (error) {
     if (error instanceof z.ZodError) {
@@ -61,6 +61,8 @@ export async function PATCH(req: Request) {
         .match(scope);
       if (error) return NextResponse.json({ error: error.message || "Unable to suspend." }, { status: 400 });
       await manager.service.auth.admin.updateUserById(body.user_id, { ban_duration: "876000h" });
+      // Their phones and browsers stop getting alerts at once. A reactivated person switches push on again themselves.
+      await manager.service.schema("hotel").from("notification_devices").delete().eq("tenant_id", manager.tenantId).eq("user_id", body.user_id);
     } else if (body.action === "reset_pin") {
       // Clears the PIN and any lockout; the person sets a new one.
       const { error } = await memberships().update({ pin_hash: null, pin_failed_count: 0, pin_locked_at: null }).match(scope);

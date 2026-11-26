@@ -4,6 +4,8 @@ import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getHotelTenantBySlug } from "@/lib/hms/data";
 import { resolveEffectiveUser } from "@/lib/hms/active-person";
 import { effectiveDepartmentRole, readHotelMembership } from "@/lib/hms/membership-role";
+import { loadDepartmentMerges } from "@/lib/hms/department-merges-store";
+import { effectiveDepartments, navForDepartments, sectionsForDepartments } from "@/lib/hms/department-merges";
 import {
   getAdminAllowedSections,
   getAdminNavItems,
@@ -17,7 +19,10 @@ import {
 export type HmsAccessContext = {
   userId: string | null;
   role: string | null;
+  /** The person's own department (display, home page). */
   departmentRole: string | null;
+  /** Every department they hold: their own first, then any their own absorbs (hotel setting). Empty without one. */
+  departmentRoles: string[];
   isOwnerOrAdmin: boolean;
   canAccessAllDepartments: boolean;
   roleLabel: string;
@@ -46,6 +51,7 @@ export async function getHotelRoleAccess(slug: string) {
     userId: access.userId,
     role: access.role,
     departmentRole: access.departmentRole,
+    departmentRoles: access.departmentRoles,
     staffLevel: access.staffLevel ?? ("hod" as "hod" | "staff"),
     isOwnerOrAdmin: access.isOwnerOrAdmin,
     canAccessAllDepartments: access.canAccessAllDepartments,
@@ -65,6 +71,7 @@ export const getHmsAccessContext = cache(async (slug: string): Promise<HmsAccess
       userId: null,
       role: null,
       departmentRole: null,
+      departmentRoles: [],
       isOwnerOrAdmin: false,
       canAccessAllDepartments: false,
       roleLabel: "Guest",
@@ -91,6 +98,7 @@ export const getHmsAccessContext = cache(async (slug: string): Promise<HmsAccess
       userId: user.id,
       role: null,
       departmentRole: metadataDepartmentRole,
+      departmentRoles: [],
       isOwnerOrAdmin: false,
       canAccessAllDepartments: false,
       roleLabel: metadataDepartmentRole || "Hotel User",
@@ -133,6 +141,8 @@ export const getHmsAccessContext = cache(async (slug: string): Promise<HmsAccess
   const departmentRole = effectiveDepartmentRole(membership, effective.switched ? null : user.user_metadata);
   const isOwnerOrAdmin = isAdminLikeRole(role);
   const canAccessAllDepartments = hasFullHotelAccess(role, departmentRole);
+  // Computed here on the server from the membership and the hotel's setting, never from the request.
+  const departmentRoles = canAccessAllDepartments ? [] : effectiveDepartments(departmentRole, await loadDepartmentMerges(tenant.id));
   const hotelDisplayName = tenant.display_name?.trim() || tenant.name?.trim() || slug;
   const currentUserName =
     profile?.contact_name?.trim() || (effective.switched ? effective.name : fullNameFromMetadata) || (effective.switched ? null : user.email) || hotelDisplayName;
@@ -142,6 +152,7 @@ export const getHmsAccessContext = cache(async (slug: string): Promise<HmsAccess
       userId: actingId,
       role,
       departmentRole,
+      departmentRoles,
       isOwnerOrAdmin,
       canAccessAllDepartments,
       ...standing,
@@ -159,10 +170,13 @@ export const getHmsAccessContext = cache(async (slug: string): Promise<HmsAccess
   const departmentScope = getDepartmentScopeDefinition(departmentRole);
 
   if (departmentScope) {
+    // A person's own department plus whatever it absorbs; the menu and the allowed sections cover all of them.
+    const sections = sectionsForDepartments(departmentRoles);
     return {
       userId: actingId,
       role,
       departmentRole,
+      departmentRoles,
       isOwnerOrAdmin,
       canAccessAllDepartments,
       ...standing,
@@ -174,19 +188,21 @@ export const getHmsAccessContext = cache(async (slug: string): Promise<HmsAccess
       settingsPath: departmentScope.settingsPath(slug),
       // A head of department also manages their own team's logins.
       navItems: [
-        ...departmentScope.navItems(slug),
-        { key: "my-work", icon: "clipboardCheck" as const, label: "My work", path: `/hms/${slug}/my-work` },
-        ...(standing.staffLevel === "hod"
-          ? [
-              { key: "team", icon: "hr" as const, label: "My team", path: `/hms/${slug}/team` },
-              { key: "activity", icon: "clipboardCheck" as const, label: "Activity", path: `/hms/${slug}/activity` },
-            ]
-          : []),
+        ...navForDepartments(slug, departmentRoles),
+        ...[
+          { key: "my-work", icon: "clipboardCheck" as const, label: "My work", path: `/hms/${slug}/my-work` },
+          ...(standing.staffLevel === "hod"
+            ? [
+                { key: "team", icon: "hr" as const, label: "My team", path: `/hms/${slug}/team` },
+                { key: "activity", icon: "clipboardCheck" as const, label: "Activity", path: `/hms/${slug}/activity` },
+              ]
+            : []),
+        ].map((item) => (departmentRoles.length > 1 ? { ...item, group: "General" } : item)),
       ],
       allowedSections:
         standing.staffLevel === "hod"
-          ? [...departmentScope.allowedSections, "my-work" as const, "team" as const, "activity" as const]
-          : [...departmentScope.allowedSections, "my-work" as const],
+          ? [...sections, "my-work" as const, "team" as const, "activity" as const]
+          : [...sections, "my-work" as const],
     };
   }
 
@@ -194,6 +210,7 @@ export const getHmsAccessContext = cache(async (slug: string): Promise<HmsAccess
     userId: actingId,
     role,
     departmentRole,
+    departmentRoles,
     isOwnerOrAdmin,
     canAccessAllDepartments,
     ...standing,

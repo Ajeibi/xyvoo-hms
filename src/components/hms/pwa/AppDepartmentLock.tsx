@@ -21,11 +21,14 @@ function inInstalledApp() {
 export function AppDepartmentLock({
   apps,
   userAppId,
+  userAppIds,
   allDepartments,
   children,
 }: {
   apps: LockApps;
   userAppId: string | null;
+  /** Every app the login may open: its own and those of departments it also handles. */
+  userAppIds: string[];
   allDepartments: boolean;
   children: React.ReactNode;
 }) {
@@ -43,7 +46,7 @@ export function AppDepartmentLock({
     }
   }, [apps]);
 
-  const locked = appId !== null && !allDepartments && userAppId !== null && appId !== userAppId;
+  const locked = appId !== null && !allDepartments && userAppId !== null && appId !== userAppId && !userAppIds.includes(appId);
   const app = appId ? apps[appId] : null;
   const own = userAppId ? apps[userAppId] : null;
 

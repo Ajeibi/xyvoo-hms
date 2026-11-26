@@ -6,6 +6,7 @@ import { getPushConfig } from "@/lib/store/push";
 import { sendTextMessage, whatsappMode } from "@/lib/store/whatsapp-sender";
 import type { AlertSeverity } from "@/lib/hms/alerts";
 import { alertGroupForType, alertPath, ALERT_GROUPS } from "@/lib/hms/notification-catalogue";
+import { buildPushPayload } from "@/lib/hms/alert-push-payload";
 
 /** What a channel needs to say about one alert. */
 export type AlertMessage = {
@@ -15,13 +16,15 @@ export type AlertMessage = {
   severity: AlertSeverity;
   hotelName: string;
   slug: string;
+  /** The record the alert is about (a task, a work order), so a tap can open it. */
+  entityId?: string | null;
 };
 
 export type ChannelOutcome = { status: "sent" | "failed" | "skipped"; detail?: string };
 
 const SEVERITY_TONE = { info: "blue", warning: "amber", critical: "red" } as const;
 
-export const alertUrl = (m: Pick<AlertMessage, "slug" | "type">) => `${EMAIL_SITE_URL}${alertPath(m.slug, m.type)}`;
+export const alertUrl = (m: Pick<AlertMessage, "slug" | "type" | "entityId">) => `${EMAIL_SITE_URL}${alertPath(m.slug, m.type, m.entityId)}`;
 
 export async function sendAlertEmail(to: string, m: AlertMessage): Promise<ChannelOutcome> {
   try {
@@ -53,12 +56,7 @@ export async function sendAlertPush(service: SupabaseClient, tenantId: string, d
   const config = getPushConfig();
   if (!config) return { status: "skipped", detail: "Push isn't set up on the server." };
   if (devices.length === 0) return { status: "skipped", detail: "No device has push switched on." };
-  const payload = JSON.stringify({
-    title: m.title.slice(0, 80),
-    body: m.body.slice(0, 200),
-    url: alertPath(m.slug, m.type),
-    tag: `hms-${m.type}`,
-  });
+  const payload = JSON.stringify(buildPushPayload(m));
   const options = { vapidDetails: config, TTL: 60 * 60, urgency: m.severity === "critical" ? ("high" as const) : ("normal" as const) };
   const gone: string[] = [];
   let delivered = 0;

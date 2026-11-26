@@ -4,7 +4,9 @@
  */
 export const ALERT_GROUPS = [
   { key: "front_desk", label: "Front desk", hint: "Arrivals, check-outs, bookings and room moves" },
-  { key: "housekeeping", label: "Housekeeping and rooms", hint: "Room status, cleans, inspections, blocks and maintenance" },
+  { key: "housekeeping", label: "Housekeeping and rooms", hint: "Room status, cleans, tasks given to you, inspections and room blocks" },
+  { key: "kitchen", label: "Kitchen tickets", hint: "New orders sent to the kitchen" },
+  { key: "maintenance", label: "Maintenance work orders", hint: "New and urgent faults and overdue work orders" },
   { key: "guest_services", label: "Guest services", hint: "Guest requests, complaints and incidents" },
   { key: "money", label: "Money", hint: "Payments, balances due, refunds and cash float" },
   { key: "stock", label: "Stock", hint: "Items at or below their reorder point" },
@@ -41,6 +43,13 @@ const TYPE_GROUP: Record<string, AlertGroup> = {
   housekeeping_priority_overdue: "housekeeping",
   housekeeping_inspection_failed: "housekeeping",
   housekeeping_task_assigned: "housekeeping",
+
+  kitchen_ticket_new: "kitchen",
+
+  work_order_new: "maintenance",
+  work_order_urgent: "maintenance",
+  work_order_overdue: "maintenance",
+  work_order_assigned: "maintenance",
 
   guest_incident_logged: "guest_services",
   guest_incident_escalated: "guest_services",
@@ -82,6 +91,8 @@ export function alertGroupForType(type: string): AlertGroup {
 const GROUP_PAGE: Record<AlertGroup, string> = {
   front_desk: "frontdesk",
   housekeeping: "housekeeping",
+  kitchen: "kitchen",
+  maintenance: "maintenance",
   guest_services: "frontdesk/guest-services",
   money: "accounts",
   stock: "inventory/stock",
@@ -97,9 +108,42 @@ const TYPE_PAGE: Record<string, string> = {
   cashier_cashup_review: "cashier/reconciliation",
 };
 
-/** The page an alert opens: its module's main screen. */
-export function alertPath(slug: string, type: string) {
+/** Types that can open the one record they are about: the page, with the record's id filled in. */
+const TYPE_RECORD_PAGE: Record<string, (id: string) => string> = {
+  housekeeping_task_assigned: (id) => `housekeeping/my-tasks?task=${id}`,
+  work_order_new: (id) => `maintenance/orders/${id}`,
+  work_order_urgent: (id) => `maintenance/orders/${id}`,
+  work_order_overdue: (id) => `maintenance/orders/${id}`,
+  work_order_assigned: (id) => `maintenance/orders/${id}`,
+};
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The page an alert opens: the record it is about when it has one, otherwise its module's main screen. */
+export function alertPath(slug: string, type: string, entityId?: string | null) {
+  const record = TYPE_RECORD_PAGE[type];
+  if (record && entityId && UUID.test(entityId)) return `/hms/${slug}/${record(entityId)}`;
   return `/hms/${slug}/${TYPE_PAGE[type] ?? GROUP_PAGE[alertGroupForType(type)]}`;
+}
+
+/**
+ * The department app an alert belongs in (ids as in pwa/apps.ts), so a tap can open the right installed app.
+ * Kept here as plain strings so this file stays free of the apps module.
+ */
+const GROUP_APP: Record<AlertGroup, string> = {
+  front_desk: "reception",
+  guest_services: "reception",
+  housekeeping: "housekeeping",
+  kitchen: "kitchen",
+  maintenance: "maintenance",
+  money: "accounts",
+  stock: "stores",
+  purchasing: "purchasing",
+  other: "manager",
+};
+
+export function alertAppId(type: string): string {
+  return type.startsWith("cashier_") ? "cashier" : GROUP_APP[alertGroupForType(type)];
 }
 
 /**
@@ -109,9 +153,9 @@ export function alertPath(slug: string, type: string) {
 const ROLE_GROUPS: Record<string, AlertGroup[]> = {
   "Front Desk": ["front_desk", "guest_services", "housekeeping"],
   Housekeeping: ["housekeeping", "guest_services"],
-  Maintenance: ["housekeeping", "guest_services"],
-  "F&B Staff": ["stock", "guest_services"],
-  Kitchen: ["stock", "guest_services"],
+  Maintenance: ["maintenance", "housekeeping", "guest_services"],
+  "F&B Staff": ["kitchen", "stock", "guest_services"],
+  Kitchen: ["kitchen", "stock", "guest_services"],
   Procurement: ["purchasing", "stock"],
   "Store / Inventory": ["stock", "purchasing"],
   Accounts: ["money", "purchasing"],
@@ -119,15 +163,25 @@ const ROLE_GROUPS: Record<string, AlertGroup[]> = {
   "HR Manager": ["other"],
 };
 
-/** The groups this person's role sees, or null for all of them. */
-export function groupsForRole(membershipRole: string | null, departmentRole: string | null): AlertGroup[] | null {
+/**
+ * The groups this person sees, or null for all of them: the union of the groups of every department they hold
+ * (their own plus any it absorbs). A department with no entry sees everything, so holding one makes it all.
+ */
+export function groupsForRole(membershipRole: string | null, departmentRoles: readonly string[]): AlertGroup[] | null {
   if (membershipRole === "owner") return null;
-  if (membershipRole === "admin" && (!departmentRole || departmentRole === "Admin / GM" || departmentRole === "Owner")) return null;
-  return (departmentRole && ROLE_GROUPS[departmentRole]) || null;
+  if (membershipRole === "admin" && (departmentRoles.length === 0 || departmentRoles[0] === "Admin / GM" || departmentRoles[0] === "Owner")) return null;
+  if (departmentRoles.length === 0) return null;
+  const union = new Set<AlertGroup>();
+  for (const d of departmentRoles) {
+    const groups = ROLE_GROUPS[d];
+    if (!groups) return null;
+    for (const g of groups) union.add(g);
+  }
+  return [...union];
 }
 
-export function roleSeesGroup(membershipRole: string | null, departmentRole: string | null, group: AlertGroup): boolean {
-  const groups = groupsForRole(membershipRole, departmentRole);
+export function roleSeesGroup(membershipRole: string | null, departmentRoles: readonly string[], group: AlertGroup): boolean {
+  const groups = groupsForRole(membershipRole, departmentRoles);
   return !groups || groups.includes(group);
 }
 

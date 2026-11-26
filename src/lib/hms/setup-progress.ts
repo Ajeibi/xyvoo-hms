@@ -1,11 +1,13 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { HotelTenantBySlugRow } from "@/types/hotel-db";
+import { isDepartmentSetupSaved } from "@/lib/hms/department-merges-store";
 
 export type SetupProgressKey =
   | "branding"
   | "floor_plan"
   | "room_pricing"
   | "staff_access"
+  | "department_setup"
   | "chart_of_accounts"
   | "cashier_controls"
   | "cashier_setup"
@@ -30,7 +32,7 @@ export async function getSetupProgress(
   tenant: Pick<HotelTenantBySlugRow, "display_name" | "name" | "floor_plan" | "room_types">,
 ): Promise<SetupProgress> {
 
-  const [{ count: membershipCount }, { count: coaCount }, { count: fbCount }, { count: inventoryCount }, { data: folioSettings }, cashierSettings] =
+  const [{ count: membershipCount }, { count: coaCount }, { count: fbCount }, { count: inventoryCount }, { data: folioSettings }, cashierSettings, departmentSetupSaved] =
     await Promise.all([
       service.schema("hotel").from("memberships").select("id", { count: "exact", head: true }).eq("tenant_id", tenantId),
       service.schema("hotel").from("chart_of_accounts").select("id", { count: "exact", head: true }).eq("tenant_id", tenantId),
@@ -45,6 +47,8 @@ export async function getSetupProgress(
       service.schema("hotel").from("tenant_folio_settings").select("manager_pin_hash").eq("tenant_id", tenantId).maybeSingle(),
       // The Cashier setup is done once its settings have been saved (the table comes with a migration).
       service.schema("hotel").from("cashier_settings").select("configured_at").eq("tenant_id", tenantId).maybeSingle(),
+      // Done once an admin has opened and saved the department setup page (a saved "no merges" counts).
+      isDepartmentSetupSaved(service, tenantId),
     ]);
 
   return {
@@ -52,6 +56,7 @@ export async function getSetupProgress(
     floor_plan: isNonEmptyArray(tenant.floor_plan),
     room_pricing: isNonEmptyArray(tenant.room_types),
     staff_access: (membershipCount ?? 0) > 1,
+    department_setup: departmentSetupSaved,
     chart_of_accounts: (coaCount ?? 0) > 0,
     cashier_controls: Boolean(folioSettings?.manager_pin_hash),
     cashier_setup: Boolean(cashierSettings.data?.configured_at),

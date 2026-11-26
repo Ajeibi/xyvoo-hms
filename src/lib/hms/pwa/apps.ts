@@ -243,6 +243,21 @@ export function appForDepartmentRole(departmentRole: string | null): HmsApp | nu
   return HMS_APPS.find((a) => a.departmentRoles.includes(departmentRole)) ?? null;
 }
 
+/** Every app a login may open: the app of each department it holds (its own, then any its own absorbs). */
+export function appsForDepartmentRoles(departmentRoles: readonly string[]): HmsApp[] {
+  const out: HmsApp[] = [];
+  for (const role of departmentRoles) {
+    const app = appForDepartmentRole(role);
+    if (app && !out.includes(app)) out.push(app);
+  }
+  return out;
+}
+
+/** Whether the app belongs to one of the departments a login holds. Someone with no department may open none (admins are handled by the caller). */
+export function appAllowedForDepartments(appId: string, departmentRoles: readonly string[]): boolean {
+  return appsForDepartmentRoles(departmentRoles).some((a) => a.id === appId);
+}
+
 /** A shortcut's full path for a hotel. */
 export function shortcutPath(slug: string, shortcut: HmsAppShortcut) {
   return `/hms/${slug}${shortcut.path}`;
