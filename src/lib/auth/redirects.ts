@@ -5,11 +5,6 @@ import { getOnboardingProgress } from "@/lib/store/site/data";
 import { effectiveDepartmentRole, readHotelMembership } from "@/lib/hms/membership-role";
 import { getUserGroupHomePath } from "@/lib/hms/groups/group-access";
 
-export function isPlatformAdminEmail(email?: string | null) {
-  if (!email) return false;
-  return email.toLowerCase().endsWith("@getxyvoo.com");
-}
-
 export async function getUserHotelDashboardPath(userId: string): Promise<string | null> {
   const supabase = createServerSupabaseClient();
 

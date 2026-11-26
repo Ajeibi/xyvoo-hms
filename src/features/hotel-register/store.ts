@@ -16,14 +16,21 @@ type State = {
   closeMissingFieldsModal: () => void; setOtpDigit: (index: number, value: string) => void; resetOtpDigits: () => void; resendOtp: () => Promise<void>;
   setBillingCycle: (v: BillingCycle) => void; setStep: (v: number) => void;
   sendOtp: () => Promise<void>; verifyOtp: (code?: string) => Promise<void>; saveAccountDetails: () => Promise<void>; startTrial: () => Promise<void>;
+  /** Clears everything for the next hotel (staff onboard one after another in the same tab). */
+  reset: () => void;
 };
 
 const initialHotel: Hotel = { hotel_name: "", subdomain: "", contact_email: "", contact_phone: "", country: "Nigeria", city: "", address: "", room_count: "", hotel_type: "", agreed: false };
 const initialOtp = ["", "", "", "", "", ""];
 
+const initialState = () => ({
+  step: 0, hotel: { ...initialHotel }, subdomainTouched: false, account: { contact_name: "", password: "", confirm: "", whatsapp: false }, billingCycle: "monthly" as BillingCycle, loading: false, error: "", tenantId: null,
+  showMissingFieldsModal: false, missingFields: [] as string[], otp: [...initialOtp], otpError: "", resendCooldown: 60, canResend: false, otpExpiry: null, accountError: "",
+});
+
 export const useHotelRegisterStore = create<State>((set, get) => ({
-  step: 0, hotel: initialHotel, subdomainTouched: false, account: { contact_name: "", password: "", confirm: "", whatsapp: false }, billingCycle: "monthly", loading: false, error: "", tenantId: null,
-  showMissingFieldsModal: false, missingFields: [], otp: [...initialOtp], otpError: "", resendCooldown: 60, canResend: false, otpExpiry: null, accountError: "",
+  ...initialState(),
+  reset: () => set(initialState()),
   setHotelField: (field, value) =>
     set((s) => {
       const hotel = { ...s.hotel, [field]: value } as Hotel;

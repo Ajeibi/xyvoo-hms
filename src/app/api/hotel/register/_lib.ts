@@ -3,6 +3,8 @@ import crypto from "node:crypto";
 import { z } from "zod";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { storeSubdomainSchema } from "@/lib/store/subdomain";
+import { requirePlatformStaff } from "@/lib/platform/auth";
+import type { PlatformStaff } from "@/lib/platform/staff";
 
 export const HotelSendOtpSchema = z.object({
   hotel_name: z.string().min(1),
@@ -32,6 +34,19 @@ export const SaveDetailsSchema = z.object({
 });
 export const BillingSchema = z.object({ tenant_id: z.string().min(1), plan: z.enum(["monthly", "quarterly", "yearly"]) });
 export const VerifyPaymentSchema = z.object({ reference: z.string().min(1) });
+
+/**
+ * The hotel sign-up steps are run by XYVOO staff from /admin/onboard; hotels can't register
+ * themselves. Every register route calls this first, before reading the body.
+ */
+export async function requireOnboardingStaff(): Promise<{ staff: PlatformStaff } | { response: NextResponse }> {
+  const auth = await requirePlatformStaff("onboarding");
+  if ("error" in auth) {
+    // Same answer for a stranger, a hotel login or staff without onboarding access: only staff can do this.
+    return { response: apiError("Hotel accounts are set up by the XYVOO team. Contact us to get started.", 403) };
+  }
+  return { staff: auth.staff };
+}
 
 export function validationError(error: unknown) {
   return NextResponse.json({ error: "Invalid payload", detail: error }, { status: 400 });

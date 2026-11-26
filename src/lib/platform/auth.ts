@@ -1,20 +1,20 @@
-import { createSupabaseAuthServerClient } from "@/lib/supabase/auth-server";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { isPlatformAdminEmail } from "@/lib/auth/redirects";
+import { getSessionUser } from "@/lib/supabase/auth-server";
+import { getPlatformStaff, staffHasRole, type PlatformStaff, type StaffRole } from "@/lib/platform/staff";
 
 /**
- * API-level guard mirroring /admin and /onboard's page-level layout gate — every platform
- * route re-checks this itself rather than trusting the page wrapper, same as every hotel API
- * route re-checks tenant membership instead of trusting HMSLayout.
+ * API guard for /api/platform/*. Every platform route re-checks this itself rather than trusting
+ * the page it was called from, the same way every hotel API route re-checks tenant membership.
+ * The staff record is read fresh, so a disabled login is refused on its next call.
  */
-export async function requirePlatformAdmin() {
-  const auth = await createSupabaseAuthServerClient();
-  const {
-    data: { user },
-  } = await auth.auth.getUser();
-
+export async function requirePlatformStaff(minRole: StaffRole = "support") {
+  const user = await getSessionUser();
   if (!user) return { error: "Unauthorized" as const, status: 401 as const };
-  if (!isPlatformAdminEmail(user.email)) return { error: "Forbidden" as const, status: 403 as const };
 
-  return { user, service: createServerSupabaseClient() };
+  const staff = await getPlatformStaff(user.id);
+  if (!staff || !staffHasRole(staff, minRole)) return { error: "Forbidden" as const, status: 403 as const };
+
+  return { staff, user: { id: staff.userId, email: staff.email }, service: createServerSupabaseClient() };
 }
+
+export type { PlatformStaff };

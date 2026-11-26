@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ArrowRight, Building2, ExternalLink, PlusCircle, Search } from "lucide-react";
-import AdminLayout from "@/components/admin/AdminLayout";
+import { ArrowRight, Building2, PlusCircle, Search } from "lucide-react";
 import { getPlatformTenants } from "@/lib/platform/tenants";
+import { requireStaffPage, staffHasRole } from "@/lib/platform/staff";
 
 export const metadata: Metadata = {
   title: "Tenants",
@@ -16,19 +16,21 @@ const statusConfig: Record<string, { color: string; bg: string; dot: string }> =
 };
 
 export default async function TenantsPage() {
+  const staff = await requireStaffPage();
   const tenants = await getPlatformTenants();
   return (
-    <AdminLayout>
-      <div className="px-8 py-8">
-        <div className="flex items-center justify-between mb-6">
+      <div className="px-4 py-6 sm:px-8 sm:py-8">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
           <div>
             <h1 className="text-xl font-semibold text-slate-900">Tenants</h1>
             <p className="text-sm text-slate-500 mt-0.5">{tenants.length} hotels on the platform</p>
           </div>
-          <Link href="/onboard" className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 transition-all shadow-sm">
-            <PlusCircle className="w-4 h-4" />
-            Onboard Hotel
-          </Link>
+          {staffHasRole(staff, "onboarding") ? (
+            <Link href="/admin/onboard" className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 transition-all shadow-sm">
+              <PlusCircle className="w-4 h-4" />
+              Onboard Hotel
+            </Link>
+          ) : null}
         </div>
 
         <div className="flex flex-col sm:flex-row gap-3 mb-6">
@@ -38,14 +40,14 @@ export default async function TenantsPage() {
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
+        <div className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-x-auto">
           {tenants.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-20">
               <Building2 className="w-12 h-12 text-slate-200 mb-3" />
               <p className="text-slate-600 text-sm font-medium">No tenants found</p>
             </div>
           ) : (
-            <table className="w-full">
+            <table className="w-full min-w-[640px]">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/60">
                   {["Hotel", "Contact", "Plan", "Rooms", "Location", "Status", ""].map((h) => (
@@ -86,14 +88,9 @@ export default async function TenantsPage() {
                         </span>
                       </td>
                       <td className="px-6 py-3.5">
-                        <div className="flex items-center gap-2">
-                          <Link href={`/hms/${t.slug}/dashboard`} className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-indigo-600 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-colors">
-                            <ExternalLink className="w-3 h-3" /> Open HMS
-                          </Link>
-                          <Link href={`/tenants/${t.id}`} className="text-slate-300 hover:text-blue-600 transition-colors">
-                            <ArrowRight className="w-4 h-4" />
-                          </Link>
-                        </div>
+                        <Link href={`/admin/tenants/${t.id}`} aria-label={`Open ${t.hotel_name}`} className="text-slate-300 hover:text-blue-600 transition-colors">
+                          <ArrowRight className="w-4 h-4" />
+                        </Link>
                       </td>
                     </tr>
                   );
@@ -103,6 +100,5 @@ export default async function TenantsPage() {
           )}
         </div>
       </div>
-    </AdminLayout>
   );
 }

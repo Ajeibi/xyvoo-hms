@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { SaveDetailsSchema, apiError, assertHotelScope, isStrongPassword, validationError } from "../_lib";
+import { SaveDetailsSchema, apiError, assertHotelScope, isStrongPassword, requireOnboardingStaff, validationError } from "../_lib";
 
 export async function POST(req: Request) {
   try {
+    const gate = await requireOnboardingStaff();
+    if ("response" in gate) return gate.response;
     const parsed = SaveDetailsSchema.parse(await req.json());
     await assertHotelScope(parsed.tenant_id);
     const supabase = createServerSupabaseClient();
@@ -54,6 +56,9 @@ export async function POST(req: Request) {
         tenant_id: parsed.tenant_id,
         user_id: createdUser.user.id,
         role: "owner",
+        // Staff typed this password for the owner, so the owner replaces it at first sign-in.
+        must_change_password: true,
+        created_by: gate.staff.userId,
       },
       { onConflict: "tenant_id,user_id" },
     );

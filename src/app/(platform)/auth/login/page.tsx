@@ -222,7 +222,7 @@ export default function LoginPage() {
       >
         Need an account?{" "}
         <Link className={LINK_CLASS} href="/register">
-          Register your hotel
+          Get XYVOO for your hotel
         </Link>
       </motion.p>
     </HotelAuthLayout>

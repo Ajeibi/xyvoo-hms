@@ -2,7 +2,7 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { createSupabaseAuthServerClient } from "@/lib/supabase/auth-server";
 
-const ALLOWED_REDIRECTS = new Set(["/auth/login", "/auth/login/storefront"]);
+const ALLOWED_REDIRECTS = new Set(["/auth/login", "/auth/login/storefront", "/admin/login"]);
 
 export async function POST(request: Request) {
   const supabase = await createSupabaseAuthServerClient();

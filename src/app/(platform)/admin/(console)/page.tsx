@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { AlertCircle, ArrowRight, Building2, CheckCircle2, Clock, PlusCircle } from "lucide-react";
-import AdminLayout from "@/components/admin/AdminLayout";
 import { getPlatformTenants } from "@/lib/platform/tenants";
+import { requireStaffPage, staffHasRole } from "@/lib/platform/staff";
 
 export const metadata: Metadata = {
-  title: "Platform Admin",
+  title: "Overview",
 };
 
 const statusConfig: Record<string, { color: string; bg: string; dot: string }> = {
@@ -15,7 +15,10 @@ const statusConfig: Record<string, { color: string; bg: string; dot: string }> =
   cancelled: { color: "text-slate-400", bg: "bg-slate-100", dot: "bg-slate-400" },
 };
 
-export default async function AdminPage() {
+export default async function AdminPage({ searchParams }: { searchParams: Promise<{ notice?: string }> }) {
+  const staff = await requireStaffPage();
+  const { notice } = await searchParams;
+  const canOnboard = staffHasRole(staff, "onboarding");
   const tenants = await getPlatformTenants();
   const stats = {
     total: tenants.length,
@@ -25,17 +28,24 @@ export default async function AdminPage() {
   };
 
   return (
-    <AdminLayout>
-      <div className="px-8 py-8">
-        <div className="flex items-center justify-between mb-8">
+      <div className="px-4 py-6 sm:px-8 sm:py-8">
+        {notice === "forbidden" ? (
+          <div role="alert" className="mb-6 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            <AlertCircle className="h-4 w-4 flex-shrink-0" />
+            Your staff role can&apos;t open that page. Ask an owner if you need access.
+          </div>
+        ) : null}
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-8">
           <div>
             <h1 className="text-xl font-semibold text-slate-900">Platform Overview</h1>
             <p className="text-sm text-slate-500 mt-0.5">Monitor all tenants and platform health</p>
           </div>
-          <Link href="/onboard" className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 transition-all shadow-sm">
-            <PlusCircle className="w-4 h-4" />
-            Onboard Hotel
-          </Link>
+          {canOnboard ? (
+            <Link href="/admin/onboard" className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 transition-all shadow-sm">
+              <PlusCircle className="w-4 h-4" />
+              Onboard Hotel
+            </Link>
+          ) : null}
         </div>
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
@@ -55,10 +65,10 @@ export default async function AdminPage() {
           ))}
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
+        <div className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-x-auto">
           <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
             <h2 className="text-sm font-semibold text-slate-800">Recent Tenants</h2>
-            <Link href="/tenants" className="text-blue-600 text-xs flex items-center gap-1 hover:gap-2 transition-all">View all <ArrowRight className="w-3 h-3" /></Link>
+            <Link href="/admin/tenants"className="text-blue-600 text-xs flex items-center gap-1 hover:gap-2 transition-all">View all <ArrowRight className="w-3 h-3" /></Link>
           </div>
           {tenants.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-20">
@@ -66,7 +76,7 @@ export default async function AdminPage() {
               <p className="text-slate-600 text-sm font-medium">No tenants yet</p>
             </div>
           ) : (
-            <table className="w-full">
+            <table className="w-full min-w-[640px]">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/60">
                   {["Hotel", "Slug", "Plan", "Rooms", "Status"].map((h) => (
@@ -80,7 +90,7 @@ export default async function AdminPage() {
                   return (
                     <tr key={t.id} className="hover:bg-slate-50/60 transition-colors group">
                       <td className="px-6 py-3.5">
-                        <Link href={`/tenants/${t.id}`} className="text-sm font-medium text-slate-800 group-hover:text-blue-600 transition-colors">{t.hotel_name}</Link>
+                        <Link href={`/admin/tenants/${t.id}`} className="text-sm font-medium text-slate-800 group-hover:text-blue-600 transition-colors">{t.hotel_name}</Link>
                         <p className="text-xs text-slate-500 mt-0.5">{[t.city, t.country].filter(Boolean).join(", ")}</p>
                       </td>
                       <td className="px-6 py-3.5 text-sm text-slate-500 font-mono">{t.slug}</td>
@@ -100,6 +110,5 @@ export default async function AdminPage() {
           )}
         </div>
       </div>
-    </AdminLayout>
   );
 }

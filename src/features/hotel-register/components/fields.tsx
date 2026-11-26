@@ -8,6 +8,10 @@ import { cn } from "@/lib/utils";
 export const PRIMARY_BUTTON_CLASS =
   "flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-xyvoo-blue-deep bg-xyvoo-blue-deep py-3 font-semibold text-white transition-transform duration-300 ease-in-out hover:rotate-[5deg] hover:bg-white hover:text-xyvoo-blue-deep focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-xyvoo-blue focus-visible:ring-offset-2 motion-reduce:transition-none motion-reduce:hover:rotate-0 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:rotate-0 disabled:hover:bg-xyvoo-blue-deep disabled:hover:text-white";
 
+/** The outlined partner of the primary button: same shape and motion, white with the hotel blue. */
+export const SECONDARY_BUTTON_CLASS =
+  "flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-xyvoo-blue-deep bg-white py-3 font-semibold text-xyvoo-blue-deep transition-transform duration-300 ease-in-out hover:rotate-[5deg] hover:bg-xyvoo-blue-deep hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-xyvoo-blue focus-visible:ring-offset-2 motion-reduce:transition-none motion-reduce:hover:rotate-0";
+
 export const LINK_CLASS = "font-semibold text-black underline underline-offset-2 hover:text-xyvoo-blue-deep";
 
 export function Field({

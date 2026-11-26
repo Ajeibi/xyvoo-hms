@@ -5,7 +5,6 @@ import {
   AUTH_LOCKED,
   AUTH_PREVIEW_COOKIE,
   AUTH_PREVIEW_PARAM,
-  CLOSED_HOTEL_REGISTRATION_API_PREFIXES,
   LOCKED_API_PREFIXES,
   LOCKED_PAGE_PREFIXES,
   matchesPrefix,
@@ -27,7 +26,11 @@ const PROTECTED_PREFIXES = ["/admin", "/tenants", "/onboard", "/hms", "/hms-grou
 
 const HMS_PWA_PUBLIC_PATH = /^\/hms\/[a-z0-9-]+\/(?:app\/[a-z]+\/manifest\.webmanifest|install\/[a-z]+)\/?$/i;
 
+/** XYVOO staff sign in on their own page; it must stay reachable without a session. */
+const STAFF_LOGIN_PATH = "/admin/login";
+
 function loginPathFor(pathname: string) {
+  if (matchesPrefix(pathname, ["/admin"])) return STAFF_LOGIN_PATH;
   return matchesPrefix(pathname, ["/storefront"]) ? "/auth/login/storefront" : "/auth/login";
 }
 
@@ -146,14 +149,10 @@ export async function proxy(request: NextRequest) {
 
   if (shopMatch) headers.set(STOREFRONT_PATH_HEADER, request.nextUrl.pathname.slice(shopMatch[0].length) || "/");
 
-  if (matchesPrefix(request.nextUrl.pathname, CLOSED_HOTEL_REGISTRATION_API_PREFIXES)) {
-    return NextResponse.json({ error: "Hotel accounts are set up by the XYVOO team. Contact us to get started." }, { status: 403 });
-  }
-
   const locked = await applyAuthLock(request);
   if (locked) return locked;
 
-  if (!matchesPrefix(request.nextUrl.pathname, PROTECTED_PREFIXES)) {
+  if (!matchesPrefix(request.nextUrl.pathname, PROTECTED_PREFIXES) || matchesPrefix(request.nextUrl.pathname, [STAFF_LOGIN_PATH])) {
     return NextResponse.next({ request: { headers } });
   }
 

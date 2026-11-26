@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requirePlatformAdmin } from "@/lib/platform/auth";
+import { requirePlatformStaff } from "@/lib/platform/auth";
+import { requestIp, writePlatformAudit } from "@/lib/platform/staff";
 import { PLAN_FEE_RATES } from "@/lib/store/site/onboarding";
 
 const Schema = z.discriminatedUnion("plan", [
@@ -15,7 +16,7 @@ const Schema = z.discriminatedUnion("plan", [
  * bought by the merchant through Paystack, never set here.
  */
 export async function PATCH(req: Request, { params }: { params: Promise<{ tenantId: string }> }) {
-  const auth = await requirePlatformAdmin();
+  const auth = await requirePlatformStaff("admin");
   if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
   const parsed = Schema.safeParse(await req.json().catch(() => null));
@@ -32,6 +33,16 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ tenant
 
   const { error } = await auth.service.schema("store").from("subscriptions").update(update).eq("tenant_id", tenantId);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+
+  await writePlatformAudit({
+    actor: auth.staff,
+    action: "store_plan_changed",
+    tenantId,
+    entityType: "store_subscription",
+    entityId: tenantId,
+    after: update,
+    ip: requestIp(req),
+  });
 
   return NextResponse.json({ ok: true, ...update });
 }

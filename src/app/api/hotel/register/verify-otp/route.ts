@@ -7,11 +7,14 @@ import {
   assertOtpNotExpired,
   getLatestActiveOtp,
   hashOtp,
+  requireOnboardingStaff,
   validationError,
 } from "../_lib";
 
 export async function POST(req: Request) {
   try {
+    const gate = await requireOnboardingStaff();
+    if ("response" in gate) return gate.response;
     const parsed = VerifyOtpSchema.parse(await req.json());
     await assertHotelScope(parsed.tenant_id);
     const supabase = createServerSupabaseClient();

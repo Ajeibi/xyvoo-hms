@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { BillingSchema, apiError, assertHotelScope, validationError } from "../_lib";
+import { requestIp, writePlatformAudit } from "@/lib/platform/staff";
+import { BillingSchema, apiError, assertHotelScope, requireOnboardingStaff, validationError } from "../_lib";
 
 export async function POST(req: Request) {
   try {
+    const gate = await requireOnboardingStaff();
+    if ("response" in gate) return gate.response;
     const parsed = BillingSchema.parse(await req.json());
     await assertHotelScope(parsed.tenant_id);
 
@@ -34,16 +37,35 @@ export async function POST(req: Request) {
 
     if (profileError) return apiError("Unable to start trial.");
 
+    // Keep the hotel details saved at step one; add the plan and who onboarded it.
+    const { data: session } = await supabase
+      .schema("hotel")
+      .from("registration_sessions")
+      .select("metadata, contact_email")
+      .eq("tenant_id", parsed.tenant_id)
+      .maybeSingle();
+    const metadata: Record<string, unknown> = {
+      ...((session?.metadata as Record<string, unknown> | null) ?? {}),
+      billing_plan: parsed.plan,
+      onboarded_by: gate.staff.userId,
+      onboarded_by_email: gate.staff.email,
+    };
+
     await supabase
       .schema("hotel")
       .from("registration_sessions")
-      .update({
-        step: "trial_started",
-        metadata: {
-          billing_plan: parsed.plan,
-        },
-      })
+      .update({ step: "trial_started", metadata })
       .eq("tenant_id", parsed.tenant_id);
+
+    await writePlatformAudit({
+      actor: gate.staff,
+      action: "hotel_onboarded",
+      tenantId: parsed.tenant_id,
+      entityType: "tenant",
+      entityId: parsed.tenant_id,
+      after: { hotel_name: metadata.hotel_name ?? null, contact_email: session?.contact_email ?? null, plan: parsed.plan },
+      ip: requestIp(req),
+    });
 
     return NextResponse.json({ success: true });
   } catch (error) {

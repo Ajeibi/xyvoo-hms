@@ -98,6 +98,10 @@ const nextConfig: NextConfig = {
       { source: "/home", destination: "/", permanent: true },
       { source: "/home/:path*", destination: "/:path*", permanent: true },
       { source: "/solutions/hotel", destination: "/solution/hms", permanent: true },
+      // The staff console moved under /admin. Not permanent: these are private pages.
+      { source: "/tenants", destination: "/admin/tenants", permanent: false },
+      { source: "/tenants/:id", destination: "/admin/tenants/:id", permanent: false },
+      { source: "/onboard", destination: "/admin/onboard", permanent: false },
     ];
   },
 };

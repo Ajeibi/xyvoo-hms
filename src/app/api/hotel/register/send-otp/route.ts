@@ -3,10 +3,12 @@ import { ZodError } from "zod";
 import { sendRegistrationOtpEmail } from "@/lib/mail/mailtrap";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { storefrontHost } from "@/lib/store/subdomain";
-import { HotelSendOtpSchema, apiError, createMaskedEmail, generateOtpCode, hashOtp, validationError } from "../_lib";
+import { HotelSendOtpSchema, apiError, createMaskedEmail, generateOtpCode, hashOtp, requireOnboardingStaff, validationError } from "../_lib";
 
 export async function POST(req: Request) {
   try {
+    const gate = await requireOnboardingStaff();
+    if ("response" in gate) return gate.response;
     const parsed = HotelSendOtpSchema.parse(await req.json());
     const supabase = createServerSupabaseClient();
 

@@ -16,7 +16,16 @@ const REGISTER_QUOTES = [
  * Right-hand panel on hotel registration and sign-in: a short quote. On registration it changes with the step;
  * pass `quotes` for a page with its own (sign-in has one).
  */
-export default function RegisterHighlights({ step = 0, quotes = REGISTER_QUOTES }: { step?: number; quotes?: string[] }) {
+export default function RegisterHighlights({
+  step = 0,
+  quotes = REGISTER_QUOTES,
+  eyebrows,
+}: {
+  step?: number;
+  quotes?: string[];
+  /** Optional small label above each quote, same order as `quotes`. */
+  eyebrows?: string[];
+}) {
   const index = Math.min(Math.max(step, 0), quotes.length - 1);
 
   return (
@@ -47,16 +56,18 @@ export default function RegisterHighlights({ step = 0, quotes = REGISTER_QUOTES 
 
       <figure className="relative mx-auto w-full max-w-md">
         <AnimatePresence mode="wait" initial={false}>
-          <motion.blockquote
+          <motion.div
             key={index}
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -12 }}
             transition={{ duration: 0.4, ease: "easeOut" }}
-            className="relative text-2xl font-semibold leading-snug text-slate-900 xl:text-3xl"
           >
-            {quotes[index]}
-          </motion.blockquote>
+            {eyebrows?.[index] ? (
+              <p className="mb-4 text-sm font-bold uppercase tracking-wider text-xyvoo-blue-deep">{eyebrows[index]}</p>
+            ) : null}
+            <blockquote className="relative text-2xl font-semibold leading-snug text-slate-900 xl:text-3xl">{quotes[index]}</blockquote>
+          </motion.div>
         </AnimatePresence>
       </figure>
     </div>
