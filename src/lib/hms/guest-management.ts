@@ -99,8 +99,17 @@ export async function listGuestNotes(
 
 export async function addGuestNote(
   service: SupabaseClient,
-  params: { tenantId: string; guestId: string; note: string; authorUserId: string },
-): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+  params: {
+    tenantId: string;
+    guestId: string;
+    note: string;
+    authorUserId: string;
+    /** Set when the note was queued on a device: its row id comes from the action's ref, so a second send can't add a second note. */
+    id?: string;
+    /** When the note was really written (ISO), if it was written offline. */
+    offlineAt?: string | null;
+  },
+): Promise<{ ok: true; id: string } | { ok: false; error: string; duplicate?: boolean }> {
   const note = params.note.trim();
   if (!note) return { ok: false, error: "Note cannot be empty." };
 
@@ -116,10 +125,18 @@ export async function addGuestNote(
   const { data: inserted, error } = await service
     .schema("hotel")
     .from("guest_notes")
-    .insert({ tenant_id: params.tenantId, guest_id: params.guestId, note, created_by: params.authorUserId })
+    .insert({
+      ...(params.id ? { id: params.id } : {}),
+      tenant_id: params.tenantId,
+      guest_id: params.guestId,
+      note,
+      created_by: params.authorUserId,
+      ...(params.offlineAt ? { created_at: params.offlineAt, offline_at: params.offlineAt } : {}),
+    })
     .select("id")
     .single();
 
+  if (error && (error as { code?: string }).code === "23505") return { ok: false, error: "Already saved.", duplicate: true };
   if (error || !inserted) return { ok: false, error: error?.message ?? "Could not save note." };
 
   await writeAuditLog({

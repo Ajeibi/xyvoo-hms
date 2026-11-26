@@ -119,7 +119,7 @@
         message: null,
         nextAttemptAt: 0,
         syncedAt: null,
-        maxAgeHours: 24,
+        maxAgeHours: input.maxAgeHours || 24,
       };
       return new Promise(function (resolve) {
         var tx = db.transaction("outbox", "readwrite");
@@ -509,6 +509,215 @@
     return wrap;
   }
 
+  /* ---------- Reception: look-ups on the saved copy, log requests and notes. Everything else stays switched off. ---------- */
+  var RC_DESK = "reception:desk";
+  var RC_ONLINE_ONLY = [
+    ["Check in", "Needs a connection. Two desks offline could give the same room to two guests."],
+    ["Check out", "Needs a connection. It closes the bill, and the balance on this device may be out of date."],
+    ["Assign or move room", "Needs a connection. The room may have been taken or blocked since this copy was saved."],
+    ["Folio charges", "Needs a connection. The bill may have changed since this copy was saved."],
+    ["Payments and refunds", "Needs a connection. Money is only recorded against the live bill."],
+    ["Reservation changes", "Needs a connection. Dates, rates and cancellations must be checked against live availability."],
+  ];
+  var RC_DEPTS = [
+    ["front_desk", "Front desk"],
+    ["housekeeping", "Housekeeping"],
+    ["maintenance", "Maintenance"],
+    ["laundry", "Laundry"],
+    ["concierge", "Concierge"],
+    ["food_beverage", "Food & beverage"],
+    ["security", "Security"],
+  ];
+  var rcState = { tab: "inHouse", query: "", open: null };
+  function rcDigits(s) {
+    return String(s || "").replace(/\D+/g, "");
+  }
+  function rcMatches(text, phone, q) {
+    var n = q.toLowerCase().replace(/\s+/g, " ").trim();
+    if (!n) return true;
+    if (text.toLowerCase().indexOf(n) >= 0) return true;
+    var d = rcDigits(n).replace(/^0+/, "");
+    return d.length >= 3 && rcDigits(phone).indexOf(d) >= 0;
+  }
+  function rcDate(iso) {
+    return new Date(iso).toLocaleDateString([], { day: "numeric", month: "short" });
+  }
+  function rcOwed(stay, currency) {
+    if (stay.balanceOwed === null || stay.balanceOwed === undefined) return "Nothing billed yet";
+    if (stay.balanceOwed <= 0) return "Nothing owed";
+    try {
+      return new Intl.NumberFormat("en-NG", { style: "currency", currency: currency, maximumFractionDigits: 2 }).format(stay.balanceOwed) + " owed";
+    } catch (e) {
+      return stay.balanceOwed.toFixed(2) + " " + currency + " owed";
+    }
+  }
+  function rcDisabled(label, reason) {
+    var b = el("button", label);
+    b.type = "button";
+    b.disabled = true;
+    b.title = reason;
+    b.setAttribute("aria-label", label + ". " + reason);
+    return b;
+  }
+  function rcForm(db, queue, mode, target) {
+    var form = el("div", null, "task");
+    var dept = el("select");
+    dept.setAttribute("aria-label", "Send to");
+    RC_DEPTS.forEach(function (d) {
+      var o = el("option", d[1]);
+      o.value = d[0];
+      dept.appendChild(o);
+    });
+    dept.value = mode === "housekeeping" ? "housekeeping" : "front_desk";
+    var text = el("input");
+    text.maxLength = mode === "note" ? 2000 : 120;
+    text.placeholder = mode === "note" ? "Write the note" : "What was asked for, e.g. Extra towels";
+    text.setAttribute("aria-label", mode === "note" ? "Note" : "What was asked for");
+    var details = el("input");
+    details.maxLength = 500;
+    details.placeholder = "Details (optional)";
+    details.setAttribute("aria-label", "Details");
+    var msg = el("p", null, "muted");
+    var save = el("button", "Save on this device");
+    save.type = "button";
+    save.onclick = function () {
+      var value = text.value.trim();
+      if (!value) {
+        msg.textContent = mode === "note" ? "Write the note first." : "Say what was asked for.";
+        return;
+      }
+      save.disabled = true;
+      var input;
+      if (mode === "note" && target.room) {
+        input = { dept: "reception", maxAgeHours: 12, kind: "rc-room-note", recordKey: "rc-room:" + target.room.id, endpoint: "/api/hotel/frontdesk/rooms/" + target.room.id + "/notes", payload: { body: value }, label: "Note on room " + target.room.code + ": " + value.slice(0, 40) };
+      } else if (mode === "note") {
+        input = { dept: "reception", maxAgeHours: 12, kind: "rc-guest-note", recordKey: "rc-guest:" + target.stay.guestId, endpoint: "/api/hotel/guests/" + target.stay.guestId + "/notes", payload: { note: value }, label: "Note on " + target.stay.guestName + ": " + value.slice(0, 40) };
+      } else {
+        var d = dept.value;
+        input = {
+          dept: "reception",
+          maxAgeHours: 12,
+          kind: "rc-guest-request",
+          recordKey: "rc-stay:" + target.stay.reservationId,
+          endpoint: "/api/hotel/frontdesk/guest-requests",
+          payload: { reservationId: target.stay.reservationId, department: d, serviceCategory: d === "front_desk" ? "concierge" : d, requestType: value, details: details.value.trim() || undefined },
+          label: (d === "housekeeping" ? "Housekeeping request" : "Guest request") + (target.stay.roomCode ? ", room " + target.stay.roomCode : "") + ": " + value.slice(0, 40),
+        };
+      }
+      enqueue(db, queue, input).then(function () {
+        rcState.open = null;
+        paint(db);
+      });
+    };
+    if (mode === "request" || mode === "housekeeping") form.appendChild(dept);
+    form.appendChild(text);
+    if (mode !== "note") form.appendChild(details);
+    form.appendChild(save);
+    form.appendChild(msg);
+    return form;
+  }
+  function renderReception(db, snap, queue) {
+    var data = snap.data || {};
+    var currency = data.currency || "NGN";
+    var wrap = el("div");
+    var card = el("section", null, "card");
+    card.appendChild(el("h2", "Reception desk"));
+    card.appendChild(el("p", "Saved copy from " + hhmm(snap.fetchedAt) + ". Not live. Balances may have changed. Requests and notes you save here are sent when you are back online.", "muted"));
+    var search = el("input");
+    search.type = "search";
+    search.value = rcState.query;
+    search.placeholder = "Search name, room, phone or booking code";
+    search.setAttribute("aria-label", "Search the saved copy");
+    var tabs = el("div", null, "task-head");
+    [["arrivals", "Arrivals"], ["departures", "Departures"], ["inHouse", "In house"], ["rooms", "Rooms"]].forEach(function (t) {
+      var b = el("button", t[1] + " (" + (data[t[0]] || []).length + ")");
+      b.type = "button";
+      b.setAttribute("aria-pressed", rcState.tab === t[0] ? "true" : "false");
+      if (rcState.tab === t[0]) b.className = "chip chip-ok";
+      b.onclick = function () {
+        rcState.tab = t[0];
+        rcState.open = null;
+        paint(db);
+      };
+      tabs.appendChild(b);
+    });
+    var list = el("div");
+    function fill() {
+      list.textContent = "";
+      var rows = (data[rcState.tab] || []).filter(function (r) {
+        return rcState.tab === "rooms" ? rcMatches([r.code, r.typeName, r.status, r.occupant].join(" "), "", rcState.query) : rcMatches([r.guestName, r.roomCode, r.confirmationCode].join(" "), r.phone, rcState.query);
+      });
+      if (!rows.length) list.appendChild(el("p", "Nothing matches in this saved copy.", "muted"));
+      rows.forEach(function (r) {
+        var row = el("div", null, "task");
+        var head = el("div", null, "task-head");
+        if (rcState.tab === "rooms") {
+          head.appendChild(el("strong", "Room " + r.code));
+          head.appendChild(el("span", r.status, "chip chip-off"));
+          row.appendChild(head);
+          row.appendChild(el("p", r.typeName + " · Floor " + r.floor + (r.occupant ? " · " + r.occupant : ""), "muted"));
+          var key = "room:" + r.id;
+          var actions = el("div", null, "task-head");
+          var noteBtn = el("button", "Add room note");
+          noteBtn.type = "button";
+          noteBtn.onclick = function () {
+            rcState.open = rcState.open === key ? null : key;
+            paint(db);
+          };
+          actions.appendChild(noteBtn);
+          actions.appendChild(rcDisabled("Assign or move room", RC_ONLINE_ONLY[2][1]));
+          row.appendChild(actions);
+          row.appendChild(el("p", RC_ONLINE_ONLY[2][1], "muted"));
+          if (rcState.open === key) row.appendChild(rcForm(db, queue, "note", { room: r }));
+        } else {
+          head.appendChild(el("strong", r.guestName));
+          if (r.isVip) head.appendChild(el("span", "VIP", "chip chip-off"));
+          row.appendChild(head);
+          row.appendChild(el("p", (r.roomCode ? "Room " + r.roomCode : "No room yet") + (r.roomType ? " · " + r.roomType : "") + " · " + rcDate(r.arrivalAt) + " to " + rcDate(r.departureAt) + " · " + r.confirmationCode, "muted"));
+          row.appendChild(el("p", (r.phone ? "Phone " + r.phone + " · " : "") + rcOwed(r, currency) + " as of " + hhmm(snap.fetchedAt) + " (saved copy, may have changed)", "muted"));
+          var acts = el("div", null, "task-head");
+          [["request", "Log request"], ["housekeeping", "Housekeeping request"]].concat(r.guestId ? [["note", "Add note"]] : []).forEach(function (m) {
+            var k = m[0] + ":" + r.reservationId;
+            var b2 = el("button", m[1]);
+            b2.type = "button";
+            b2.onclick = function () {
+              rcState.open = rcState.open === k ? null : k;
+              paint(db);
+            };
+            acts.appendChild(b2);
+          });
+          var online = rcState.tab === "arrivals" ? RC_ONLINE_ONLY[0] : RC_ONLINE_ONLY[1];
+          acts.appendChild(rcDisabled(online[0], online[1]));
+          row.appendChild(acts);
+          row.appendChild(el("p", online[0] + ": " + online[1], "muted"));
+          ["request", "housekeeping", "note"].forEach(function (m) {
+            if (rcState.open === m + ":" + r.reservationId) row.appendChild(rcForm(db, queue, m, { stay: r }));
+          });
+        }
+        list.appendChild(row);
+      });
+    }
+    search.oninput = function () {
+      rcState.query = search.value;
+      fill();
+    };
+    fill();
+    card.appendChild(search);
+    card.appendChild(tabs);
+    card.appendChild(list);
+    wrap.appendChild(card);
+    var off = el("section", null, "card");
+    off.appendChild(el("h2", "Only with a connection"));
+    RC_ONLINE_ONLY.forEach(function (a) {
+      var line = el("div", null, "task-head");
+      line.appendChild(rcDisabled(a[0], a[1]));
+      line.appendChild(el("span", a[1], "muted"));
+      off.appendChild(line);
+    });
+    wrap.appendChild(off);
+    return wrap;
+  }
+
   function paint(db) {
     Promise.all([readAll(db, "snapshots"), readAll(db, "outbox")]).then(function (res) {
       listEl.textContent = "";
@@ -539,6 +748,10 @@
           }
           if (s.key === MT_ORDERS && s.data && s.data.orders) {
             listEl.appendChild(renderMaintenance(db, s, queue));
+            return;
+          }
+          if (s.key === RC_DESK && s.data && s.data.inHouse) {
+            listEl.appendChild(renderReception(db, s, queue));
             return;
           }
           if (s.key === KT_BOARD && s.data && s.data.tickets) {
