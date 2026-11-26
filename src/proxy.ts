@@ -5,6 +5,7 @@ import {
   AUTH_LOCKED,
   AUTH_PREVIEW_COOKIE,
   AUTH_PREVIEW_PARAM,
+  CLOSED_HOTEL_REGISTRATION_API_PREFIXES,
   LOCKED_API_PREFIXES,
   LOCKED_PAGE_PREFIXES,
   matchesPrefix,
@@ -144,6 +145,10 @@ export async function proxy(request: NextRequest) {
   }
 
   if (shopMatch) headers.set(STOREFRONT_PATH_HEADER, request.nextUrl.pathname.slice(shopMatch[0].length) || "/");
+
+  if (matchesPrefix(request.nextUrl.pathname, CLOSED_HOTEL_REGISTRATION_API_PREFIXES)) {
+    return NextResponse.json({ error: "Hotel accounts are set up by the XYVOO team. Contact us to get started." }, { status: 403 });
+  }
 
   const locked = await applyAuthLock(request);
   if (locked) return locked;

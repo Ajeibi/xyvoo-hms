@@ -1,110 +1,65 @@
-"use client";
-
-import { useEffect, useRef } from "react";
 import Link from "next/link";
-import { motion } from "framer-motion";
-import "react-phone-number-input/style.css";
-import { useHotelRegisterStore } from "@/features/hotel-register/store";
-import HotelAuthLayout from "@/features/hotel-register/components/HotelAuthLayout";
-import { LINK_CLASS } from "@/features/hotel-register/components/fields";
-import StepIndicator from "@/features/hotel-register/components/steps/StepIndicator";
-import StepHotelDetails from "@/features/hotel-register/components/steps/StepHotelDetails";
-import StepVerifyEmail from "@/features/hotel-register/components/steps/StepVerifyEmail";
-import StepAccountSetup from "@/features/hotel-register/components/steps/StepAccountSetup";
-import StepChoosePlan from "@/features/hotel-register/components/steps/StepChoosePlan";
-import StepVerifyingPayment from "@/features/hotel-register/components/steps/StepVerifyingPayment";
-import StepDone from "@/features/hotel-register/components/steps/StepDone";
-import RegisterHighlights from "@/features/hotel-register/components/RegisterHighlights";
-import MissingFieldsModal from "@/features/hotel-register/components/MissingFieldsModal";
+import { CalendarCheck, Mail, UserCheck } from "lucide-react";
+import { HeroWatermark } from "@/components/website/HeroWatermark";
 
-const STEP_LABELS = ["Hotel details", "Verify email", "Account setup", "Choose plan"];
+const STEPS = [
+  { icon: Mail, title: "Tell us about your hotel", text: "Send us a short message with your hotel's name, where it is and roughly how many rooms you run." },
+  { icon: UserCheck, title: "We set up your account", text: "Our team creates your hotel and your owner login, so you don't have to fill in a long form." },
+  { icon: CalendarCheck, title: "You start using it", text: "We send you your sign-in details. Log in and your hotel is ready to configure." },
+] as const;
 
-const STEP_TITLES = ["Register your hotel", "Verify your email", "Set up your account", "Choose your billing cycle"];
-
+/** Hotel accounts are created by XYVOO staff (from /onboard), so this page explains how to get one. */
 export default function RegisterPage() {
-  const step = useHotelRegisterStore((s) => s.step);
-  const otp = useHotelRegisterStore((s) => s.otp);
-  const verifyOtp = useHotelRegisterStore((s) => s.verifyOtp);
-  const hotelEmail = useHotelRegisterStore((s) => s.hotel.contact_email);
-  const heading = useRef<HTMLHeadingElement>(null);
-  const firstStep = useRef(step);
-
-  useEffect(() => {
-    if (step !== 1) return;
-    const iv = setInterval(() => {
-      useHotelRegisterStore.setState((s) => {
-        const next = s.resendCooldown <= 1 ? 0 : s.resendCooldown - 1;
-        return { resendCooldown: next, canResend: next === 0 };
-      });
-    }, 1000);
-    return () => clearInterval(iv);
-  }, [step]);
-
-  useEffect(() => {
-    if (step === 1 && otp.every((d) => d !== "")) {
-      verifyOtp();
-    }
-  }, [step, otp, verifyOtp]);
-
-  // Each new step moves focus to its heading, so screen readers announce where the user is.
-  useEffect(() => {
-    if (step === firstStep.current) return;
-    firstStep.current = -1;
-    heading.current?.focus();
-  }, [step]);
-
-  const intros: React.ReactNode[] = [
-    "Start your free 14-day trial. No credit card required.",
-    <>
-      We sent a 6-digit code to <strong className="font-semibold">{hotelEmail}</strong>. Enter it below to confirm your address.
-    </>,
-    "Almost done. Just a few more details.",
-    "All cycles include every feature. 14-day free trial, no card required.",
-  ];
-
-  const showProgress = step <= 3;
-
   return (
-    <HotelAuthLayout imageAlt="A receptionist welcoming guests at a hotel front desk" aside={<RegisterHighlights step={step} />}>
-      {showProgress ? (
-        <motion.div
-          key={step}
-          className="space-y-2"
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5 }}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-sm font-bold uppercase tracking-wider text-xyvoo-blue-deep">XYVOO Hotel</p>
-            <StepIndicator step={step} labels={STEP_LABELS} />
-          </div>
-          <p className="pt-2 text-sm font-medium text-xyvoo-blue-deep">
-            Step {step + 1} of {STEP_LABELS.length}
-          </p>
-          <h1 ref={heading} tabIndex={-1} className="text-4xl font-bold leading-tight text-black focus:outline-none">
-            {STEP_TITLES[step]}
-          </h1>
-          <p className="text-base leading-relaxed text-black">{intros[step]}</p>
-        </motion.div>
-      ) : null}
-
-      {step === 0 && <StepHotelDetails />}
-      {step === 1 && <StepVerifyEmail />}
-      {step === 2 && <StepAccountSetup />}
-      {step === 3 && <StepChoosePlan />}
-      {step === 4 && <StepVerifyingPayment headingRef={heading} />}
-      {step === 5 && <StepDone headingRef={heading} />}
-
-      {step === 0 ? (
-        <p className="text-center text-sm font-medium text-black">
-          Already have an account?{" "}
-          <Link className={LINK_CLASS} href="/auth/login">
-            Sign in
-          </Link>
+    <section
+      className="relative isolate overflow-hidden border-b border-slate-100 bg-white px-4 pt-32 pb-20 sm:px-6 md:pt-36 md:pb-28"
+      style={{
+        backgroundImage:
+          "linear-gradient(to right, rgba(7, 22, 44, 0.04) 1px, transparent 1px), linear-gradient(to bottom, rgba(7, 22, 44, 0.04) 1px, transparent 1px)",
+        backgroundSize: "40px 40px",
+      }}
+    >
+      <HeroWatermark text="hms" />
+      <div className="relative z-10 mx-auto max-w-[760px]">
+        <p className="mb-5 inline-flex rounded-full border border-xyvoo-blue/20 bg-white/80 px-3 py-1 text-xs font-bold uppercase tracking-[0.18em] text-xyvoo-blue-deep">
+          XYVOO HMS
         </p>
-      ) : null}
+        <h1 className="text-balance text-[2.25rem] font-black leading-[1.08] tracking-tight text-xyvoo-navy sm:text-h1">
+          We&apos;ll set up your hotel <span className="text-xyvoo-blue">for you</span>.
+        </h1>
+        <p className="mt-6 max-w-xl text-p leading-relaxed text-slate-600">
+          XYVOO HMS accounts are created by our team, so your hotel starts out configured properly. Get in touch and we&apos;ll have you up and running.
+        </p>
 
-      <MissingFieldsModal />
-    </HotelAuthLayout>
+        <div className="mt-8 flex flex-wrap items-center gap-3">
+          <Link
+            href="/contact"
+            className="inline-flex min-h-12 items-center justify-center rounded-xl bg-xyvoo-blue px-6 text-[14.5px] font-semibold text-white transition-colors hover:bg-xyvoo-blue-deep focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-xyvoo-blue focus-visible:ring-offset-2"
+          >
+            Contact us to get started
+          </Link>
+          <Link
+            href="/auth/login"
+            className="inline-flex min-h-12 items-center justify-center rounded-xl border border-slate-300 bg-white px-6 text-[14.5px] font-semibold text-xyvoo-navy transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-xyvoo-blue focus-visible:ring-offset-2"
+          >
+            Already have an account? Sign in
+          </Link>
+        </div>
+
+        <ul className="mt-12 grid gap-6" role="list">
+          {STEPS.map(({ icon: Icon, title, text }) => (
+            <li key={title} className="flex gap-4">
+              <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-xyvoo-blue/10 text-xyvoo-blue">
+                <Icon className="size-5" aria-hidden />
+              </span>
+              <span>
+                <span className="block font-bold text-xyvoo-navy">{title}</span>
+                <span className="mt-1 block max-w-md text-sm leading-relaxed text-slate-600">{text}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
   );
 }

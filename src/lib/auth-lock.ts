@@ -28,6 +28,12 @@ export const LOCKED_PAGE_PREFIXES = ["/auth/login/storefront", "/register/storef
 /** API routes that return 403 while locked. */
 export const LOCKED_API_PREFIXES = ["/api/store/auth", "/api/store/register", "/api/store/team/join"];
 
+/**
+ * Hotel self-registration is closed for good, whatever the lock flag or preview cookie says:
+ * XYVOO staff create hotels from /onboard. These routes only ever served the public sign-up form.
+ */
+export const CLOSED_HOTEL_REGISTRATION_API_PREFIXES = ["/api/hotel/register"];
+
 export function matchesPrefix(pathname: string, prefixes: string[]) {
   return prefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 }
