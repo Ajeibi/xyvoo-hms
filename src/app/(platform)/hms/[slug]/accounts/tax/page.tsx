@@ -22,7 +22,7 @@ export default async function AccountsTaxPage({ params }: { params: Promise<{ sl
     );
   }
 
-  const caps = getAccountsCapabilities({ membershipRole: access.role ?? "staff", departmentRole: access.departmentRole });
+  const caps = getAccountsCapabilities({ membershipRole: access.role ?? "staff", departmentRoles: access.departmentRoles });
   const year = new Date().getFullYear();
   const report = await getTaxYear(createServerSupabaseClient(), tenant.id, year);
 

@@ -24,7 +24,7 @@ export default async function AccountsCustomerInvoicesPage({ params }: { params:
     );
   }
 
-  const caps = getAccountsCapabilities({ membershipRole: access.role ?? "staff", departmentRole: access.departmentRole });
+  const caps = getAccountsCapabilities({ membershipRole: access.role ?? "staff", departmentRoles: access.departmentRoles });
   const service = createServerSupabaseClient();
   const [invoices, accounts, customers] = await Promise.all([
     listCustomerInvoices(service, tenant.id),

@@ -21,7 +21,7 @@ export default async function AccountsChartPage({ params }: { params: Promise<{ 
     );
   }
 
-  const caps = getAccountsCapabilities({ membershipRole: access.role ?? "staff", departmentRole: access.departmentRole });
+  const caps = getAccountsCapabilities({ membershipRole: access.role ?? "staff", departmentRoles: access.departmentRoles });
   const service = createServerSupabaseClient();
   const accounts = await listChartOfAccounts(service, tenant.id);
 

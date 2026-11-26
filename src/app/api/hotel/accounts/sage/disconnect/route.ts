@@ -14,7 +14,7 @@ export async function POST(req: Request) {
     const body = Body.parse(await req.json());
     const auth = await requireHotelApiMember(body.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
-    const caps = getAccountsCapabilities({ membershipRole: auth.role, departmentRole: auth.departmentRole });
+    const caps = getAccountsCapabilities({ membershipRole: auth.role, departmentRoles: auth.departmentRoles });
     if (!caps.canManageIntegrations) return NextResponse.json({ error: "Only the owner or an admin can disconnect Sage." }, { status: 403 });
 
     const refresh = await markDisconnected(auth.service, auth.tenant.id);

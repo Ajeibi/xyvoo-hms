@@ -37,7 +37,7 @@ export default async function NotificationsPage({
 
     const scopeFilter = notificationVisibilityFilter(access.departmentRole);
     if (scopeFilter) query = query.or(scopeFilter);
-    const roleFilter = roleGroupFilter(groupsForRole(access.role, access.departmentRole));
+    const roleFilter = roleGroupFilter(groupsForRole(access.role, access.departmentRoles));
     if (roleFilter) query = query.or(roleFilter);
     const mutedFilter = access.userId
       ? hideMutedFilter(await mutedInAppGroups(supabase, tenant.id, access.userId))

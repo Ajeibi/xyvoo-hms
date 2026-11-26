@@ -25,6 +25,11 @@ import { HmsCard, HmsEmptyState, HmsField, hmsButton, hmsInput } from "@/compone
 import { HmsSectionIntro } from "@/components/hms/hms-ui-client";
 import type { InventoryReceiptWithLines } from "@/lib/hms/inventory-types";
 import type { InventoryItemRow, InventoryLocationRow, InventorySupplierRow } from "@/lib/hms/inventory-types";
+import type { InventoryDraft } from "@/lib/hms/inventory-offline";
+import { useOffline } from "@/components/hms/pwa/offline/offline-context";
+import { NotSentYet } from "@/components/hms/pwa/offline/SavedCopyBanner";
+import { useInventoryAction } from "@/components/hms/inventory/useInventoryAction";
+import { queuedDrafts, receivingDraftAction } from "@/lib/hms/pwa/offline/inventory-actions";
 
 const OTHER_SUPPLIER = "__other__";
 const focusRing = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500";
@@ -67,6 +72,7 @@ export function InventoryReceivingClient({
   items: initialItems,
   suppliers = [],
   canCreateItem = false,
+  drafts = [],
 }: {
   slug: string;
   receipts: InventoryReceiptWithLines[];
@@ -74,8 +80,16 @@ export function InventoryReceivingClient({
   items: InventoryItemRow[];
   suppliers?: InventorySupplierRow[];
   canCreateItem?: boolean;
+  /** Receiving notes saved from a device, waiting to be opened in this form and posted (or discarded). */
+  drafts?: InventoryDraft[];
 }) {
   const router = useRouter();
+  const { state: offlineState } = useOffline();
+  const runAction = useInventoryAction(slug);
+  /** The device note being posted through this form, if any. */
+  const [draftId, setDraftId] = useState<string | null>(null);
+  const [draftBusy, setDraftBusy] = useState<string | null>(null);
+  const waiting = queuedDrafts("receiving", offlineState.items);
   const [items, setItems] = useState(initialItems);
   const [open, setOpen] = useState(false);
   const [locationId, setLocationId] = useState("");
@@ -101,7 +115,60 @@ export function InventoryReceivingClient({
     );
   }, [receipts, search]);
 
+  function openDraft(d: InventoryDraft) {
+    const p = d.payload as {
+      supplierId?: string;
+      supplierName?: string;
+      procurementReference?: string;
+      notes?: string;
+      lines?: { itemId: string; qtyReceived: number }[];
+    };
+    setLocationId(d.locationId);
+    if (p.supplierId && activeSuppliers.some((s) => s.id === p.supplierId)) {
+      setSupplierId(p.supplierId);
+      setSupplierName("");
+    } else if (p.supplierName) {
+      setSupplierId(OTHER_SUPPLIER);
+      setSupplierName(p.supplierName);
+    }
+    setProcurementReference(p.procurementReference ?? "");
+    setNotes(p.notes ?? "");
+    // Quantities came from the device; costs never leave the server, so each starts at the item's current cost to confirm.
+    setLines(
+      (p.lines ?? []).map((l) => ({
+        key: crypto.randomUUID(),
+        itemId: l.itemId,
+        qtyReceived: String(l.qtyReceived),
+        unitCost: String(itemById.get(l.itemId)?.unit_cost ?? 0),
+        unitMode: "issue" as const,
+      })),
+    );
+    setDraftId(d.id);
+    setOpen(true);
+  }
+
+  async function discardDraft(id: string) {
+    setDraftBusy(id);
+    try {
+      const res = await fetch(`/api/hotel/inventory/drafts/${id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ slug, action: "discard" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toastError("Could not discard", data.error ?? "Try again.");
+        return;
+      }
+      toastSuccess("Draft discarded");
+      router.refresh();
+    } finally {
+      setDraftBusy(null);
+    }
+  }
+
   const resetForm = () => {
+    setDraftId(null);
     setLocationId("");
     setSupplierId("");
     setSupplierName("");
@@ -128,6 +195,41 @@ export function InventoryReceivingClient({
     lines.some((l) => l.itemId && Number(l.qtyReceived) > 0);
 
   const submit = async () => {
+    // No signal: a receiving NOTE (quantities only, no costs) is kept as a draft. Nothing is added to stock.
+    if (!offlineState.online) {
+      setSubmitting(true);
+      try {
+        const noteLines = lines
+          .filter((l) => l.itemId && Number(l.qtyReceived) > 0)
+          .map((l) => {
+            const item = itemById.get(l.itemId);
+            const factor = l.unitMode === "purchase" ? item?.purchase_to_issue_factor || 1 : 1;
+            return { itemId: l.itemId, itemName: item?.name ?? "Item", qtyReceived: Number(l.qtyReceived) * factor };
+          });
+        const result = await runAction(
+          receivingDraftAction({
+            locationId,
+            locationName: locations.find((l) => l.id === locationId)?.name ?? "Store",
+            supplierId: supplierId && supplierId !== OTHER_SUPPLIER ? supplierId : undefined,
+            supplierName: supplierName.trim() || undefined,
+            procurementReference: procurementReference.trim() || undefined,
+            notes: notes.trim() || undefined,
+            lines: noteLines,
+          }),
+        );
+        if (result.kind === "queued" || result.kind === "sent") {
+          toastSuccess("Receiving note saved as a draft", "No stock was added. Open it from the drafts list when you are online and post it.");
+          setOpen(false);
+          resetForm();
+          router.refresh();
+        } else {
+          toastError("Could not save the note", result.message);
+        }
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
     setSubmitting(true);
     try {
       const payloadLines = lines
@@ -162,6 +264,14 @@ export function InventoryReceivingClient({
         toastError("Could not post receipt", data.error ?? "Try again.");
         return;
       }
+      if (draftId && data.receipt?.id) {
+        // The note from the device is now a real receipt: close it so nobody posts it twice.
+        await fetch(`/api/hotel/inventory/drafts/${draftId}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ slug, action: "mark_posted", receiptId: data.receipt.id }),
+        }).catch(() => undefined);
+      }
       toastSuccess(`Receipt ${data.receipt?.receipt_number ?? ""} posted`, "Stock has been added to the store.");
       setOpen(false);
       resetForm();
@@ -192,6 +302,56 @@ export function InventoryReceivingClient({
           "Only post what has actually arrived and been checked.",
         ]}
       />
+
+      {drafts.length > 0 || waiting.length > 0 ? (
+        <HmsCard
+          id="inventory-receiving-drafts"
+          title="Receiving notes from devices"
+          description="Quantities noted on a device. Nothing has been added to stock. Open one, check the costs, and post it."
+          icon={PackageCheck}
+          meaning="stock"
+          flush
+        >
+          <ul className="divide-y divide-slate-100 text-sm">
+            {waiting.map((w) => (
+              <li key={w.clientRef} className="px-5 py-3 sm:px-6">
+                <span className="font-medium text-slate-900">{w.label}</span>
+                <NotSentYet />
+              </li>
+            ))}
+            {drafts.map((d) => {
+              const p = d.payload as { supplierName?: string; procurementReference?: string; lines?: { itemId: string; itemName?: string; qtyReceived: number }[] };
+              return (
+                <li key={d.id} className="flex flex-wrap items-start justify-between gap-3 px-5 py-3 sm:px-6">
+                  <div>
+                    <p className="font-medium text-slate-900">
+                      {d.locationName}
+                      {p.supplierName ? ` · ${p.supplierName}` : ""}
+                      {p.procurementReference ? ` · Ref ${p.procurementReference}` : ""}
+                    </p>
+                    <p className="text-xs text-slate-600">made {formatDate(d.offlineAt ?? d.createdAt)}</p>
+                    <ul className="mt-1 space-y-0.5 text-slate-700">
+                      {(p.lines ?? []).map((l) => (
+                        <li key={l.itemId}>
+                          {l.qtyReceived} × {l.itemName ?? itemById.get(l.itemId)?.name ?? "Item"}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                  <div className="flex gap-2">
+                    <button type="button" className={`${hmsButton.secondary} ${focusRing}`} disabled={draftBusy === d.id || !offlineState.online} onClick={() => void discardDraft(d.id)}>
+                      Discard
+                    </button>
+                    <button type="button" className={`${hmsButton.primary} ${focusRing}`} disabled={!offlineState.online} onClick={() => openDraft(d)}>
+                      Open to post
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </HmsCard>
+      ) : null}
 
       <HmsCard
         id="inventory-receipts"
@@ -286,7 +446,11 @@ export function InventoryReceivingClient({
         <DialogContent className="flex max-h-[min(90vh,calc(100vh-2rem))] max-w-2xl flex-col gap-0 overflow-hidden p-0">
           <DialogHeader className="shrink-0 border-b border-slate-100 px-6 py-5 pr-12">
             <DialogTitle>Receive stock</DialogTitle>
-            <DialogDescription>Book a delivery into a store. The stock is added as soon as you post it.</DialogDescription>
+            <DialogDescription>
+              {offlineState.online
+                ? "Book a delivery into a store. The stock is added as soon as you post it."
+                : "No connection. This is saved as a note on this device (quantities only). No stock is added until someone posts it online."}
+            </DialogDescription>
           </DialogHeader>
 
           <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-5">
@@ -459,7 +623,7 @@ export function InventoryReceivingClient({
               Cancel
             </Button>
             <Button type="button" disabled={!canSubmit || submitting} onClick={() => void submit()}>
-              {submitting ? "Posting…" : "Post receipt"}
+              {submitting ? (offlineState.online ? "Posting…" : "Saving…") : offlineState.online ? "Post receipt" : "Save note"}
             </Button>
           </DialogFooter>
         </DialogContent>

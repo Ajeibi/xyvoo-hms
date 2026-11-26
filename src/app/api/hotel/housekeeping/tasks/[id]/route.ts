@@ -21,7 +21,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     // Any Housekeeping-department member (attendant or supervisor) can advance a task they can see.
-    const caps = getHousekeepingCapabilities({ membershipRole: auth.role, departmentRole: auth.departmentRole });
+    const caps = getHousekeepingCapabilities({ membershipRole: auth.role, departmentRoles: auth.departmentRoles });
     if (!caps.canAccess) {
       return NextResponse.json({ error: "Not allowed." }, { status: 403 });
     }

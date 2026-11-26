@@ -17,7 +17,7 @@ export default async function FrontDeskGuestServicesPage({
 
   const capabilities = getGuestServicesCapabilities({
     membershipRole: access.role ?? "staff",
-    departmentRole: access.departmentRole,
+    departmentRoles: access.departmentRoles,
   });
 
   return (

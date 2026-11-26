@@ -11,7 +11,7 @@ import { createServerSupabaseClient } from "@/lib/supabase/server";
 export default async function MaintenanceSettingsPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   const [tenant, access] = await Promise.all([getHotelTenantBySlug(slug), getHmsAccessContext(slug)]);
-  const caps = getMaintenanceCapabilities({ membershipRole: access.role, departmentRole: access.departmentRole });
+  const caps = getMaintenanceCapabilities({ membershipRole: access.role, departmentRoles: access.departmentRoles });
 
   if (!tenant) {
     return (

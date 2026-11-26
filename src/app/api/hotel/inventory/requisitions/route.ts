@@ -72,8 +72,7 @@ export async function POST(req: Request) {
     const auth = await requireHotelApiMember(body.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
-    const departmentRole = auth.departmentRole;
-    const canOriginate = departmentRole === "Store / Inventory" || isAdminLikeRole(auth.role);
+    const canOriginate = auth.departmentRoles.includes("Store / Inventory") || isAdminLikeRole(auth.role);
     if (!canOriginate) {
       return NextResponse.json(
         { error: "Only Inventory or an Admin/GM can raise a requisition. Procurement sources against approved requisitions." },

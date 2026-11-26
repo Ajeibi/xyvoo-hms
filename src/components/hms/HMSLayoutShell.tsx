@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { FrontDeskCheckoutDialog } from "@/components/hms/frontdesk/checkout/FrontDeskCheckoutDialog";
@@ -406,12 +406,17 @@ export default function HMSLayoutShell({
         </div>
 
         <nav className={`min-h-0 flex-1 space-y-0.5 overflow-y-auto px-3 py-3 ${sidebarOpen ? "" : "md:px-2"}`}>
-          {navItems.map(({ key, icon, label, path, tourTarget }) => {
+          {navItems.map(({ key, icon, label, path, tourTarget, group }, index) => {
             const Icon = ICON_MAP[icon];
             const active = activeNavKey === key;
+            // A person who holds several departments sees a heading above each one's items.
+            const heading = group && group !== navItems[index - 1]?.group ? group : null;
             return (
+              <Fragment key={key}>
+              {heading ? (
+                <p className={`px-2.5 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wide text-slate-400 ${sidebarOpen ? "" : "md:hidden"}`}>{heading}</p>
+              ) : null}
               <Link
-                key={key}
                 href={path}
                 title={label}
                 aria-label={label}
@@ -429,6 +434,7 @@ export default function HMSLayoutShell({
                 <NavIconChip Icon={Icon} iconKey={icon} active={active} />
                 <span className={sidebarOpen ? "" : "md:hidden"}>{label}</span>
               </Link>
+              </Fragment>
             );
           })}
         </nav>

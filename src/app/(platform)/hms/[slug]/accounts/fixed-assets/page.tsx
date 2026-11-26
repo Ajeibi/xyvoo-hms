@@ -22,7 +22,7 @@ export default async function AccountsFixedAssetsPage({ params }: { params: Prom
     );
   }
 
-  const caps = getAccountsCapabilities({ membershipRole: access.role ?? "staff", departmentRole: access.departmentRole });
+  const caps = getAccountsCapabilities({ membershipRole: access.role ?? "staff", departmentRoles: access.departmentRoles });
   const service = createServerSupabaseClient();
   const [assets, accounts] = await Promise.all([
     listFixedAssets(service, tenant.id),

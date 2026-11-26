@@ -15,7 +15,7 @@ export function FrontDeskPropertySnapshot({
       icon: CalendarDays,
       label: "Reservations",
       value: String(reservationRecordCount),
-      description: "Total reservations on file for this property.",
+      description: "Current and upcoming reservations. Past ones move to history.",
     },
     {
       icon: Users,

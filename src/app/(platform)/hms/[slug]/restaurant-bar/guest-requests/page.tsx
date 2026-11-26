@@ -25,7 +25,7 @@ export default async function RestaurantBarGuestRequestsPage({
 
   const caps = getGuestServicesCapabilities({
     membershipRole: access.role ?? "staff",
-    departmentRole: access.departmentRole,
+    departmentRoles: access.departmentRoles,
   });
   const { requests } = await listGuestRequestsForTenant(
     createServerSupabaseClient(),

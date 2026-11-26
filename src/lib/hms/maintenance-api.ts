@@ -15,7 +15,7 @@ export async function authMaintenance(
   if (!slug) return NextResponse.json({ error: "slug is required." }, { status: 400 });
   const auth = await requireHotelApiMember(slug);
   if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
-  const caps = getMaintenanceCapabilities({ membershipRole: auth.role, departmentRole: auth.departmentRole });
+  const caps = getMaintenanceCapabilities({ membershipRole: auth.role, departmentRoles: auth.departmentRoles });
   if (!caps[need]) {
     return NextResponse.json({ error: "Your role can't do this in Maintenance. Ask a manager." }, { status: 403 });
   }

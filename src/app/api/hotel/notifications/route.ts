@@ -21,7 +21,7 @@ export async function GET(req: Request) {
 
   const scopeFilter = notificationVisibilityFilter(auth.departmentRole);
   if (scopeFilter) query = query.or(scopeFilter);
-  const roleFilter = roleGroupFilter(groupsForRole(auth.role, auth.departmentRole));
+  const roleFilter = roleGroupFilter(groupsForRole(auth.role, auth.departmentRoles));
   if (roleFilter) query = query.or(roleFilter);
   const mutedFilter = hideMutedFilter(await mutedInAppGroups(auth.service, auth.tenant.id, auth.user.id));
   if (mutedFilter) query = query.or(mutedFilter);

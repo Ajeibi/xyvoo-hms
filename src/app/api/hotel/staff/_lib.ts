@@ -15,6 +15,8 @@ export type StaffManager = {
   /** owner/admin may manage anyone; a HOD only the staff of their own department. */
   isAdmin: boolean;
   departmentRole: string | null;
+  /** Their own department plus any it absorbs: a HOD manages the staff of every one of them. */
+  departmentRoles: string[];
 };
 
 /**
@@ -38,6 +40,7 @@ export async function requireStaffManager(slug: string): Promise<StaffManager | 
     tenant: ok.tenant as unknown as StaffManager["tenant"],
     isAdmin,
     departmentRole: ok.departmentRole,
+    departmentRoles: ok.departmentRoles,
   };
   return manager;
 }
@@ -75,7 +78,7 @@ export function canManageTarget(manager: StaffManager, target: StaffTarget): str
   if (target.role === "owner") return "The owner's login can't be managed here.";
   if (target.userId === manager.userId) return "You can't change your own login here.";
   if (manager.isAdmin) return null;
-  if (target.staffLevel !== "staff" || !manager.departmentRole || target.departmentRole !== manager.departmentRole) {
+  if (target.staffLevel !== "staff" || !target.departmentRole || !manager.departmentRoles.includes(target.departmentRole)) {
     return "A head of department can only manage staff in their own department.";
   }
   return null;

@@ -56,7 +56,7 @@ export async function GET(req: Request) {
     const auth = await requireHotelApiMember(query.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
-    const caps = getGuestServicesCapabilities({ membershipRole: auth.role, departmentRole: auth.departmentRole });
+    const caps = getGuestServicesCapabilities({ membershipRole: auth.role, departmentRoles: auth.departmentRoles });
     if (!caps.canView) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
 
     const payload = await listGuestRequestsForTenant(
@@ -90,7 +90,7 @@ export async function POST(req: Request) {
     const auth = await requireHotelApiMember(body.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
-    const caps = getGuestServicesCapabilities({ membershipRole: auth.role, departmentRole: auth.departmentRole });
+    const caps = getGuestServicesCapabilities({ membershipRole: auth.role, departmentRoles: auth.departmentRoles });
     if (!caps.canCreate) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
 
     let reservationId = body.reservationId ?? null;

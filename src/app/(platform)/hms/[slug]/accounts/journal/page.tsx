@@ -22,7 +22,7 @@ export default async function AccountsJournalPage({ params }: { params: Promise<
     );
   }
 
-  const caps = getAccountsCapabilities({ membershipRole: access.role ?? "staff", departmentRole: access.departmentRole });
+  const caps = getAccountsCapabilities({ membershipRole: access.role ?? "staff", departmentRoles: access.departmentRoles });
   const service = createServerSupabaseClient();
   const [accounts, entries] = await Promise.all([
     listChartOfAccounts(service, tenant.id, { activeOnly: true }),

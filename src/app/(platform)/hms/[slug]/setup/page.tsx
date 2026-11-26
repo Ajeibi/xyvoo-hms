@@ -68,6 +68,13 @@ export default async function SetupWizardPage({ params }: { params: Promise<{ sl
           checkKey: "staff_access" as const,
         },
         {
+          title: "Department setup",
+          description: "Choose whether one department also handles others (a small hotel's Front Desk doing Housekeeping and Cashier), or keep every department on its own.",
+          href: `/hms/${slug}/settings/departments`,
+          owner: "Owner/Admin",
+          checkKey: "department_setup" as const,
+        },
+        {
           title: "Notifications and operational preferences",
           description: "Review notification templates and the global settings that affect every department.",
           href: `/hms/${slug}/settings`,

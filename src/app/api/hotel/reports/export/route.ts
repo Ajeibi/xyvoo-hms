@@ -20,7 +20,7 @@ export async function GET(req: Request) {
 
     const auth = await requireHotelApiMember(slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
-    const caps = getReportsCapabilities({ membershipRole: auth.role, departmentRole: auth.departmentRole });
+    const caps = getReportsCapabilities({ membershipRole: auth.role, departmentRoles: auth.departmentRoles });
     if (!(def.audience === "finance" ? caps.canViewFinance : caps.canViewOperations)) return NextResponse.json({ error: "Your role can't run this report." }, { status: 403 });
 
     const currency = normalizePricingSetup(auth.tenant.pricing_setup).currency;

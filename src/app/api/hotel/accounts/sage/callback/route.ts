@@ -24,7 +24,7 @@ export async function GET(req: Request) {
   const state = validateOAuthState(rawState, { tenantId: auth.tenant.id, userId: auth.user.id });
   if (!state) return back(peek.slug, "invalid_state");
 
-  const caps = getAccountsCapabilities({ membershipRole: auth.role, departmentRole: auth.departmentRole });
+  const caps = getAccountsCapabilities({ membershipRole: auth.role, departmentRoles: auth.departmentRoles });
   if (!caps.canManageIntegrations) return back(peek.slug, "forbidden");
 
   const code = url.searchParams.get("code");

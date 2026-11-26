@@ -19,7 +19,7 @@ export default async function AccountsIntegrationsPage({ params }: { params: Pro
     );
   }
 
-  const caps = getAccountsCapabilities({ membershipRole: access.role ?? "staff", departmentRole: access.departmentRole });
+  const caps = getAccountsCapabilities({ membershipRole: access.role ?? "staff", departmentRoles: access.departmentRoles });
   const today = new Date().toISOString().slice(0, 10);
 
   return (

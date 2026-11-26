@@ -24,7 +24,7 @@ export default async function AccountsVendorBillsPage({ params }: { params: Prom
     );
   }
 
-  const caps = getAccountsCapabilities({ membershipRole: access.role ?? "staff", departmentRole: access.departmentRole });
+  const caps = getAccountsCapabilities({ membershipRole: access.role ?? "staff", departmentRoles: access.departmentRoles });
   const service = createServerSupabaseClient();
   const [bills, accounts, vendors] = await Promise.all([
     listVendorBills(service, tenant.id),

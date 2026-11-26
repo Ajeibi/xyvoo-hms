@@ -22,7 +22,7 @@ export default async function AccountsTrialBalancePage({ params }: { params: Pro
     );
   }
 
-  const caps = getAccountsCapabilities({ membershipRole: access.role ?? "staff", departmentRole: access.departmentRole });
+  const caps = getAccountsCapabilities({ membershipRole: access.role ?? "staff", departmentRoles: access.departmentRoles });
   if (!caps.canViewReports) {
     return (
       <HMSLayout slug={slug} requiredSection="accounts-trial-balance">

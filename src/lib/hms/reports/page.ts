@@ -14,7 +14,7 @@ const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v
 export async function getReportsPageContext(slug: string) {
   const [access, tenant] = await Promise.all([getHmsAccessContext(slug), getHotelTenantBySlug(slug)]);
   if (!tenant) return null;
-  const caps = getReportsCapabilities({ membershipRole: access.role ?? "staff", departmentRole: access.departmentRole });
+  const caps = getReportsCapabilities({ membershipRole: access.role ?? "staff", departmentRoles: access.departmentRoles });
   const currency = normalizePricingSetup(tenant.pricing_setup).currency;
   const hotelName = tenant.display_name?.trim() || tenant.name?.trim() || slug;
   const ctx: ReportContext = await makeReportContext(createServerSupabaseClient(), tenant.id, currency, hotelName);

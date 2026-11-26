@@ -36,6 +36,8 @@ export default function DepartmentAccessSetup({
   isAdmin = true,
   department = null,
   hrEmployees = [],
+  handledBy = {},
+  managedDepartments,
 }: {
   slug: string;
   initialDepartmentLogins: DepartmentLoginSummary[];
@@ -43,12 +45,16 @@ export default function DepartmentAccessSetup({
   department?: string | null;
   /** HR records with no login yet, so a new login can be tied to one. */
   hrEmployees?: { id: string; name: string; jobTitle: string | null; department: string | null }[];
+  /** Absorbed department -> the department that handles it. Those departments take no logins of their own. */
+  handledBy?: Record<string, string>;
+  /** For a head of department: their own department plus any it handles, whose staff they manage. */
+  managedDepartments?: string[];
 }) {
   const departments = CREATABLE_DEPARTMENT_ROLES;
   const [logins, setLogins] = useState(initialDepartmentLogins);
 
   const [fullName, setFullName] = useState("");
-  const [deptRole, setDeptRole] = useState(department ?? departments.find((d) => d !== "Admin / GM") ?? "Front Desk");
+  const [deptRole, setDeptRole] = useState(department ?? departments.find((d) => d !== "Admin / GM" && !handledBy[d]) ?? "Front Desk");
   const [level, setLevel] = useState<"hod" | "staff">(isAdmin ? "hod" : "staff");
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
@@ -67,11 +73,11 @@ export default function DepartmentAccessSetup({
   const grouped = useMemo(() => {
     const byDept = new Map<string, DepartmentLoginSummary[]>();
     for (const login of logins) {
-      if (!isAdmin && login.departmentRole !== department) continue;
+      if (!isAdmin && login.departmentRole !== department && !managedDepartments?.includes(login.departmentRole)) continue;
       byDept.set(login.departmentRole, [...(byDept.get(login.departmentRole) ?? []), login]);
     }
     return [...byDept.entries()].sort(([a], [b]) => a.localeCompare(b));
-  }, [logins, isAdmin, department]);
+  }, [logins, isAdmin, department, managedDepartments]);
 
   const refresh = async () => {
     const res = await fetch(`/api/hotel/staff?slug=${encodeURIComponent(slug)}`);
@@ -284,8 +290,8 @@ export default function DepartmentAccessSetup({
                     className={hmsInput}
                   >
                     {departments.map((d) => (
-                      <option key={d} value={d}>
-                        {d}
+                      <option key={d} value={d} disabled={Boolean(handledBy[d])}>
+                        {handledBy[d] ? `${d} (Handled by ${handledBy[d]})` : d}
                       </option>
                     ))}
                   </select>

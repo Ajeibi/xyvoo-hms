@@ -439,23 +439,36 @@ export async function inspectHousekeepingTask(
     note?: string | null;
   },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const { data: task } = await service
+  // completed_by is who marked the room clean (stamped from the session). It is read first; before the
+  // activity-log migration the column doesn't exist and only the assigned attendant can be checked.
+  const withCleaner = await service
     .schema("hotel")
     .from("housekeeping_tasks")
-    .select("id,status,room_unit_id,assigned_staff_id,notes")
+    .select("id,status,room_unit_id,assigned_staff_id,notes,completed_by")
     .eq("tenant_id", params.tenantId)
     .eq("id", params.taskId)
     .maybeSingle();
+  const found = withCleaner.error
+    ? await service
+        .schema("hotel")
+        .from("housekeeping_tasks")
+        .select("id,status,room_unit_id,assigned_staff_id,notes")
+        .eq("tenant_id", params.tenantId)
+        .eq("id", params.taskId)
+        .maybeSingle()
+    : withCleaner;
+  const task = found.data as (typeof withCleaner.data & { completed_by?: string | null }) | null;
 
   if (!task) return { ok: false, error: "Task not found." };
   if (task.status !== "cleaned") return { ok: false, error: "Only a cleaned task can be inspected." };
 
+  // Nobody passes a room they cleaned (or were given to clean), however many departments they hold.
   const settings = await getTenantHousekeepingSettings(service, params.tenantId);
   if (
-    task.assigned_staff_id === params.inspectorUserId &&
+    (task.assigned_staff_id === params.inspectorUserId || task.completed_by === params.inspectorUserId) &&
     !settings.selfInspectionAllowed
   ) {
-    return { ok: false, error: "The assigned attendant cannot inspect their own work." };
+    return { ok: false, error: "You can't inspect a room you cleaned yourself. Another person has to inspect it." };
   }
 
   const now = new Date().toISOString();

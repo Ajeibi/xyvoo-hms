@@ -24,7 +24,7 @@ export default async function AccountsRecurringPage({ params }: { params: Promis
     );
   }
 
-  const caps = getAccountsCapabilities({ membershipRole: access.role ?? "staff", departmentRole: access.departmentRole });
+  const caps = getAccountsCapabilities({ membershipRole: access.role ?? "staff", departmentRoles: access.departmentRoles });
   const service = createServerSupabaseClient();
   const [templates, accounts, vendors] = await Promise.all([
     listRecurring(service, tenant.id),

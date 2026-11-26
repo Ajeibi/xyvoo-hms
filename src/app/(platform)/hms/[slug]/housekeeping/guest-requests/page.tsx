@@ -27,7 +27,7 @@ export default async function HousekeepingGuestRequestsPage({
 
   const gsCaps = getGuestServicesCapabilities({
     membershipRole: access.role ?? "staff",
-    departmentRole: access.departmentRole,
+    departmentRoles: access.departmentRoles,
   });
 
   const service = createServerSupabaseClient();

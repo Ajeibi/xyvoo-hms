@@ -28,6 +28,11 @@ import type {
   InventoryLocationRow,
   InventoryMovementWithDetails,
 } from "@/lib/hms/inventory-types";
+import type { InventoryDraft } from "@/lib/hms/inventory-offline";
+import { useOffline } from "@/components/hms/pwa/offline/offline-context";
+import { NotSentYet } from "@/components/hms/pwa/offline/SavedCopyBanner";
+import { useInventoryAction } from "@/components/hms/inventory/useInventoryAction";
+import { queuedDrafts, wasteDraftAction } from "@/lib/hms/pwa/offline/inventory-actions";
 
 const FOOD_REASON_PRESETS = ["Spoilage", "Expired", "Damaged in prep or service", "Other"];
 const focusRing = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500";
@@ -40,6 +45,7 @@ export function InventoryWasteClient({
   items: initialItems,
   currency,
   canCreateItem = false,
+  drafts = [],
 }: {
   slug: string;
   initialMovements: InventoryMovementWithDetails[];
@@ -47,8 +53,15 @@ export function InventoryWasteClient({
   items: InventoryItemRow[];
   currency: string;
   canCreateItem?: boolean;
+  /** Waste notes saved from a device, waiting for someone to post or discard them. */
+  drafts?: InventoryDraft[];
 }) {
   const router = useRouter();
+  const { state: offlineState } = useOffline();
+  const runAction = useInventoryAction(slug);
+  const [draftBusy, setDraftBusy] = useState<string | null>(null);
+  const waiting = queuedDrafts("waste", offlineState.items);
+  const itemName = (id: string) => initialItems.find((i) => i.id === id)?.name ?? "Item";
   const [items, setItems] = useState(initialItems);
   const [open, setOpen] = useState(false);
   const [itemId, setItemId] = useState("");
@@ -80,8 +93,49 @@ export function InventoryWasteClient({
     setCustomReason("");
   }
 
+  async function decideDraft(id: string, action: "post" | "discard") {
+    setDraftBusy(id);
+    try {
+      const res = await fetch(`/api/hotel/inventory/drafts/${id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ slug, action }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toastError(action === "post" ? "Could not post this waste" : "Could not discard", data.error ?? "Try again.");
+        return;
+      }
+      toastSuccess(action === "post" ? "Waste posted" : "Draft discarded");
+      router.refresh();
+    } finally {
+      setDraftBusy(null);
+    }
+  }
+
   async function submitWaste() {
     if (!canSubmit) return;
+    // No signal: keep it as a draft on this device. Stock is not touched until a person posts it online.
+    if (!offlineState.online) {
+      setSubmitting(true);
+      try {
+        const locationName = locations.find((l) => l.id === locationId)?.name ?? "Store";
+        const result = await runAction(
+          wasteDraftAction({ locationId, locationName, itemId, itemName: selectedItem?.name ?? "Item", qty: Number(qty), reason: reason.trim(), note: note.trim() || undefined }),
+        );
+        if (result.kind === "queued" || result.kind === "sent") {
+          toastSuccess("Waste saved as a draft", "Stock is not changed yet. It is sent when you are back online, then someone posts it.");
+          setOpen(false);
+          resetForm();
+          router.refresh();
+        } else {
+          toastError("Could not save the draft", result.message);
+        }
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
     setSubmitting(true);
     try {
       const res = await fetch("/api/hotel/inventory/waste", {
@@ -113,12 +167,55 @@ export function InventoryWasteClient({
   const recordButton = (
     <button type="button" className={`${hmsButton.primary} ${focusRing}`} onClick={() => setOpen(true)}>
       <Plus className="h-4 w-4" aria-hidden />
-      Record waste
+      {offlineState.online ? "Record waste" : "Save waste draft"}
     </button>
   );
 
   return (
     <div className="space-y-6">
+      {drafts.length > 0 || waiting.length > 0 ? (
+        <HmsCard
+          id="inventory-waste-drafts"
+          title="Waste saved as drafts"
+          description="Notes made on a device. They have not changed stock. Post each one once you have checked it, or discard it."
+          icon={Trash2}
+          meaning="attention"
+          flush
+        >
+          <ul className="divide-y divide-slate-100 text-sm">
+            {waiting.map((w) => (
+              <li key={w.clientRef} className="px-5 py-3 sm:px-6">
+                <span className="font-medium text-slate-900">{w.label}</span>
+                <NotSentYet />
+              </li>
+            ))}
+            {drafts.map((d) => {
+              const p = d.payload as { itemId?: string; itemName?: string; qty?: number; reason?: string; note?: string };
+              return (
+                <li key={d.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 sm:px-6">
+                  <div>
+                    <p className="font-medium text-slate-900">
+                      {p.qty} × {p.itemName ?? itemName(p.itemId ?? "")} <span className="font-normal text-slate-600">· {d.locationName}</span>
+                    </p>
+                    <p className="text-xs text-slate-600">
+                      {p.reason}
+                      {p.note ? ` · ${p.note}` : ""} · made {new Date(d.offlineAt ?? d.createdAt).toLocaleString()}
+                    </p>
+                  </div>
+                  <div className="flex gap-2">
+                    <button type="button" className={`${hmsButton.secondary} ${focusRing}`} disabled={draftBusy === d.id || !offlineState.online} onClick={() => void decideDraft(d.id, "discard")}>
+                      Discard
+                    </button>
+                    <button type="button" className={`${hmsButton.primary} ${focusRing}`} disabled={draftBusy === d.id || !offlineState.online} onClick={() => void decideDraft(d.id, "post")}>
+                      Post waste
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </HmsCard>
+      ) : null}
       <HmsCard
         id="inventory-waste-list"
         title="Waste log"
@@ -190,7 +287,11 @@ export function InventoryWasteClient({
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>Record waste</DialogTitle>
-            <DialogDescription>The stock is taken off at the chosen location straight away.</DialogDescription>
+            <DialogDescription>
+              {offlineState.online
+                ? "The stock is taken off at the chosen location straight away."
+                : "No connection. This is saved as a draft on this device. Stock is not changed until someone posts it online."}
+            </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
             <div>
@@ -264,7 +365,7 @@ export function InventoryWasteClient({
               Cancel
             </Button>
             <Button type="button" onClick={() => void submitWaste()} disabled={!canSubmit}>
-              Record waste
+              {offlineState.online ? "Record waste" : "Save draft"}
             </Button>
           </DialogFooter>
         </DialogContent>

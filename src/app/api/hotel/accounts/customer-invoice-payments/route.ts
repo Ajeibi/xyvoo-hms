@@ -18,7 +18,7 @@ export async function POST(req: Request) {
     const auth = await requireHotelApiMember(body.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
-    const caps = getAccountsCapabilities({ membershipRole: auth.role, departmentRole: auth.departmentRole });
+    const caps = getAccountsCapabilities({ membershipRole: auth.role, departmentRoles: auth.departmentRoles });
     if (!caps.canReceivePayment) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
 
     const result = await createReceiptRun(auth.service, {

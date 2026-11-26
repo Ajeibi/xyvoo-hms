@@ -22,7 +22,7 @@ export default async function MaintenanceOrderPage({
   const { slug, id } = await params;
   const sp = await searchParams;
   const [tenant, access] = await Promise.all([getHotelTenantBySlug(slug), getHmsAccessContext(slug)]);
-  const caps = getMaintenanceCapabilities({ membershipRole: access.role, departmentRole: access.departmentRole });
+  const caps = getMaintenanceCapabilities({ membershipRole: access.role, departmentRoles: access.departmentRoles });
   const service = createServerSupabaseClient();
   const detail = tenant ? await getWorkOrder(service, tenant.id, id) : null;
 

@@ -63,6 +63,9 @@ async function attachLinesAndLocation(
       item_sku: item?.sku ?? "",
       unit_of_measure: item?.unit_of_measure ?? "—",
       variance: countedQty == null ? null : Math.round((countedQty - num(l.system_qty)) * 1000) / 1000,
+      review_status: (l.review_status as "needs_review" | "resolved" | null) ?? null,
+      review_note: (l.review_note as string) ?? null,
+      seen_qty: l.seen_qty == null ? null : num(l.seen_qty),
     });
     linesByCount.set(l.count_id as string, list);
   }
@@ -187,6 +190,17 @@ export async function postStockCount(supabase: SupabaseClient, tenantId: string,
   if (stockCount.status === "posted") return { error: "This count has already been posted." };
   if (stockCount.status !== "completed") {
     return { error: "Only a completed count can be posted — finish counting every line first." };
+  }
+
+  // Lines saved from a device where stock moved between "seen" and "counted" wait for a person's decision.
+  const waiting = stockCount.lines.filter((l) => l.review_status === "needs_review");
+  if (waiting.length > 0) {
+    return {
+      error: `${waiting.length} ${waiting.length === 1 ? "line needs" : "lines need"} review before this count can be posted: ${waiting
+        .slice(0, 3)
+        .map((l) => l.item_name)
+        .join(", ")}${waiting.length > 3 ? "…" : ""}.`,
+    };
   }
 
   const varyingLines = stockCount.lines.filter(

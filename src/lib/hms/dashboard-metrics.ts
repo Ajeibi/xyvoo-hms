@@ -677,7 +677,12 @@ export async function getHotelDashboardMetrics(params: {
 
   return {
     model,
-    reservationRecordCount: reservations.length,
+    // Live bookings only (in-house, or confirmed and not yet past departure); the rest is history.
+    reservationRecordCount: reservations.filter(
+      (r) =>
+        (r.status === "checked_in" || r.status === "confirmed") &&
+        parseTs(r.departure_at) >= Date.now(),
+    ).length,
     inHouseGuestHeadcount,
   };
 }

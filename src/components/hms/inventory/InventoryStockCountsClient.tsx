@@ -22,6 +22,10 @@ import {
 import { toastError, toastSuccess } from "@/lib/app-toast";
 import { HmsCard, HmsEmptyState, HmsField, HmsPill, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import type { InventoryLocationRow, InventoryStockCountWithLines } from "@/lib/hms/inventory-types";
+import { InventoryCountSheets } from "@/components/hms/inventory/InventoryCountSheets";
+import { useLocalSheets } from "@/components/hms/inventory/useLocalSheets";
+import { useOffline } from "@/components/hms/pwa/offline/offline-context";
+import { sheetFromCount, sheetFromSnapshot } from "@/lib/hms/pwa/offline/inventory-actions";
 
 const STATUS_TONE: Record<string, "slate" | "green" | "amber" | "red" | "blue"> = {
   draft: "slate",
@@ -58,9 +62,70 @@ export function InventoryStockCountsClient({
   const [savingLineId, setSavingLineId] = useState<string | null>(null);
   const [draftQty, setDraftQty] = useState<Record<string, string>>({});
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const { state: offlineState } = useOffline();
+  const local = useLocalSheets();
+
+  /** The sheet already on this device for a count, if any. */
+  const sheetForCount = (countId: string) => local.sheets.find((s) => s.countId === countId);
+
+  function countOnDevice(c: InventoryStockCountWithLines) {
+    if (sheetForCount(c.id)) return;
+    local.add(
+      sheetFromCount(
+        {
+          id: c.id,
+          locationId: c.location_id,
+          locationName: c.location_name,
+          status: c.status,
+          lines: c.lines.map((l) => ({ itemId: l.item_id, name: l.item_name, sku: l.item_sku, unit: l.unit_of_measure, systemQty: l.system_qty, countedQty: l.counted_qty })),
+        },
+        Date.now(),
+      ),
+    );
+    toastSuccess("Opened on this device", "Count here, even with no signal. Save tallies when you are done.");
+  }
+
+  async function reviewLine(countId: string, lineId: string, decision: "use_records" | "keep_start" | "recount") {
+    setBusyAction(`review-${lineId}`);
+    try {
+      const res = await fetch(`/api/hotel/inventory/stock-counts/${countId}/review`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ slug, lineId, decision }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toastError("Could not save your decision", data.error ?? "Try again.");
+        return;
+      }
+      toastSuccess(decision === "recount" ? "Line cleared for a recount" : "Line reviewed");
+      router.refresh();
+    } finally {
+      setBusyAction(null);
+    }
+  }
 
   async function startCount() {
     if (!locationId || submitting) return;
+    // No signal: the count is started on this device from the saved stock levels.
+    if (!offlineState.online) {
+      if (!local.saved) {
+        toastError("No saved stock levels", "Open this page once with a connection so the stores and stock are saved on this device.");
+        return;
+      }
+      const sheet = sheetFromSnapshot(local.saved.data, locationId, local.saved.fetchedAt);
+      if (!sheet) {
+        toastError("Store not found", "That store is not in the saved copy. Open this page with a connection first.");
+        return;
+      }
+      sheet.notes = notes.trim();
+      local.add(sheet);
+      toastSuccess("Count started on this device", "Count now and save. It is sent when you are back online.");
+      setOpen(false);
+      setLocationId("");
+      setNotes("");
+      return;
+    }
     setSubmitting(true);
     try {
       const res = await fetch("/api/hotel/inventory/stock-counts", {
@@ -91,7 +156,7 @@ export function InventoryStockCountsClient({
     const raw = draftQty[lineId];
     if (raw === undefined || raw.trim() === "") return;
     const countedQty = Number(raw);
-    if (!Number.isFinite(countedQty)) return;
+    if (!Number.isFinite(countedQty) || !offlineState.online) return;
     setSavingLineId(lineId);
     try {
       const res = await fetch(`/api/hotel/inventory/stock-counts/${countId}`, {
@@ -159,6 +224,7 @@ export function InventoryStockCountsClient({
 
   return (
     <div className="space-y-6">
+      <InventoryCountSheets slug={slug} local={local} />
       <HmsCard
         id="inventory-counts-list"
         title="Stock counts"
@@ -185,6 +251,7 @@ export function InventoryStockCountsClient({
               const canComplete = c.status === "in_progress";
               const canPost = c.status === "completed";
               const panelId = `inventory-count-${c.id}`;
+              const flagged = c.lines.filter((l) => l.review_status === "needs_review").length;
               return (
                 <li key={c.id} className="text-sm">
                   <button
@@ -207,7 +274,10 @@ export function InventoryStockCountsClient({
                         </span>
                       </span>
                     </span>
-                    <HmsPill tone={STATUS_TONE[c.status] ?? "slate"}>{STATUS_LABEL[c.status] ?? c.status.replace(/_/g, " ")}</HmsPill>
+                    <span className="flex flex-wrap items-center gap-2">
+                      {flagged > 0 ? <HmsPill tone="red">{flagged} to review</HmsPill> : null}
+                      <HmsPill tone={STATUS_TONE[c.status] ?? "slate"}>{STATUS_LABEL[c.status] ?? c.status.replace(/_/g, " ")}</HmsPill>
+                    </span>
                   </button>
 
                   {expanded ? (
@@ -239,6 +309,40 @@ export function InventoryStockCountsClient({
                                   <td className="px-3 py-3">
                                     <p className="font-medium text-slate-900">{line.item_name}</p>
                                     <p className="text-xs text-slate-600">{line.item_sku}</p>
+                                    {line.review_status === "needs_review" ? (
+                                      <div className="mt-2 max-w-md rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-900">
+                                        <p className="font-semibold">Needs review</p>
+                                        <p className="mt-0.5">{line.review_note}</p>
+                                        <div className="mt-2 flex flex-wrap gap-2">
+                                          <button
+                                            type="button"
+                                            className={`${hmsButton.secondary} px-2.5 py-1 text-xs ${focusRing}`}
+                                            disabled={busyAction === `review-${line.id}` || !offlineState.online}
+                                            onClick={() => void reviewLine(c.id, line.id, "use_records")}
+                                          >
+                                            Use the records at count time
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className={`${hmsButton.secondary} px-2.5 py-1 text-xs ${focusRing}`}
+                                            disabled={busyAction === `review-${line.id}` || !offlineState.online}
+                                            onClick={() => void reviewLine(c.id, line.id, "keep_start")}
+                                          >
+                                            Keep the starting figure
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className={`${hmsButton.secondary} px-2.5 py-1 text-xs ${focusRing}`}
+                                            disabled={busyAction === `review-${line.id}` || !offlineState.online}
+                                            onClick={() => void reviewLine(c.id, line.id, "recount")}
+                                          >
+                                            Count again
+                                          </button>
+                                        </div>
+                                      </div>
+                                    ) : line.review_status === "resolved" ? (
+                                      <p className="mt-1 text-xs text-emerald-800">Reviewed</p>
+                                    ) : null}
                                   </td>
                                   <td className="px-3 py-3 text-right tabular-nums text-slate-700">
                                     {line.system_qty} {line.unit_of_measure}
@@ -249,7 +353,7 @@ export function InventoryStockCountsClient({
                                       step="any"
                                       aria-label={`Counted quantity for ${line.item_name}`}
                                       className={`${countInput} disabled:bg-slate-50 disabled:text-slate-600`}
-                                      disabled={!editable}
+                                      disabled={!editable || !offlineState.online}
                                       value={draft}
                                       onChange={(e) =>
                                         setDraftQty((s) => ({ ...s, [line.id]: e.target.value }))
@@ -285,7 +389,17 @@ export function InventoryStockCountsClient({
                           </tbody>
                         </table>
                       </div>
-                      <div className="flex justify-end gap-2">
+                      <div className="flex flex-wrap justify-end gap-2">
+                        {editable ? (
+                          <button
+                            type="button"
+                            className={`${hmsButton.secondary} ${focusRing}`}
+                            disabled={Boolean(sheetForCount(c.id))}
+                            onClick={() => countOnDevice(c)}
+                          >
+                            {sheetForCount(c.id) ? "Open on this device" : "Count on this device"}
+                          </button>
+                        ) : null}
                         {canComplete ? (
                           <button
                             type="button"
@@ -300,7 +414,8 @@ export function InventoryStockCountsClient({
                           <button
                             type="button"
                             className={`${hmsButton.primary} ${focusRing}`}
-                            disabled={busyAction === `post-${c.id}`}
+                            disabled={busyAction === `post-${c.id}` || flagged > 0 || !offlineState.online}
+                            title={flagged > 0 ? "Review the flagged lines first." : !offlineState.online ? "Posting needs a connection." : undefined}
                             onClick={() => void postCount(c.id)}
                           >
                             Post variance

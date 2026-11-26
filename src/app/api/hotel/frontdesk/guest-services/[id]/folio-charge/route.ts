@@ -24,7 +24,7 @@ export async function POST(
     const auth = await requireHotelApiMember(body.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
-    const caps = getGuestServicesCapabilities({ membershipRole: auth.role, departmentRole: auth.departmentRole });
+    const caps = getGuestServicesCapabilities({ membershipRole: auth.role, departmentRoles: auth.departmentRoles });
     if (!caps.canPostFolio) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
 
     const { data: gr } = await auth.service
@@ -36,7 +36,7 @@ export async function POST(
       .maybeSingle();
 
     if (!gr) return NextResponse.json({ error: "Request not found." }, { status: 404 });
-    if (caps.departmentScope && (gr.department as string) !== caps.departmentScope) {
+    if (caps.departmentScopes && !caps.departmentScopes.includes(gr.department as string)) {
       return NextResponse.json({ error: "Not allowed." }, { status: 403 });
     }
     if (gr.folio_line_id) {

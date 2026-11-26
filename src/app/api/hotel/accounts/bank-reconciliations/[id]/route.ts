@@ -13,7 +13,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     const auth = await requireHotelApiMember(slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
-    const caps = getAccountsCapabilities({ membershipRole: auth.role, departmentRole: auth.departmentRole });
+    const caps = getAccountsCapabilities({ membershipRole: auth.role, departmentRoles: auth.departmentRoles });
     if (!caps.canViewReports) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
 
     const result = await getBankReconciliation(auth.service, auth.tenant.id, id);

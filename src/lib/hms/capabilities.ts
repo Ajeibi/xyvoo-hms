@@ -55,9 +55,10 @@ export function defaultHodOnly(departmentRole: string | null): HodAction[] {
 export type HodOverride = { department_role: string; action_key: string; enabled: boolean };
 
 /** The hotel's override rows for one department, tolerant of the table not existing yet. */
-export async function loadHodOverrides(service: SupabaseClient, tenantId: string, departmentRole?: string | null): Promise<HodOverride[]> {
+export async function loadHodOverrides(service: SupabaseClient, tenantId: string, departmentRole?: string | readonly string[] | null): Promise<HodOverride[]> {
   let query = service.schema("hotel").from("hod_only_actions").select("department_role, action_key, enabled").eq("tenant_id", tenantId);
-  if (departmentRole) query = query.eq("department_role", departmentRole);
+  if (typeof departmentRole === "string" && departmentRole) query = query.eq("department_role", departmentRole);
+  else if (Array.isArray(departmentRole) && departmentRole.length) query = query.in("department_role", [...departmentRole]);
   const { data, error } = await query;
   if (error || !data) return [];
   return data as HodOverride[];
@@ -74,13 +75,22 @@ export function resolveHodOnly(departmentRole: string | null, overrides: HodOver
   return set;
 }
 
-/** Whether this person may do `action` without a HOD: owners, admins and HODs always; staff unless it is HOD-only. */
+/** HOD-only in ANY of the person's departments (the stricter rule) when they hold more than one through a merge. */
+export function resolveHodOnlyForDepartments(departmentRoles: readonly (string | null)[], overrides: HodOverride[]): Set<HodAction> {
+  const out = new Set<HodAction>();
+  for (const d of departmentRoles) for (const a of resolveHodOnly(d, overrides)) out.add(a);
+  return out;
+}
+
+/** Whether this person may do `action` without a HOD: owners, admins and HODs always; staff unless it is HOD-only in any department they hold. */
 export async function canDoWithoutApproval(
   service: SupabaseClient,
-  params: { tenantId: string; membershipRole: string; staffLevel: "hod" | "staff"; departmentRole: string | null; action: HodAction },
+  params: { tenantId: string; membershipRole: string; staffLevel: "hod" | "staff"; departmentRole: string | null; departmentRoles: readonly string[]; action: HodAction },
 ): Promise<boolean> {
   if (params.membershipRole === "owner" || params.membershipRole === "admin") return true;
   if (params.staffLevel === "hod") return true;
-  const overrides = await loadHodOverrides(service, params.tenantId, params.departmentRole);
-  return !resolveHodOnly(params.departmentRole, overrides).has(params.action);
+  // A person with no department at all keeps the old behaviour (the all-actions default).
+  const held = params.departmentRoles.length ? params.departmentRoles : [params.departmentRole];
+  const overrides = await loadHodOverrides(service, params.tenantId, params.departmentRoles.length ? params.departmentRoles : params.departmentRole);
+  return !resolveHodOnlyForDepartments(held, overrides).has(params.action);
 }

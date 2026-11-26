@@ -287,6 +287,11 @@ export type InventoryStockCountWithLines = InventoryStockCountRow & {
     item_sku: string;
     unit_of_measure: InventoryUnitOfMeasure;
     variance: number | null;
+    /** Set when the count was saved from a device and stock moved between "seen" and "counted". */
+    review_status: "needs_review" | "resolved" | null;
+    review_note: string | null;
+    /** The stock level the counter saw on their screen. */
+    seen_qty: number | null;
   })[];
 };
 

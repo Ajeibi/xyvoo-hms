@@ -124,6 +124,8 @@ export type HmsNavItem = {
   label: string;
   path: string;
   tourTarget?: string;
+  /** The department this item sits under in the menu; set only for a person who holds more than one. */
+  group?: string;
 };
 
 type DepartmentScopeDefinition = {

@@ -125,7 +125,7 @@ export default async function HMSDashboardPage({ params }: { params: Promise<{ s
               label: "Reservations",
               meaning: "rooms",
               value: String(reservationRecordCount),
-              description: "Total reservations on file for this property.",
+              description: "Current and upcoming reservations. Past ones move to history.",
             },
             {
               icon: Users,

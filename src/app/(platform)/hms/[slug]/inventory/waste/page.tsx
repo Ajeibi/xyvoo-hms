@@ -1,4 +1,7 @@
+import { Suspense } from "react";
 import HMSLayout from "@/components/hms/HMSLayout";
+import { InventoryOfflineData } from "@/components/hms/inventory/InventoryOfflineData";
+import { listOpenDrafts } from "@/lib/hms/inventory-offline";
 import { InventorySubNav } from "@/components/hms/inventory/InventorySubNav";
 import { InventoryWasteClient } from "@/components/hms/inventory/InventoryWasteClient";
 import { HmsPage, HmsPageHeader } from "@/components/hms/hms-ui";
@@ -17,13 +20,16 @@ export default async function InventoryWastePage({ params }: { params: Promise<{
   let movements: Awaited<ReturnType<typeof getRecentMovements>> = [];
   let locations: Awaited<ReturnType<typeof listLocations>> = [];
   let items: Awaited<ReturnType<typeof listItems>> = [];
+  let drafts: Awaited<ReturnType<typeof listOpenDrafts>> = [];
 
   if (tenant) {
     const supabase = createServerSupabaseClient();
-    [movements, locations, items] = await Promise.all([
+    [movements, locations, items, drafts] = await Promise.all([
       getRecentMovements(supabase, tenant.id, { movementType: "waste", limit: 100 }),
       listLocations(supabase, tenant.id),
       listItems(supabase, tenant.id, { activeOnly: true, excludeFixedAssets: true }),
+      // Before the migration is run the table is missing: the page still works without drafts.
+      listOpenDrafts(supabase, tenant.id, "waste").catch(() => []),
     ]);
   }
 
@@ -37,8 +43,14 @@ export default async function InventoryWastePage({ params }: { params: Promise<{
           description="Log stock lost to breakage, spoilage or expiry. It comes off stock straight away, with the reason kept on record."
         />
         <InventorySubNav slug={slug} canAccessAllDepartments={access.canAccessAllDepartments} />
+        {tenant ? (
+          <Suspense fallback={null}>
+            <InventoryOfflineData slug={slug} tenantId={tenant.id} />
+          </Suspense>
+        ) : null}
         <InventoryWasteClient
           slug={slug}
+          drafts={drafts}
           initialMovements={movements}
           locations={locations}
           items={items}

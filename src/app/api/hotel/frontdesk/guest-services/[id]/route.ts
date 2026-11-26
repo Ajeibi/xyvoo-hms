@@ -44,7 +44,7 @@ export async function GET(
     const auth = await requireHotelApiMember(slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
-    const caps = getGuestServicesCapabilities({ membershipRole: auth.role, departmentRole: auth.departmentRole });
+    const caps = getGuestServicesCapabilities({ membershipRole: auth.role, departmentRoles: auth.departmentRoles });
     if (!caps.canView) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
 
     const detail = await getGuestRequestDetail(auth.service, auth.tenant.id, id, caps);
@@ -66,7 +66,7 @@ export async function PATCH(
     const auth = await requireHotelApiMember(body.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
-    const caps = getGuestServicesCapabilities({ membershipRole: auth.role, departmentRole: auth.departmentRole });
+    const caps = getGuestServicesCapabilities({ membershipRole: auth.role, departmentRoles: auth.departmentRoles });
     if (!caps.canUpdate) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
 
     const { data: existing, error: exErr } = await auth.service
@@ -78,7 +78,7 @@ export async function PATCH(
       .maybeSingle();
 
     if (exErr || !existing) return NextResponse.json({ error: "Not found." }, { status: 404 });
-    if (caps.departmentScope && (existing.department as string) !== caps.departmentScope) {
+    if (caps.departmentScopes && !caps.departmentScopes.includes(existing.department as string)) {
       return NextResponse.json({ error: "Not allowed." }, { status: 403 });
     }
 

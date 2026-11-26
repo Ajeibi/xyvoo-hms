@@ -36,7 +36,7 @@ export async function GET(req: Request) {
     if (!slug) return NextResponse.json({ error: "slug required" }, { status: 400 });
     const auth = await requireHotelApiMember(slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
-    const caps = getAccountsCapabilities({ membershipRole: auth.role, departmentRole: auth.departmentRole });
+    const caps = getAccountsCapabilities({ membershipRole: auth.role, departmentRoles: auth.departmentRoles });
     if (!caps.canAccess) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
 
     if (url.searchParams.get("sageAccounts")) {
@@ -76,7 +76,7 @@ export async function POST(req: Request) {
     const body = PostBody.parse(await req.json());
     const auth = await requireHotelApiMember(body.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
-    const caps = getAccountsCapabilities({ membershipRole: auth.role, departmentRole: auth.departmentRole });
+    const caps = getAccountsCapabilities({ membershipRole: auth.role, departmentRoles: auth.departmentRoles });
     if (!caps.canAccess) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
     const tenantId = auth.tenant.id;
     const needsManage = body.action === "choose_business" || body.action === "save_mapping" || body.action === "set_sync_from" || body.action === "queue_existing";

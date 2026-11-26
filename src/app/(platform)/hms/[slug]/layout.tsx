@@ -10,7 +10,7 @@ import type { LockPerson } from "@/components/hms/LockScreen";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { listSwitchablePeople } from "@/lib/hms/session-switch";
 import { AppDepartmentLock, type LockApps } from "@/components/hms/pwa/AppDepartmentLock";
-import { HMS_APPS, appForDepartmentRole } from "@/lib/hms/pwa/apps";
+import { HMS_APPS, appForDepartmentRole, appsForDepartmentRoles } from "@/lib/hms/pwa/apps";
 import { appIconPath } from "@/lib/hms/pwa/manifest";
 import { OfflineProvider } from "@/components/hms/pwa/offline/OfflineProvider";
 import { CardBlockSkeleton, PageHeaderSkeleton } from "@/components/hms/PageSkeletons";
@@ -115,7 +115,7 @@ export default async function HmsSlugLayout({
 
   return (
     <OfflineProvider slug={slug} userId={access.userId} app={offlineApp} showTools={access.isOwnerOrAdmin}>
-    <AppDepartmentLock apps={lockApps} userAppId={appForDepartmentRole(access.departmentRole)?.id ?? null} allDepartments={access.canAccessAllDepartments}>
+    <AppDepartmentLock apps={lockApps} userAppId={appForDepartmentRole(access.departmentRole)?.id ?? null} userAppIds={appsForDepartmentRoles(access.departmentRoles).map((a) => a.id)} allDepartments={access.canAccessAllDepartments}>
     <HMSLayoutShell
       slug={slug}
       currency={currency}

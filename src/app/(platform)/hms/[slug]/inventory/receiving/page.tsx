@@ -1,4 +1,7 @@
+import { Suspense } from "react";
 import HMSLayout from "@/components/hms/HMSLayout";
+import { InventoryOfflineData } from "@/components/hms/inventory/InventoryOfflineData";
+import { listOpenDrafts } from "@/lib/hms/inventory-offline";
 import { InventorySubNav } from "@/components/hms/inventory/InventorySubNav";
 import { InventoryReceivingClient } from "@/components/hms/inventory/InventoryReceivingClient";
 import { HmsPage, HmsPageHeader } from "@/components/hms/hms-ui";
@@ -16,14 +19,16 @@ export default async function InventoryReceivingPage({ params }: { params: Promi
   let locations: Awaited<ReturnType<typeof listLocations>> = [];
   let items: Awaited<ReturnType<typeof listItems>> = [];
   let suppliers: Awaited<ReturnType<typeof listSuppliers>> = [];
+  let drafts: Awaited<ReturnType<typeof listOpenDrafts>> = [];
 
   if (tenant) {
     const supabase = createServerSupabaseClient();
-    [receipts, locations, items, suppliers] = await Promise.all([
+    [receipts, locations, items, suppliers, drafts] = await Promise.all([
       listReceipts(supabase, tenant.id, { limit: 50 }),
       listLocations(supabase, tenant.id),
       listItems(supabase, tenant.id, { activeOnly: true, excludeFixedAssets: true }),
       listSuppliers(supabase, tenant.id),
+      listOpenDrafts(supabase, tenant.id, "receiving").catch(() => []),
     ]);
   }
 
@@ -37,8 +42,14 @@ export default async function InventoryReceivingPage({ params }: { params: Promi
           description="Record stock arriving into a store. Each receipt goes into the stock ledger straight away."
         />
         <InventorySubNav slug={slug} canAccessAllDepartments={access.canAccessAllDepartments} />
+        {tenant ? (
+          <Suspense fallback={null}>
+            <InventoryOfflineData slug={slug} tenantId={tenant.id} />
+          </Suspense>
+        ) : null}
         <InventoryReceivingClient
           slug={slug}
+          drafts={drafts}
           receipts={receipts}
           locations={locations}
           items={items}

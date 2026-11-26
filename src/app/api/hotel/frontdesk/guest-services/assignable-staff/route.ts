@@ -22,9 +22,9 @@ export async function GET(req: Request) {
     const auth = await requireHotelApiMember(query.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
-    const caps = getGuestServicesCapabilities({ membershipRole: auth.role, departmentRole: auth.departmentRole });
+    const caps = getGuestServicesCapabilities({ membershipRole: auth.role, departmentRoles: auth.departmentRoles });
     if (!caps.canView) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
-    if (caps.readOnly || caps.departmentScope) {
+    if (caps.readOnly || caps.departmentScopes) {
       return NextResponse.json({ staff: [] as AssignableStaffMember[] });
     }
     if (!caps.canCreate) {

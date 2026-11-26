@@ -6,7 +6,8 @@ import { WorkOrdersClient } from "@/components/hms/maintenance/WorkOrdersClient"
 import { getHmsAccessContext } from "@/lib/hms/access";
 import { getHotelTenantBySlug } from "@/lib/hms/data";
 import { listWorkOrders } from "@/lib/hms/maintenance-orders";
-import { loadChoices } from "@/lib/hms/maintenance-page";
+import { loadChoices, loadOfflineBundle } from "@/lib/hms/maintenance-page";
+import { MaintenanceOfflineSaver } from "@/components/hms/maintenance/MaintenanceOfflineSaver";
 import { getMaintenanceCapabilities } from "@/lib/hms/maintenance-rbac";
 import { WO_PRIORITIES, WO_STATUSES } from "@/lib/hms/maintenance-shared";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
@@ -17,7 +18,7 @@ export default async function MaintenanceOrdersPage({ params, searchParams }: { 
   const { slug } = await params;
   const sp = await searchParams;
   const [tenant, access] = await Promise.all([getHotelTenantBySlug(slug), getHmsAccessContext(slug)]);
-  const caps = getMaintenanceCapabilities({ membershipRole: access.role, departmentRole: access.departmentRole });
+  const caps = getMaintenanceCapabilities({ membershipRole: access.role, departmentRoles: access.departmentRoles });
 
   if (!tenant) {
     return (
@@ -32,7 +33,7 @@ export default async function MaintenanceOrdersPage({ params, searchParams }: { 
   const service = createServerSupabaseClient();
   const status = sp.status && (sp.status === "open" || sp.status === "all" || (WO_STATUSES as readonly string[]).includes(sp.status)) ? sp.status : "open";
   const priority = sp.priority && (WO_PRIORITIES as readonly string[]).includes(sp.priority) ? sp.priority : "";
-  const [orders, choices] = await Promise.all([
+  const [orders, choices, bundle] = await Promise.all([
     listWorkOrders(service, tenant.id, {
       status: status as never,
       priority: priority ? (priority as never) : undefined,
@@ -40,6 +41,7 @@ export default async function MaintenanceOrdersPage({ params, searchParams }: { 
       search: sp.q || undefined,
     }),
     loadChoices(service, tenant.id),
+    loadOfflineBundle(service, tenant.id, caps.canManage),
   ]);
 
   return (
@@ -47,6 +49,7 @@ export default async function MaintenanceOrdersPage({ params, searchParams }: { 
       <HmsPage wide>
         <HmsPageHeader eyebrow="Maintenance" meaning="care" title="Work orders" description="Every fault, who has it, and when it is due. Overdue jobs come first." />
         <MaintenanceSubNav slug={slug} />
+        <MaintenanceOfflineSaver slug={slug} bundle={bundle} />
         <Suspense>
           <WorkOrdersClient
             slug={slug}

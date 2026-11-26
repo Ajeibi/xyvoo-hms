@@ -24,7 +24,7 @@ export default async function HousekeepingPage({ params }: { params: Promise<{ s
 
   const caps = getHousekeepingCapabilities({
     membershipRole: access.role ?? "staff",
-    departmentRole: access.departmentRole,
+    departmentRoles: access.departmentRoles,
   });
 
   const service = createServerSupabaseClient();

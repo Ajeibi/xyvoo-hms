@@ -22,7 +22,7 @@ export async function GET(req: Request) {
   if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
   const manager = isManager(auth.role);
-  const roleGroups = groupsForRole(auth.role, auth.departmentRole);
+  const roleGroups = groupsForRole(auth.role, auth.departmentRoles);
   const [choices, settings, hotelDefaults, devices] = await Promise.all([
     getAlertChoices(auth.service, auth.tenant.id, auth.user.id),
     getUserSettings(auth.service, auth.tenant.id, auth.user.id),

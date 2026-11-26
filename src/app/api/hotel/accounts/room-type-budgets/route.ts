@@ -27,7 +27,7 @@ export async function GET(req: Request) {
     if (!slug) return NextResponse.json({ error: "slug required" }, { status: 400 });
     const auth = await requireHotelApiMember(slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
-    const caps = getAccountsCapabilities({ membershipRole: auth.role, departmentRole: auth.departmentRole });
+    const caps = getAccountsCapabilities({ membershipRole: auth.role, departmentRoles: auth.departmentRoles });
     if (!caps.canViewReports) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
     const year = Number(url.searchParams.get("year") ?? new Date().getFullYear());
     if (!Number.isInteger(year) || year < 2000 || year > 2200) return NextResponse.json({ error: "Pick a year." }, { status: 400 });
@@ -43,7 +43,7 @@ export async function POST(req: Request) {
     const body = PostBody.parse(await req.json());
     const auth = await requireHotelApiMember(body.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
-    const caps = getAccountsCapabilities({ membershipRole: auth.role, departmentRole: auth.departmentRole });
+    const caps = getAccountsCapabilities({ membershipRole: auth.role, departmentRoles: auth.departmentRoles });
     if (!caps.canManageChartOfAccounts) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
 
     const result = await saveRoomTypeBudgets(auth.service, { tenantId: auth.tenant.id, actorUserId: auth.user.id, entries: body.entries });

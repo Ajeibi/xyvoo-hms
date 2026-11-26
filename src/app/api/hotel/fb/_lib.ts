@@ -24,7 +24,7 @@ export async function requireFbApi(slug: string): Promise<FbApiAuth | FbApiError
   // From the membership (the login's own metadata can be edited by the user, so it isn't trusted).
   const departmentRole = auth.departmentRole;
 
-  const capabilities = getFbCapabilities(auth.role, departmentRole);
+  const capabilities = getFbCapabilities(auth.role, auth.departmentRoles);
 
   return {
     user: auth.user,

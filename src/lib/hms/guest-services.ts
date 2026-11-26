@@ -243,8 +243,8 @@ export async function listGuestRequestsForTenant(
     .order("created_at", { ascending: false })
     .limit(limit);
 
-  if (caps.departmentScope) {
-    q = q.eq("department", caps.departmentScope);
+  if (caps.departmentScopes) {
+    q = q.in("department", caps.departmentScopes);
   }
 
   if (filters.status) q = q.eq("status", filters.status);
@@ -453,7 +453,7 @@ export async function getGuestRequestDetail(
   if (error) throw new Error(error.message);
   if (!r) return null;
 
-  if (caps.departmentScope && (r.department as string) !== caps.departmentScope) {
+  if (caps.departmentScopes && !caps.departmentScopes.includes(r.department as string)) {
     return null;
   }
 
@@ -502,7 +502,7 @@ export async function getGuestRequestDetail(
     if (n.visibility === "manager" && !caps.canViewManagerNotes) return false;
     // Department-scoped notes: only same department as the request, or non–department-scoped readers.
     if (n.visibility === "department") {
-      if (caps.departmentScope && caps.departmentScope !== requestDept) return false;
+      if (caps.departmentScopes && !caps.departmentScopes.includes(requestDept)) return false;
     }
     return true;
   });

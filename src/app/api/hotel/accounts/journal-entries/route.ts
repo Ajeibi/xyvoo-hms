@@ -29,7 +29,7 @@ export async function GET(req: Request) {
     const auth = await requireHotelApiMember(slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
-    const caps = getAccountsCapabilities({ membershipRole: auth.role, departmentRole: auth.departmentRole });
+    const caps = getAccountsCapabilities({ membershipRole: auth.role, departmentRoles: auth.departmentRoles });
     if (!caps.canAccess) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
 
     const entries = await listJournalEntries(auth.service, auth.tenant.id, { limit: 200 });
@@ -46,7 +46,7 @@ export async function POST(req: Request) {
     const auth = await requireHotelApiMember(body.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
-    const caps = getAccountsCapabilities({ membershipRole: auth.role, departmentRole: auth.departmentRole });
+    const caps = getAccountsCapabilities({ membershipRole: auth.role, departmentRoles: auth.departmentRoles });
     if (!caps.canPostJournalEntry) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
 
     const result = await postJournalEntry(auth.service, {

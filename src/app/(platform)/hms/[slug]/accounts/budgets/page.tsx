@@ -23,7 +23,7 @@ export default async function AccountsBudgetsPage({ params }: { params: Promise<
     );
   }
 
-  const caps = getAccountsCapabilities({ membershipRole: access.role ?? "staff", departmentRole: access.departmentRole });
+  const caps = getAccountsCapabilities({ membershipRole: access.role ?? "staff", departmentRoles: access.departmentRoles });
   const service = createServerSupabaseClient();
   const now = new Date();
   const year = now.getFullYear();

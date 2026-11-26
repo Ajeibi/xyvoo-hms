@@ -25,7 +25,7 @@ export default async function TeamPage({ params }: { params: Promise<{ slug: str
   if (access.userId && (access.isOwnerOrAdmin || access.canAccessAllDepartments)) redirect(`/hms/${slug}/settings#staff-access-setup`);
   if (access.userId && access.staffLevel === "staff") redirect(access.homePath);
 
-  const logins = access.departmentRole ? (await getDepartmentLoginsBySlug(slug, { includeSuspended: true })).filter((l) => l.departmentRole === access.departmentRole) : [];
+  const logins = access.departmentRole ? (await getDepartmentLoginsBySlug(slug, { includeSuspended: true })).filter((l) => access.departmentRoles.includes(l.departmentRole)) : [];
 
   const tenant = await getHotelTenantBySlug(slug);
   const service = createServerSupabaseClient();
@@ -80,7 +80,7 @@ export default async function TeamPage({ params }: { params: Promise<{ slug: str
             </div>
           </HmsCard>
         ) : null}
-        <DepartmentAccessSetup slug={slug} initialDepartmentLogins={logins} isAdmin={false} department={access.departmentRole} hrEmployees={hrEmployees} />
+        <DepartmentAccessSetup slug={slug} initialDepartmentLogins={logins} isAdmin={false} department={access.departmentRole} managedDepartments={access.departmentRoles} hrEmployees={hrEmployees} />
       </HmsPage>
     </HMSLayout>
   );

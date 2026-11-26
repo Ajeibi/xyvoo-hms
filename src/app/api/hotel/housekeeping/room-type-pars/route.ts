@@ -17,7 +17,7 @@ export async function POST(req: Request) {
     const auth = await requireHotelApiMember(body.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
-    const caps = getHousekeepingCapabilities({ membershipRole: auth.role, departmentRole: auth.departmentRole });
+    const caps = getHousekeepingCapabilities({ membershipRole: auth.role, departmentRoles: auth.departmentRoles });
     if (!caps.canConfigureSettings) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
 
     await upsertRoomTypePar(auth.service, {

@@ -287,7 +287,7 @@ export type FrontDeskBoardData = {
   auditFeed: FrontDeskAuditItem[];
   analytics: FrontDeskAnalytics;
   currency: string;
-  /** Total reservations on file — same as dashboard Reservations card. */
+  /** Live reservations (in-house or upcoming) — same as dashboard Reservations card. */
   reservationRecordCount: number;
 };
 
@@ -1054,7 +1054,10 @@ export async function getFrontDeskBoardData(params: {
       .schema("hotel")
       .from("reservations")
       .select("id", { count: "exact", head: true })
-      .eq("tenant_id", tenantId),
+      .eq("tenant_id", tenantId)
+      // Only live bookings: in-house, or confirmed and not yet past their departure.
+      .in("status", ["checked_in", "confirmed"])
+      .gte("departure_at", new Date().toISOString()),
     // Guest requests still waiting or being worked on, for the "Open requests" tile.
     supabase
       .schema("hotel")
@@ -1163,7 +1166,8 @@ export async function getFrontDeskBoardData(params: {
     if (!r.room_unit_id) continue;
     if (r.status === "checked_in") {
       inHouseByRoom.set(r.room_unit_id, r);
-    } else if (r.status === "confirmed") {
+    } else if (r.status === "confirmed" && parseTs(r.departure_at) >= now.getTime()) {
+      // A booking whose stay window has passed has expired; it lives in history only.
       const existing = reservedByRoom.get(r.room_unit_id);
       if (!existing || parseTs(r.arrival_at) < parseTs(existing.arrival_at)) {
         reservedByRoom.set(r.room_unit_id, r);
@@ -1759,7 +1763,7 @@ export async function loadFrontDeskRoomBoardItemForUnit(params: {
   for (const r of reservations) {
     if (r.status === "checked_in") {
       activeStay = r;
-    } else if (r.status === "confirmed") {
+    } else if (r.status === "confirmed" && parseTs(r.departure_at) >= now.getTime()) {
       if (!reservedStay || parseTs(r.arrival_at) < parseTs(reservedStay.arrival_at)) {
         reservedStay = r;
       }

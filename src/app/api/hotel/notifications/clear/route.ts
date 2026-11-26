@@ -19,7 +19,7 @@ export async function DELETE(req: Request) {
     // Scoped the same way the list is, so clearing never removes a notification this
     // viewer couldn't see in the first place (they belong to another department).
     const scopeFilter = notificationVisibilityFilter(auth.departmentRole);
-    const roleFilter = roleGroupFilter(groupsForRole(auth.role, auth.departmentRole));
+    const roleFilter = roleGroupFilter(groupsForRole(auth.role, auth.departmentRoles));
 
     if (body.mode === "read") {
       // Read state is per-user now (notification_reads) — "clear read" removes only what

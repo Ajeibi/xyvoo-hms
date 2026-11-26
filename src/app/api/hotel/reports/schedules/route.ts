@@ -27,7 +27,7 @@ const Body = z.discriminatedUnion("action", [Create, Toggle, Remove, SendNow]);
 async function authorise(slug: string) {
   const auth = await requireHotelApiMember(slug);
   if ("error" in auth) return { response: NextResponse.json({ error: auth.error }, { status: auth.status }) } as const;
-  const caps = getReportsCapabilities({ membershipRole: auth.role, departmentRole: auth.departmentRole });
+  const caps = getReportsCapabilities({ membershipRole: auth.role, departmentRoles: auth.departmentRoles });
   if (!caps.canSchedule) return { response: NextResponse.json({ error: "Only owners, admins and Accounts can schedule reports." }, { status: 403 }) } as const;
   return { auth } as const;
 }

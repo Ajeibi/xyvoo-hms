@@ -23,7 +23,7 @@ export default async function AccountsBankReconciliationPage({ params }: { param
     );
   }
 
-  const caps = getAccountsCapabilities({ membershipRole: access.role ?? "staff", departmentRole: access.departmentRole });
+  const caps = getAccountsCapabilities({ membershipRole: access.role ?? "staff", departmentRoles: access.departmentRoles });
   if (!caps.canViewReports) {
     return (
       <HMSLayout slug={slug} requiredSection="accounts-bank-reconciliation">

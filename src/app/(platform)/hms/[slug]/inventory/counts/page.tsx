@@ -1,4 +1,6 @@
+import { Suspense } from "react";
 import HMSLayout from "@/components/hms/HMSLayout";
+import { InventoryOfflineData } from "@/components/hms/inventory/InventoryOfflineData";
 import { InventorySubNav } from "@/components/hms/inventory/InventorySubNav";
 import { InventoryStockCountsClient } from "@/components/hms/inventory/InventoryStockCountsClient";
 import { HmsPage, HmsPageHeader } from "@/components/hms/hms-ui";
@@ -33,6 +35,11 @@ export default async function InventoryStockCountsPage({ params }: { params: Pro
           description="Check physical counts against system balances. Posting a count adjusts stock by any difference."
         />
         <InventorySubNav slug={slug} canAccessAllDepartments={access.canAccessAllDepartments} />
+        {tenant ? (
+          <Suspense fallback={null}>
+            <InventoryOfflineData slug={slug} tenantId={tenant.id} />
+          </Suspense>
+        ) : null}
         <InventoryStockCountsClient slug={slug} initialCounts={counts} locations={locations} />
       </HmsPage>
     </HMSLayout>

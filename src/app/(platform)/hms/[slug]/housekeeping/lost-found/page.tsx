@@ -23,7 +23,7 @@ export default async function HousekeepingLostFoundPage({ params }: { params: Pr
 
   const caps = getHousekeepingCapabilities({
     membershipRole: access.role ?? "staff",
-    departmentRole: access.departmentRole,
+    departmentRoles: access.departmentRoles,
   });
 
   const service = createServerSupabaseClient();

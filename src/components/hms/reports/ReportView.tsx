@@ -45,7 +45,8 @@ function Table({ section, currency, id }: { section: ReportSection; currency: st
         ) : null}
       </ul>
     <div className="hidden overflow-x-auto md:block">
-      <table className="w-full min-w-max text-sm">
+      {/* ResponsiveTables adds data-stack / data-label in the browser, possibly before hydration finishes. */}
+      <table suppressHydrationWarning className="w-full min-w-max text-sm">
         <caption className="sr-only">{section.title ?? "Report"}</caption>
         <thead>
           <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-600">
@@ -63,7 +64,7 @@ function Table({ section, currency, id }: { section: ReportSection; currency: st
                 const numeric = typeof cellValue(row[c.key]) === "number";
                 const Cell = ci === 0 ? "th" : "td";
                 return (
-                  <Cell key={c.key} scope={ci === 0 ? "row" : undefined} className={`px-4 py-2.5 ${ci === 0 ? "text-left font-medium" : "font-normal"} ${numeric ? "text-right tabular-nums" : ""}`}>
+                  <Cell key={c.key} suppressHydrationWarning scope={ci === 0 ? "row" : undefined} className={`px-4 py-2.5 ${ci === 0 ? "text-left font-medium" : "font-normal"} ${numeric ? "text-right tabular-nums" : ""}`}>
                     {formatCell(row[c.key], c, currency)}
                   </Cell>
                 );
@@ -75,7 +76,7 @@ function Table({ section, currency, id }: { section: ReportSection; currency: st
           <tfoot>
             <tr className="border-t-2 border-slate-300 bg-slate-50 font-semibold text-slate-900">
               {section.columns.map((c, ci) => (
-                <td key={c.key} className={`px-4 py-2.5 ${typeof cellValue(section.totals?.[c.key]) === "number" ? "text-right tabular-nums" : ""} ${ci === 0 ? "text-left" : ""}`}>
+                <td key={c.key} suppressHydrationWarning className={`px-4 py-2.5 ${typeof cellValue(section.totals?.[c.key]) === "number" ? "text-right tabular-nums" : ""} ${ci === 0 ? "text-left" : ""}`}>
                   {section.totals?.[c.key] == null ? "" : formatCell(section.totals[c.key], c, currency)}
                 </td>
               ))}

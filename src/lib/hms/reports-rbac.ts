@@ -9,12 +9,12 @@ export type ReportsCapabilities = {
   canSchedule: boolean;
 };
 
-export function getReportsCapabilities(params: { membershipRole: string; departmentRole: string | null }): ReportsCapabilities {
+export function getReportsCapabilities(params: { membershipRole: string; departmentRoles: readonly string[] }): ReportsCapabilities {
   const admin = isAdminLikeRole(params.membershipRole);
-  const finance = admin || params.departmentRole === "Accounts";
+  const finance = admin || params.departmentRoles.includes("Accounts");
   return {
     canViewFinance: finance,
-    canViewOperations: finance || params.departmentRole === "Front Desk",
+    canViewOperations: finance || params.departmentRoles.includes("Front Desk"),
     canSchedule: finance,
   };
 }

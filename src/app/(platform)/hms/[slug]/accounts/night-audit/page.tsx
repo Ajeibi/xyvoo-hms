@@ -24,7 +24,7 @@ export default async function AccountsNightAuditPage({ params }: { params: Promi
     );
   }
 
-  const caps = getAccountsCapabilities({ membershipRole: access.role ?? "staff", departmentRole: access.departmentRole });
+  const caps = getAccountsCapabilities({ membershipRole: access.role ?? "staff", departmentRoles: access.departmentRoles });
   const service = createServerSupabaseClient();
   const [runs, business, settings] = await Promise.all([
     listNightAuditRuns(service, tenant.id),

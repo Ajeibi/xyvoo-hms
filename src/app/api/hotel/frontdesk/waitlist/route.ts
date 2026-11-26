@@ -36,7 +36,7 @@ export async function GET(req: Request) {
     const auth = await requireHotelApiMember(query.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
-    const caps = getRequestsIncidentsCapabilities({ membershipRole: auth.role, departmentRole: auth.departmentRole });
+    const caps = getRequestsIncidentsCapabilities({ membershipRole: auth.role, departmentRoles: auth.departmentRoles });
     const roomTypes = normalizeRoomTypes(auth.tenant.room_types);
     const roomTypeNameByCode = new Map(roomTypes.map((t) => [t.id, t.name]));
 
@@ -63,7 +63,7 @@ export async function POST(req: Request) {
     const auth = await requireHotelApiMember(body.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
-    const caps = getRequestsIncidentsCapabilities({ membershipRole: auth.role, departmentRole: auth.departmentRole });
+    const caps = getRequestsIncidentsCapabilities({ membershipRole: auth.role, departmentRoles: auth.departmentRoles });
     if (!caps.canManageWaitlist) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
 
     if (new Date(body.desiredDepartureDate) <= new Date(body.desiredArrivalDate)) {

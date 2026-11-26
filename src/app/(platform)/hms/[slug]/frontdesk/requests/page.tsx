@@ -12,7 +12,7 @@ export default async function FrontDeskRequestsPage({ params }: { params: Promis
 
   const capabilities = getRequestsIncidentsCapabilities({
     membershipRole: access.role ?? "staff",
-    departmentRole: access.departmentRole,
+    departmentRoles: access.departmentRoles,
   });
 
   return (

@@ -12,9 +12,9 @@ export type MaintenanceCapabilities = {
 /** Owners, admins and the Maintenance department login run Maintenance; everyone else can only report. */
 export function getMaintenanceCapabilities(params: {
   membershipRole: string | null;
-  departmentRole: string | null;
+  departmentRoles: readonly string[];
 }): MaintenanceCapabilities {
   const admin = isAdminLikeRole(params.membershipRole);
-  const maint = params.departmentRole === "Maintenance";
+  const maint = params.departmentRoles.includes("Maintenance");
   return { canReport: Boolean(params.membershipRole), canManage: admin || maint, canConfigure: admin || maint };
 }

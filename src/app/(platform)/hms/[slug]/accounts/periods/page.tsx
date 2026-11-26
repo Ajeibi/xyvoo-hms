@@ -22,7 +22,7 @@ export default async function AccountsPeriodsPage({ params }: { params: Promise<
     );
   }
 
-  const caps = getAccountsCapabilities({ membershipRole: access.role ?? "staff", departmentRole: access.departmentRole });
+  const caps = getAccountsCapabilities({ membershipRole: access.role ?? "staff", departmentRoles: access.departmentRoles });
   const service = createServerSupabaseClient();
   const today = new Date().toISOString().slice(0, 10);
   const [periods, yearEnds] = await Promise.all([listPeriods(service, tenant.id), listYearEnds(service, tenant.id, today)]);

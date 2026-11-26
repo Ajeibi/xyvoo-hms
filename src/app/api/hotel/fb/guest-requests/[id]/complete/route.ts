@@ -16,7 +16,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const auth = await requireHotelApiMember(body.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
-    const allowed = isAdminLikeRole(auth.role) || departmentScopeForRole(auth.departmentRole) === "food_beverage";
+    const allowed = isAdminLikeRole(auth.role) || auth.departmentRoles.some((r) => departmentScopeForRole(r) === "food_beverage");
     if (!allowed) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
 
     const { data: request } = await auth.service

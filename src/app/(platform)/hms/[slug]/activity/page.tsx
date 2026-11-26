@@ -56,11 +56,13 @@ export default async function ActivityPage({
   if (tenant) {
     const service = createServerSupabaseClient();
     const logins = await getDepartmentLoginsForTenant(tenant.id, { includeSuspended: true });
-    people = logins.filter((l) => isAdmin || l.departmentRole === access.departmentRole);
+    people = logins.filter((l) => isAdmin || access.departmentRoles.includes(l.departmentRole));
 
     const build = (columns: string, byDepartment: boolean) => {
       let q = service.schema("hotel").from("audit_logs").select(columns).eq("tenant_id", tenant.id);
-      if (byDepartment && department) q = q.eq("department", department);
+      // Rows keep the department they were done in; a head of a merged department sees every department they hold.
+      if (byDepartment && !isAdmin && access.departmentRoles.length > 1) q = q.in("department", access.departmentRoles);
+      else if (byDepartment && department) q = q.eq("department", department);
       if (person) q = q.eq("actor_user_id", person);
       if (action) q = q.eq("action", action);
       if (from) q = q.gte("created_at", `${from}T00:00:00`);

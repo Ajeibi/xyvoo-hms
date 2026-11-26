@@ -35,7 +35,7 @@ export async function GET(req: Request) {
     const auth = await requireHotelApiMember(slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
-    const caps = getAccountsCapabilities({ membershipRole: auth.role, departmentRole: auth.departmentRole });
+    const caps = getAccountsCapabilities({ membershipRole: auth.role, departmentRoles: auth.departmentRoles });
     if (!caps.canAccess) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
 
     if (runId) {
@@ -68,7 +68,7 @@ export async function POST(req: Request) {
     const auth = await requireHotelApiCapability(body.slug, "close_day");
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
-    const caps = getAccountsCapabilities({ membershipRole: auth.role, departmentRole: auth.departmentRole });
+    const caps = getAccountsCapabilities({ membershipRole: auth.role, departmentRoles: auth.departmentRoles });
     if (!caps.canRunNightAudit) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
 
     const result = await closeBusinessDay(auth.service, {
@@ -145,7 +145,7 @@ export async function PATCH(req: Request) {
     const auth = await requireHotelApiMember(body.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
-    const caps = getAccountsCapabilities({ membershipRole: auth.role, departmentRole: auth.departmentRole });
+    const caps = getAccountsCapabilities({ membershipRole: auth.role, departmentRoles: auth.departmentRoles });
     if (!caps.canRunNightAudit) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
 
     const { data: run } = await auth.service.schema("hotel").from("night_audit_runs").select("id,report").eq("tenant_id", auth.tenant.id).eq("id", body.runId).maybeSingle();

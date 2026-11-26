@@ -20,7 +20,7 @@ export async function POST(req: Request) {
 
     const scopeFilter = notificationVisibilityFilter(auth.departmentRole);
     if (scopeFilter) query = query.or(scopeFilter);
-    const roleFilter = roleGroupFilter(groupsForRole(auth.role, auth.departmentRole));
+    const roleFilter = roleGroupFilter(groupsForRole(auth.role, auth.departmentRoles));
     if (roleFilter) query = query.or(roleFilter);
 
     const { data, error } = await query;

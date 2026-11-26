@@ -38,12 +38,15 @@ export type HousekeepingRoleCapabilities = {
  */
 export function getHousekeepingCapabilities(params: {
   membershipRole: string;
-  departmentRole: string | null;
+  /** Every department the person holds (their own plus any it absorbs). */
+  departmentRoles: readonly string[];
 }): HousekeepingRoleCapabilities {
   const admin = isAdminLikeRole(params.membershipRole);
   const supervisor = admin;
-  const attendant = params.departmentRole === "Housekeeping";
-  const inspector = params.departmentRole === HOUSEKEEPING_INSPECTOR_ROLE;
+  // Holding Housekeeping makes someone an attendant; only holding the Inspector department makes them an inspector,
+  // so Front Desk plus Housekeeping never passes a room.
+  const attendant = params.departmentRoles.includes("Housekeeping");
+  const inspector = params.departmentRoles.includes(HOUSEKEEPING_INSPECTOR_ROLE);
   const access = admin || supervisor || attendant || inspector;
   const cleaner = admin || attendant;
 

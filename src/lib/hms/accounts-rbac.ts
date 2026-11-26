@@ -46,10 +46,10 @@ export type AccountsRoleCapabilities = {
  */
 export function getAccountsCapabilities(params: {
   membershipRole: string;
-  departmentRole: string | null;
+  departmentRoles: readonly string[];
 }): AccountsRoleCapabilities {
   const admin = isAdminLikeRole(params.membershipRole);
-  const staff = params.departmentRole === "Accounts";
+  const staff = params.departmentRoles.includes("Accounts");
   const access = admin || staff;
 
   return {

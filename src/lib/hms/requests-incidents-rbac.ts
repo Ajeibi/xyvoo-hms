@@ -13,16 +13,14 @@ export type RequestsIncidentsCapabilities = {
  * with visibility into this page (e.g. Accountant) is read-only. */
 export function getRequestsIncidentsCapabilities(params: {
   membershipRole: string;
-  departmentRole: string | null;
+  departmentRoles: readonly string[];
 }): RequestsIncidentsCapabilities {
   const admin = isAdminLikeRole(params.membershipRole);
-  const accountant = params.departmentRole === "Accountant" || params.departmentRole === "accountant";
-  const manager =
-    admin || params.departmentRole === "Manager" || params.departmentRole === "General Manager";
-  const frontDesk =
-    params.departmentRole === "Front Desk" ||
-    params.departmentRole === "front_desk" ||
-    params.departmentRole === "Reception";
+  const roles = params.departmentRoles;
+  // Read-only only when every department the person holds is read-only.
+  const accountant = roles.length > 0 && roles.every((r) => r === "Accountant" || r === "accountant");
+  const manager = admin || roles.some((r) => r === "Manager" || r === "General Manager");
+  const frontDesk = roles.some((r) => r === "Front Desk" || r === "front_desk" || r === "Reception");
 
   const active = (frontDesk || manager) && !accountant;
 
