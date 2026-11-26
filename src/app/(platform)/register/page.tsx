@@ -1,8 +1,8 @@
-import Image from "next/image";
 import { CalendarCheck, Mail, Quote, UserCheck } from "lucide-react";
 import WebsiteLayout from "@/components/website/WebsiteLayout";
 import { HeroWatermark } from "@/components/website/HeroWatermark";
 import SetupEnquiry from "./SetupEnquiry";
+import FounderPhoto from "./FounderPhoto";
 
 const STEPS = [
   { icon: Mail, title: "Tell us about your hotel", text: "Send us your name, your hotel's name and how to reach you." },
@@ -78,9 +78,7 @@ function FounderNote() {
         <p className="font-semibold text-xyvoo-navy">You start on day one with a system that already fits your hotel. That&apos;s the whole point.</p>
       </blockquote>
       <figcaption className="relative mt-7 flex items-center gap-4 border-t border-slate-100 pt-6">
-        <span className="relative size-14 shrink-0 overflow-hidden rounded-full ring-2 ring-white shadow-md">
-          <Image src="/onboarding/oche-ajeibi.webp" alt="Oche Ajeibi" fill sizes="56px" className="object-cover object-top" />
-        </span>
+        <FounderPhoto src="/onboarding/oche-ajeibi.webp" alt="Oche Ajeibi" />
         <span>
           <span className="block font-bold text-xyvoo-navy">Oche Ajeibi</span>
           <span className="block text-sm text-slate-500">XYVOO</span>
