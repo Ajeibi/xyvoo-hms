@@ -28,6 +28,9 @@ export const contactRequestSchema = z
     businessType: optionalText(80),
     urgency: optionalText(80),
     message: shortText(5000).min(1, "Please enter a message."),
+    phone: optionalText(40),
+    /** Where the form was sent from. "hms-setup" is the hotel set-up request on /register. */
+    source: z.enum(["contact", "hms-setup"]).optional(),
     /** Honeypot: real visitors never see or fill this field. The route ignores requests that fill it. */
     website: z.string().max(200).optional(),
   })
@@ -62,24 +65,33 @@ const formatReceived = (date: Date) =>
 export function teamEmail(req: ContactRequest, reference = contactReference(), receivedAt = new Date()) {
   const to = CONTACT_INBOXES[req.type];
   const isSales = req.type === "sales";
-  const label = isSales ? "Sales enquiry" : "Support request";
+  const isHmsSetup = req.source === "hms-setup";
+  const label = isHmsSetup ? "HMS set-up request" : isSales ? "Sales enquiry" : "Support request";
   const firstName = req.name.split(/\s+/)[0] || req.name;
 
-  const rows = [
-    { label: "Name", value: req.name },
-    { label: "Email", value: req.email, href: `mailto:${req.email}` },
-    { label: isSales ? "Hotel / company" : "Hotel / storefront", value: req.company || "Not given" },
-    isSales
-      ? { label: "Running", value: req.businessType || "Not given" }
-      : { label: "Urgency", value: req.urgency || "Not given" },
-  ];
+  const rows = isHmsSetup
+    ? [
+        { label: "Name", value: req.name },
+        { label: "Hotel", value: req.company || "Not given" },
+        { label: "Email", value: req.email, href: `mailto:${req.email}` },
+        { label: "Phone", value: req.phone || "Not given", ...(req.phone ? { href: `tel:${req.phone.replace(/[^\d+]/g, "")}` } : {}) },
+      ]
+    : [
+        { label: "Name", value: req.name },
+        { label: "Email", value: req.email, href: `mailto:${req.email}` },
+        ...(req.phone ? [{ label: "Phone", value: req.phone }] : []),
+        { label: isSales ? "Hotel / company" : "Hotel / storefront", value: req.company || "Not given" },
+        isSales
+          ? { label: "Running", value: req.businessType || "Not given" }
+          : { label: "Urgency", value: req.urgency || "Not given" },
+      ];
 
   const subject = `${label} from ${req.name}${req.company ? ` (${req.company})` : ""} [${reference}]`.replace(/\s+/g, " ");
   const received = formatReceived(receivedAt);
   const replySubject = `Re: ${label} [${reference}]`;
   const replyHref = `mailto:${req.email}?subject=${encodeURIComponent(replySubject)}`;
 
-  const badges = [badge(isSales ? "Sales" : "Support", "blue")];
+  const badges = [badge(isHmsSetup ? "HMS set-up" : isSales ? "Sales" : "Support", "blue")];
   if (!isSales && req.urgency) badges.push(badge(req.urgency.split(/\s/)[0], urgencyTone(req.urgency)));
   if (isSales && req.businessType) badges.push(badge(req.businessType, "green"));
 
@@ -98,9 +110,11 @@ export function teamEmail(req: ContactRequest, reference = contactReference(), r
     preheader: `${req.name}${req.company ? ` from ${req.company}` : ""}: ${req.message.slice(0, 90)}`,
     badges,
     title: `New ${label.toLowerCase()} from ${req.name}`,
-    intro: isSales
-      ? `${firstName} filled in the “Talk to Sales” form on the website. Their details and message are below.`
-      : `${firstName} asked for help through the “Get Support” form on the website. Their details and message are below.`,
+    intro: isHmsSetup
+      ? `${firstName} wants XYVOO HMS set up for their hotel. They sent this from the “We'll set up your hotel” page. Call them to book the set-up, then onboard the hotel from the staff console.`
+      : isSales
+        ? `${firstName} filled in the “Talk to Sales” form on the website. Their details and message are below.`
+        : `${firstName} asked for help through the “Get Support” form on the website. Their details and message are below.`,
     body: detailsPanel(rows) + quoteBlock("Message", req.message),
     buttons: [{ label: `Reply to ${firstName}`, href: replyHref }],
     meta: `Reference ${reference} · Received ${received} · Replying to this email goes straight to ${req.email}.`,
