@@ -5,6 +5,7 @@ import Link from "next/link";
 import { motion } from "framer-motion";
 import { ArrowRight } from "lucide-react";
 import { HotelOpsWheel } from "@/components/website/HotelOpsWheel";
+import { HmsDepartmentApps } from "@/components/website/HmsDepartmentApps";
 import { SolutionsHotelDeepDive } from "@/components/website/SolutionsHotelDeepDive";
 import { SOLUTIONS_HOTEL_HERO } from "@/constants/solutions-hotel";
 import { HeroWatermark } from "@/components/website/HeroWatermark";
@@ -82,6 +83,8 @@ export default function SolutionsHotelPage() {
           </div>
         </div>
       </section>
+
+      <HmsDepartmentApps />
 
       <SolutionsHotelDeepDive />
     </>

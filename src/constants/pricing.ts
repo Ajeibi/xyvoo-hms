@@ -163,7 +163,7 @@ export const HMS_FEATURES = [
   "Revenue & Analytics Dashboard",
   "Department Station Access Control",
   "Role-Based Staff Permissions",
-  "Multi-Device / PWA Support",
+  "Every department gets its own app (install on phone or PC, works through short signal drops)",
   "OTA & Channel Manager (coming soon)",
   "Email & WhatsApp Notifications",
   "Priority 24/7 Support",

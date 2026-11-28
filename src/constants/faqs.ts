@@ -54,7 +54,7 @@ export const XYVOO_FAQS: XyvooFaq[] = [
     question: "Is XYVOO a PWA? Can my staff install it on their phones?",
     keywords: ["pwa", "progressive web app", "install on phone", "mobile app", "download", "home screen", "android", "ios", "install app"],
     answer:
-      "Yes. XYVOO is a Progressive Web App (PWA). Your staff can install it directly on their phones or tablets by visiting your system's URL and adding it to their home screen. No app store download is required. The installed app shows your business name and icon - not XYVOO's.",
+      "Yes. XYVOO is a Progressive Web App (PWA), so there is no app store download. In the hotel system every department gets its own app (XYVOO RECEPTION, HOUSEKEEPING, KITCHEN and so on), each with its own colour and your hotel's own logo as the icon. Your admin sends a staff member an install link or QR code, and the staff member adds it to their phone, tablet or computer and signs in as themselves. Your hotel's name shows inside the app. Storefronts install under your store's own name and icon.",
   },
   {
     category: "General / About XYVOO",
@@ -75,14 +75,14 @@ export const XYVOO_FAQS: XyvooFaq[] = [
     question: "Can I customise how my system looks?",
     keywords: ["customise", "branding", "logo", "colours", "custom look", "white label", "design", "brand colours", "typography"],
     answer:
-      "Yes. Every XYVOO tenant can configure their system with their own logo, primary brand colour, and hotel or storefront identity. The entire interface - dashboard, emails, receipts, PWA install icon, and guest-facing outputs - reflects your brand. XYVOO is never visible to your users.",
+      "Yes. Every XYVOO tenant can configure their system with their own logo, primary brand colour, and hotel or storefront identity. The entire interface - dashboard, emails, receipts, storefront install icon, and guest-facing outputs - reflects your brand. (The hotel system's department apps use your hotel's logo as their icon, on a colour for each department.) XYVOO is never visible to your users.",
   },
   {
     category: "General / About XYVOO",
     question: "Does XYVOO have a mobile app?",
     keywords: ["mobile app", "app store", "google play", "apple store", "ios app", "android app", "download app"],
     answer:
-      "XYVOO is a Progressive Web App (PWA) - it does not live in the App Store or Google Play. Instead, your staff and customers install it directly from the browser onto their home screen. It works like a native app - fast, offline-capable, and fully branded - without the friction of app store downloads or update approvals.",
+      "XYVOO is a Progressive Web App (PWA) - it does not live in the App Store or Google Play. Instead, your staff and customers install it directly from the browser onto their home screen. It works like a native app without the friction of app store downloads or update approvals. In the hotel system every department gets its own app, and the housekeeping, maintenance, kitchen, stores and front-desk apps keep working through short signal drops (money and room assignment always need a connection).",
   },
   {
     category: "General / About XYVOO",

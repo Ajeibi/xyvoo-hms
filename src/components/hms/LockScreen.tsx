@@ -52,15 +52,26 @@ export default function LockScreen({ slug, locked, people, lockUserId, idleMinut
   useEffect(() => {
     if (locked || idleMinutes <= 0) return;
     const ms = idleMinutes * 60_000;
+    let lastActivity = Date.now();
     const reset = () => {
+      lastActivity = Date.now();
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(() => void lockNow(), ms);
     };
+    // An installed app left open for days is often frozen by the phone or computer, so its timer can lag or
+    // never fire. When the window comes back to the front, compare against the clock instead of the timer.
+    const onBack = () => {
+      if (document.visibilityState === "visible" && Date.now() - lastActivity >= ms) void lockNow();
+    };
     reset();
     for (const name of ACTIVITY_EVENTS) window.addEventListener(name, reset, { passive: true });
+    document.addEventListener("visibilitychange", onBack);
+    window.addEventListener("focus", onBack);
     return () => {
       if (timer.current) clearTimeout(timer.current);
       for (const name of ACTIVITY_EVENTS) window.removeEventListener(name, reset);
+      document.removeEventListener("visibilitychange", onBack);
+      window.removeEventListener("focus", onBack);
     };
   }, [locked, idleMinutes, lockNow]);
 

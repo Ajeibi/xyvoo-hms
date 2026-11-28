@@ -36,7 +36,7 @@ export const WHITE_LABELING: HmsExtraPage = {
     feature("dashboard", "01. Dashboard and staff screens", "Dashboard", "When your team signs in they see your hotel or store name, your logo and your brand colour. XYVOO operates in the background as the infrastructure."),
     feature("guest-pages", "02. Booking pages and storefront", "Guest pages", "Your booking website, storefront and checkout carry your identity from the first page a guest or customer opens."),
     feature("emails", "03. Emails and receipts", "Emails", "Confirmations, receipts, invoices and folios go out under your business name, not a generic template."),
-    feature("app", "04. Installable app", "App", "Staff add the system to their phone's home screen without an app store. The installed app shows your business name and icon."),
+    feature("app", "04. Installable app", "App", "Staff add the system to their phone's home screen without an app store. Storefronts install under your store's name and icon; in the hotel system each department app uses your hotel's logo as its icon, on a colour for that department."),
     feature("colour", "05. Brand colour", "Colour", "Pick your primary brand colour once and the whole interface picks it up."),
     feature("address", "06. Your web address", "Address", "Your system runs on your own subdomain today. Custom domains, such as app.yourhotel.com, are in development and need no data migration when they arrive."),
   ],

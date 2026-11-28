@@ -7,7 +7,7 @@ import { CircleAlert, Eye, EyeOff } from "lucide-react";
 import { supabaseAuthBrowser } from "@/lib/supabase/auth-browser";
 import { formatSignInError } from "@/lib/auth-errors";
 import { getHmsApp } from "@/lib/hms/pwa/apps";
-import { appIconPath } from "@/lib/hms/pwa/manifest";
+import { appIconPath, hotelIconPath } from "@/lib/hms/pwa/manifest";
 import { signInEmailFor } from "@/lib/hms/staff-identity";
 import { toastError, toastSuccess } from "@/lib/app-toast";
 import HotelAuthLayout from "@/features/hotel-register/components/HotelAuthLayout";
@@ -45,6 +45,12 @@ export default function LoginPage() {
       sessionStorage.setItem("xyvoo-hms-app", app.id);
     } catch {}
   }, []);
+
+  // The hotel's own logo when the page we came from names a hotel (/hms/{slug}/...); stock icon otherwise.
+  const brandIconSrc = (app: NonNullable<typeof brand>) => {
+    const slug = /^\/hms\/([a-z0-9-]+)\//i.exec(new URLSearchParams(window.location.search).get("from") ?? "")?.[1];
+    return slug ? hotelIconPath(slug, app, "icon-192") : appIconPath(app, "icon-192");
+  };
 
   const clearError = () => {
     if (error) setError("");
@@ -114,7 +120,7 @@ export default function LoginPage() {
         {brand ? (
           <div className="flex items-center gap-3" data-testid="app-brand">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={appIconPath(brand, "icon-192")} alt="" width={48} height={48} className="h-12 w-12 rounded-xl" />
+            <img src={brandIconSrc(brand)} alt="" width={48} height={48} className="h-12 w-12 rounded-xl" />
             <p className="text-sm font-bold uppercase tracking-wider" style={{ color: brand.themeColor }}>
               {brand.name}
             </p>
