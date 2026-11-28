@@ -9,7 +9,9 @@ import {
   computeExpectedCompletedIso,
   GUEST_REQUEST_DEPARTMENTS,
   GUEST_REQUEST_PRIORITIES,
+  isMaintenanceGuestRequest,
 } from "@/lib/hms/guest-services";
+import { sendGuestRequestToMaintenance } from "@/lib/hms/guest-request-work-orders";
 import { runQueueableAction } from "@/lib/hms/pwa/queueable";
 import { RC_MAX_ACTION_AGE_HOURS, rcMetaSchema, stayConflictMessage } from "@/lib/hms/reception-offline";
 
@@ -114,6 +116,14 @@ export async function POST(req: Request) {
           entityId: ctx.entityId,
           department: body.department,
         });
+        // MX-4: a repair goes to Maintenance as a work order. If that fails the request still stands.
+        const roomUnitId = (stay as { room_unit_id: string | null }).room_unit_id ?? null;
+        if (isMaintenanceGuestRequest({ department: body.department, serviceCategory: body.serviceCategory }) && roomUnitId) {
+          const meta = (auth.user.user_metadata ?? {}) as Record<string, unknown>;
+          const name = (typeof meta.full_name === "string" && meta.full_name) || auth.user.email || null;
+          const sent = await sendGuestRequestToMaintenance(auth.service, auth.tenant.id, ctx.entityId, { userId: auth.user.id, name });
+          if (sent.error) console.error("[frontdesk guest-requests POST] work order not raised", ctx.entityId, sent.error);
+        }
         return { ok: true, entityType: "guest_request", entityId: ctx.entityId };
       },
     });

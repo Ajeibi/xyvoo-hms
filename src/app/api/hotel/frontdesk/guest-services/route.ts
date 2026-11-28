@@ -7,11 +7,13 @@ import { getGuestServicesCapabilities } from "@/lib/hms/guest-services-rbac";
 import {
   appendGuestRequestEvent,
   computeExpectedCompletedIso,
+  isMaintenanceGuestRequest,
   listGuestRequestsForTenant,
   resolveReservationIdByCode,
   GUEST_REQUEST_DEPARTMENTS,
   GUEST_REQUEST_PRIORITIES,
 } from "@/lib/hms/guest-services";
+import { sendGuestRequestToMaintenance } from "@/lib/hms/guest-request-work-orders";
 
 const ListQuery = z.object({
   slug: z.string().min(1),
@@ -185,7 +187,17 @@ export async function POST(req: Request) {
       department: dept,
     });
 
-    return NextResponse.json({ ok: true, id: row.id });
+    // MX-4: a repair goes to Maintenance as a work order. If that fails the request still stands.
+    let workOrder: { woNumber: string | null; error: string | null } | null = null;
+    if (isMaintenanceGuestRequest({ department: dept, serviceCategory: body.serviceCategory }) && resRow.room_unit_id) {
+      const meta = (auth.user.user_metadata ?? {}) as Record<string, unknown>;
+      const name = (typeof meta.full_name === "string" && meta.full_name) || auth.user.email || null;
+      const sent = await sendGuestRequestToMaintenance(auth.service, auth.tenant.id, row.id as string, { userId: auth.user.id, name });
+      if (sent.error) console.error("[guest-services POST] work order not raised", row.id, sent.error);
+      workOrder = { woNumber: sent.woNumber, error: sent.error };
+    }
+
+    return NextResponse.json({ ok: true, id: row.id, workOrder });
   } catch (e) {
     if (e instanceof z.ZodError) {
       return NextResponse.json({ error: e.issues[0]?.message }, { status: 400 });

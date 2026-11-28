@@ -86,6 +86,33 @@ export async function PATCH(
     const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
     const fromStatus = existing.status as string;
 
+    if (body.status === "completed" && fromStatus !== "completed") {
+      // MX-4: a repair that became a work order is finished by Maintenance, not here: one clock.
+      const { data: link, error: linkErr } = await auth.service
+        .schema("hotel")
+        .from("guest_requests")
+        .select("work_order_id")
+        .eq("tenant_id", auth.tenant.id)
+        .eq("id", id)
+        .maybeSingle();
+      const workOrderId = !linkErr ? ((link as { work_order_id?: string | null } | null)?.work_order_id ?? null) : null;
+      if (workOrderId) {
+        const { data: wo } = await auth.service
+          .schema("hotel")
+          .from("maintenance_work_orders")
+          .select("wo_number,status")
+          .eq("tenant_id", auth.tenant.id)
+          .eq("id", workOrderId)
+          .maybeSingle();
+        if (wo && !["completed", "cancelled"].includes(wo.status as string)) {
+          return NextResponse.json(
+            { error: `Maintenance is still working on ${wo.wo_number as string}. This request closes when that order is completed.` },
+            { status: 409 },
+          );
+        }
+      }
+    }
+
     if (body.status != null) {
       if (!canTransitionStatus(fromStatus, body.status)) {
         return NextResponse.json(
