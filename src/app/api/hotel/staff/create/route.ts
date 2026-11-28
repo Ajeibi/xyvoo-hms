@@ -6,6 +6,8 @@ import { linkLoginToEmployee } from "@/lib/hms/hr-link";
 import { normalizeUsername, staffInternalEmail } from "@/lib/hms/staff-identity";
 import { loadDepartmentMerges } from "@/lib/hms/department-merges-store";
 import { DepartmentRoleSchema, requireStaffManager } from "../_lib";
+import { departmentLabel, outletIdFromKey } from "@/lib/hms/outlet-keys";
+import { loadOutlets, outletInfos } from "@/lib/hms/outlets";
 
 const CreateStaffSchema = z.object({
   slug: z.string().min(1),
@@ -29,6 +31,15 @@ export async function POST(req: Request) {
     if ("error" in manager) return NextResponse.json({ error: manager.error }, { status: manager.status });
 
     const isGm = parsed.department_role === "Admin / GM";
+    // A point of sale must be this hotel's and switched on: a paused one takes no new logins.
+    const outlets = outletInfos(await loadOutlets(manager.tenantId, manager.service));
+    const outletId = outletIdFromKey(parsed.department_role);
+    if (outletId) {
+      const outlet = outlets.find((o) => o.id === outletId);
+      if (!outlet) return NextResponse.json({ error: "Unknown point of sale." }, { status: 400 });
+      if (outlet.status !== "active") return NextResponse.json({ error: `${outlet.name} is paused. Switch it back on before adding logins.` }, { status: 409 });
+    }
+    const label = (d: string) => departmentLabel(d, outlets);
 
     // Who may create whom: an owner/admin makes HODs (and staff anywhere); a HOD makes staff in their own department only.
     if (parsed.level === "hod" && !manager.isAdmin) {
@@ -40,7 +51,7 @@ export async function POST(req: Request) {
     // A department another one handles has no logins of its own to add: they join the department that handles it.
     const handledBy = (await loadDepartmentMerges(manager.tenantId)).find((m) => m.absorbed === parsed.department_role);
     if (handledBy) {
-      return NextResponse.json({ error: `${parsed.department_role} is handled by ${handledBy.host}. Create this login under ${handledBy.host}.` }, { status: 400 });
+      return NextResponse.json({ error: `${label(parsed.department_role)} is handled by ${label(handledBy.host)}. Create this login under ${label(handledBy.host)}.` }, { status: 400 });
     }
     if (isGm && (parsed.level !== "hod" || !manager.isAdmin)) {
       return NextResponse.json({ error: "Only an owner or admin can create an Admin / GM login." }, { status: 403 });

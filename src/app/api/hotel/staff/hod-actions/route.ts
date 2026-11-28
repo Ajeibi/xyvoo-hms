@@ -5,12 +5,15 @@ import { isAdminLikeRole } from "@/lib/hms/department-access";
 import { HOD_ACTIONS, loadHodOverrides, resolveHodOnly } from "@/lib/hms/capabilities";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
 import { CREATABLE_DEPARTMENT_ROLES } from "@/lib/hms/role-sections";
+import { isOutletKey, outletIdFromKey } from "@/lib/hms/outlet-keys";
+import { loadOutlet } from "@/lib/hms/outlets";
 
 const DEPARTMENTS = CREATABLE_DEPARTMENT_ROLES.filter((r) => r !== "Admin / GM");
 
 const UpdateSchema = z.object({
   slug: z.string().min(1),
-  department_role: z.enum(DEPARTMENTS as [string, ...string[]]),
+  /** A built-in department or a point of sale (`outlet:<id>`, checked below to be this hotel's). */
+  department_role: z.string().refine((v) => DEPARTMENTS.includes(v) || isOutletKey(v), "Unknown department."),
   action_key: z.enum(HOD_ACTIONS as [string, ...string[]]),
   /** true: staff need a HOD for this action; false: the department's staff may do it themselves. */
   enabled: z.boolean(),
@@ -38,6 +41,10 @@ export async function PUT(req: Request) {
     const auth = await requireHotelApiMember(body.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
     if (!isAdminLikeRole(auth.role)) return NextResponse.json({ error: "Only an owner or admin can change this." }, { status: 403 });
+    const outletId = outletIdFromKey(body.department_role);
+    if (outletId && !(await loadOutlet(auth.tenant.id, outletId, auth.service))) {
+      return NextResponse.json({ error: "Unknown point of sale." }, { status: 400 });
+    }
 
     const { error } = await auth.service
       .schema("hotel")

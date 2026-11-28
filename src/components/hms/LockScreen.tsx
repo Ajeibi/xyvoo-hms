@@ -8,6 +8,8 @@ export type LockPerson = {
   userId: string;
   name: string;
   department: string;
+  /** A point of sale's own name, else the department. */
+  departmentName?: string;
   staffLevel: "hod" | "staff";
   hasPin: boolean;
   pinLocked: boolean;
@@ -188,7 +190,7 @@ function PersonPicker({ slug, people, dismissible, onClose }: { slug: string; pe
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium text-slate-900">{p.name}</span>
                     <span className="block text-xs text-slate-500">
-                      {[p.department, p.staffLevel === "hod" ? "Head" : null].filter(Boolean).join(" · ")}
+                      {[p.departmentName ?? p.department, p.staffLevel === "hod" ? "Head" : null].filter(Boolean).join(" · ")}
                       {!p.hasPin ? " · no PIN yet" : p.pinLocked ? " · PIN locked, ask the head" : ""}
                     </span>
                   </span>

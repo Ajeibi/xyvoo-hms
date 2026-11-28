@@ -1,3 +1,5 @@
+import { isOutletKey } from "@/lib/hms/outlet-keys";
+
 /**
  * Every alert type the HMS raises, grouped so each person can choose what they get
  * ("My alerts" works per group, not per type). A type not listed here falls into "other".
@@ -11,6 +13,7 @@ export const ALERT_GROUPS = [
   { key: "money", label: "Money", hint: "Payments, balances due, refunds and cash float" },
   { key: "stock", label: "Stock", hint: "Items at or below their reorder point" },
   { key: "purchasing", label: "Purchasing", hint: "Purchase orders, deliveries, budgets and supplier bills" },
+  { key: "outlets", label: "Points of sale", hint: "Low stock, shifts, counts and voids at a shop, cyber cafe or pool bar" },
   { key: "other", label: "Everything else", hint: "Alerts that don't fit another group" },
 ] as const;
 
@@ -97,6 +100,7 @@ const GROUP_PAGE: Record<AlertGroup, string> = {
   money: "accounts",
   stock: "inventory/stock",
   purchasing: "procurement",
+  outlets: "outlets",
   other: "notifications",
 };
 
@@ -139,6 +143,8 @@ const GROUP_APP: Record<AlertGroup, string> = {
   money: "accounts",
   stock: "stores",
   purchasing: "purchasing",
+  // Until the XYVOO OUTLET app exists (outlets plan, Phase 11).
+  outlets: "manager",
   other: "manager",
 };
 
@@ -167,13 +173,16 @@ const ROLE_GROUPS: Record<string, AlertGroup[]> = {
  * The groups this person sees, or null for all of them: the union of the groups of every department they hold
  * (their own plus any it absorbs). A department with no entry sees everything, so holding one makes it all.
  */
+const OUTLET_GROUPS: AlertGroup[] = ["outlets"];
+
 export function groupsForRole(membershipRole: string | null, departmentRoles: readonly string[]): AlertGroup[] | null {
   if (membershipRole === "owner") return null;
   if (membershipRole === "admin" && (departmentRoles.length === 0 || departmentRoles[0] === "Admin / GM" || departmentRoles[0] === "Owner")) return null;
   if (departmentRoles.length === 0) return null;
   const union = new Set<AlertGroup>();
   for (const d of departmentRoles) {
-    const groups = ROLE_GROUPS[d];
+    // A point of sale sees only its own group. Without this it would be "not listed" and see every group.
+    const groups = isOutletKey(d) ? OUTLET_GROUPS : ROLE_GROUPS[d];
     if (!groups) return null;
     for (const g of groups) union.add(g);
   }

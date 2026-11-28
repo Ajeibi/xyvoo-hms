@@ -1,6 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getDepartmentLoginsForTenant } from "@/lib/hms/department-logins";
 import { readHotelMembership } from "@/lib/hms/membership-role";
+import { loadOutlets } from "@/lib/hms/outlets";
+import { departmentLabel } from "@/lib/hms/outlet-keys";
 
 /*
  * Who can take the keys on a shared screen. The terminal is signed in as one login; the people who may
@@ -13,7 +15,10 @@ export const MAX_PIN_ATTEMPTS = 5;
 export type SwitchablePerson = {
   userId: string;
   name: string;
+  /** The department text (kept for the activity log). */
   department: string;
+  /** What to show: a point of sale's own name, else the department. */
+  departmentName: string;
   staffLevel: "hod" | "staff";
   hasPin: boolean;
   /** Locked after too many wrong PINs; their head of department clears it. */
@@ -25,9 +30,10 @@ export async function listSwitchablePeople(service: SupabaseClient, tenantId: st
   if (!session || session.status === "suspended") return [];
   const sessionIsAdmin = session.role === "owner" || session.role === "admin";
 
-  const [logins, { data: pins }] = await Promise.all([
+  const [logins, { data: pins }, outlets] = await Promise.all([
     getDepartmentLoginsForTenant(tenantId),
     service.schema("hotel").from("memberships").select("user_id, pin_hash, pin_locked_at").eq("tenant_id", tenantId),
+    loadOutlets(tenantId, service),
   ]);
   const pinByUser = new Map((pins ?? []).map((p) => [p.user_id as string, p as { pin_hash: string | null; pin_locked_at: string | null }]));
 
@@ -58,6 +64,7 @@ export async function listSwitchablePeople(service: SupabaseClient, tenantId: st
         userId: l.userId,
         name: l.fullName,
         department: l.departmentRole,
+        departmentName: departmentLabel(l.departmentRole, outlets),
         staffLevel: l.staffLevel,
         hasPin: Boolean(pin?.pin_hash),
         pinLocked: Boolean(pin?.pin_locked_at),

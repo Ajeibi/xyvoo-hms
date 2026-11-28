@@ -6,6 +6,8 @@ import { getDepartmentLoginsForTenant } from "@/lib/hms/department-logins";
 import { departmentMergesAvailable, loadDepartmentMerges, saveDepartmentMerges } from "@/lib/hms/department-merges-store";
 import { isMergeableDepartment, mergeWarnings, normalizeMerges } from "@/lib/hms/department-merges";
 import { recordAudit } from "@/lib/hms/audit";
+import { loadOutlets, outletInfos } from "@/lib/hms/outlets";
+import { outletIdFromKey } from "@/lib/hms/outlet-keys";
 
 /*
  * The hotel's department merges (host department also handles absorbed ones). Owner and admin only.
@@ -29,12 +31,13 @@ export async function GET(req: Request) {
   if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
   if (!isAdminLikeRole(auth.role)) return NextResponse.json({ error: "Only an owner or admin can view this." }, { status: 403 });
 
-  const [merges, available, logins] = await Promise.all([
+  const [merges, available, logins, outlets] = await Promise.all([
     loadDepartmentMerges(auth.tenant.id, auth.service),
     departmentMergesAvailable(auth.service),
     getDepartmentLoginsForTenant(auth.tenant.id, { includeSuspended: false }),
+    loadOutlets(auth.tenant.id, auth.service),
   ]);
-  return NextResponse.json({ merges, available, logins: logins.map((l) => ({ userId: l.userId, fullName: l.fullName, departmentRole: l.departmentRole, staffLevel: l.staffLevel })) });
+  return NextResponse.json({ merges, available, outlets: outletInfos(outlets), logins: logins.map((l) => ({ userId: l.userId, fullName: l.fullName, departmentRole: l.departmentRole, staffLevel: l.staffLevel })) });
 }
 
 export async function PUT(req: Request) {
@@ -45,6 +48,13 @@ export async function PUT(req: Request) {
     if (!isAdminLikeRole(auth.role)) return NextResponse.json({ error: "Only an owner or admin can change this." }, { status: 403 });
 
     const next = normalizeMerges(body.merges);
+    // A point of sale in a merge must be one of this hotel's.
+    const ownOutletIds = new Set((await loadOutlets(auth.tenant.id, auth.service)).map((o) => o.id));
+    const foreign = [...next.flatMap((m) => [m.host, m.absorbed]), ...body.moves.map((m) => m.toDepartment)].find((d) => {
+      const id = outletIdFromKey(d);
+      return id !== null && !ownOutletIds.has(id);
+    });
+    if (foreign) return NextResponse.json({ error: "Unknown point of sale." }, { status: 400 });
     const result = await saveDepartmentMerges(auth.service, auth.tenant.id, auth.user.id, next);
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
 

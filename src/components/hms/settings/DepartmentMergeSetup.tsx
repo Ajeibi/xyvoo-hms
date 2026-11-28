@@ -14,6 +14,7 @@ import {
   normalizeMerges,
   type DepartmentMerge,
 } from "@/lib/hms/department-merges";
+import { departmentLabel, outletKey, type OutletInfo } from "@/lib/hms/outlet-keys";
 
 type LoginRow = { userId: string; fullName: string; departmentRole: string; staffLevel: "hod" | "staff" };
 
@@ -26,11 +27,14 @@ export function DepartmentMergeSetup({
   initialMerges,
   available,
   logins,
+  outlets = [],
 }: {
   slug: string;
   initialMerges: DepartmentMerge[];
   available: boolean;
   logins: LoginRow[];
+  /** The hotel's points of sale; each can handle or be handled like a department. */
+  outlets?: OutletInfo[];
 }) {
   const [merges, setMerges] = useState<DepartmentMerge[]>(() => normalizeMerges(initialMerges));
   const [saved, setSaved] = useState<DepartmentMerge[]>(() => normalizeMerges(initialMerges));
@@ -40,8 +44,10 @@ export function DepartmentMergeSetup({
   // The inspector is offered only once the admin chooses to show it.
   const [showInspector, setShowInspector] = useState(() => merges.some((m) => m.absorbed === HOUSEKEEPING_INSPECTOR));
 
-  const absorbable = showInspector ? MERGEABLE_DEPARTMENTS : DEFAULT_ABSORBABLE_DEPARTMENTS;
-  const warnings = useMemo(() => mergeWarnings(merges), [merges]);
+  const outletKeys = outlets.map((o) => outletKey(o.id));
+  const label = (department: string) => departmentLabel(department, outlets);
+  const absorbable = [...(showInspector ? MERGEABLE_DEPARTMENTS : DEFAULT_ABSORBABLE_DEPARTMENTS), ...outletKeys];
+  const warnings = useMemo(() => mergeWarnings(merges, outlets), [merges, outlets]);
   const dirty = JSON.stringify(normalizeMerges(merges).map((m) => `${m.host}|${m.absorbed}`).sort()) !== JSON.stringify(saved.map((m) => `${m.host}|${m.absorbed}`).sort());
 
   const hostOf = (department: string) => merges.find((m) => m.absorbed === department)?.host ?? null;
@@ -107,14 +113,14 @@ export function DepartmentMergeSetup({
 
       <HmsCard title="Who also handles what" description="Tick the departments each one also handles. Handling is not chained: if A handles B and B handles C, A does not get C unless you tick it too.">
         <div className="divide-y divide-slate-100">
-          {MERGEABLE_DEPARTMENTS.filter((d) => d !== HOUSEKEEPING_INSPECTOR || showInspector || merges.some((m) => m.host === d)).map((host) => {
-            const effect = describeMergeEffect(host, merges);
+          {[...MERGEABLE_DEPARTMENTS.filter((d) => d !== HOUSEKEEPING_INSPECTOR || showInspector || merges.some((m) => m.host === d)), ...outletKeys].map((host) => {
+            const effect = describeMergeEffect(host, merges, outlets);
             const handledBy = hostOf(host);
             return (
               <div key={host} className="py-3">
                 <p className="text-sm font-semibold text-slate-900">
-                  {host}
-                  {handledBy ? <span className="ml-2 text-xs font-normal text-slate-500">(also handled by {handledBy})</span> : null}
+                  {label(host)}
+                  {handledBy ? <span className="ml-2 text-xs font-normal text-slate-500">(also handled by {label(handledBy)})</span> : null}
                 </p>
                 <p className="mb-2 text-xs text-slate-500">Also handles…</p>
                 <div className="flex flex-wrap gap-2">
@@ -125,7 +131,7 @@ export function DepartmentMergeSetup({
                       return (
                         <label key={d} className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-sm ${on ? "border-blue-300 bg-blue-50 text-blue-900" : "border-slate-200 bg-white text-slate-700"}`}>
                           <input type="checkbox" checked={on} onChange={() => toggle(host, d)} />
-                          {d}
+                          {label(d)}
                         </label>
                       );
                     })}
@@ -148,11 +154,11 @@ export function DepartmentMergeSetup({
             {affectedLogins.map((l) => (
               <li key={l.userId} className="flex items-center justify-between gap-3 py-2">
                 <span>
-                  {l.fullName} <span className="text-slate-500">· {l.departmentRole} · {l.staffLevel === "hod" ? "HOD" : "Staff"}</span>
+                  {l.fullName} <span className="text-slate-500">· {label(l.departmentRole)} · {l.staffLevel === "hod" ? "HOD" : "Staff"}</span>
                 </span>
                 <label className="inline-flex items-center gap-2 text-slate-700">
                   <input type="checkbox" checked={Boolean(moves[l.userId])} onChange={(e) => setMoves((m) => ({ ...m, [l.userId]: e.target.checked }))} />
-                  Move to {hostOf(l.departmentRole)}
+                  Move to {label(hostOf(l.departmentRole) ?? "")}
                 </label>
               </li>
             ))}

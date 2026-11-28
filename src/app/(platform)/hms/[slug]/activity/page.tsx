@@ -7,6 +7,8 @@ import { getHmsAccessContext } from "@/lib/hms/access";
 import { getHotelTenantBySlug } from "@/lib/hms/data";
 import { getDepartmentLoginsForTenant } from "@/lib/hms/department-logins";
 import { CREATABLE_DEPARTMENT_ROLES } from "@/lib/hms/role-sections";
+import { loadOutlets, outletInfos } from "@/lib/hms/outlets";
+import { departmentLabel, outletKey, type OutletInfo } from "@/lib/hms/outlet-keys";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "Activity" };
@@ -53,7 +55,9 @@ export default async function ActivityPage({
   let rows: Row[] = [];
   let actions: string[] = [];
   let people: { userId: string; fullName: string; departmentRole: string }[] = [];
+  let outlets: OutletInfo[] = [];
   if (tenant) {
+    outlets = outletInfos(await loadOutlets(tenant.id));
     const service = createServerSupabaseClient();
     const logins = await getDepartmentLoginsForTenant(tenant.id, { includeSuspended: true });
     people = logins.filter((l) => isAdmin || access.departmentRoles.includes(l.departmentRole));
@@ -116,9 +120,9 @@ export default async function ActivityPage({
               <span className="mb-1 block font-medium text-slate-700">Department</span>
               <select name="department" defaultValue={department} className={hmsInput}>
                 <option value="">All</option>
-                {CREATABLE_DEPARTMENT_ROLES.map((d) => (
+                {[...CREATABLE_DEPARTMENT_ROLES, ...outlets.map((o) => outletKey(o.id))].map((d) => (
                   <option key={d} value={d}>
-                    {d}
+                    {departmentLabel(d, outlets)}
                   </option>
                 ))}
               </select>
@@ -181,7 +185,7 @@ export default async function ActivityPage({
                           (r.after_state?._actor_name as string | undefined) ||
                           "—"}
                       </td>
-                      <td data-label="Department" className="px-4 py-2.5 text-slate-700">{r.department || "—"}</td>
+                      <td data-label="Department" className="px-4 py-2.5 text-slate-700">{r.department ? departmentLabel(r.department, outlets) : "—"}</td>
                       <td data-label="What" className="px-4 py-2.5 text-slate-900">
                         {label(r.action)}
                         <span className="ml-2 text-xs text-slate-500">{label(r.entity_type)}</span>

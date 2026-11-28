@@ -117,4 +117,5 @@ export const NAV_ICON_MEANING: Record<HmsNavIconKey, HmsMeaning> = {
   arrowLeftRight: "stock",
   clipboardCheck: "care",
   trash2: "attention",
+  store: "stock",
 };

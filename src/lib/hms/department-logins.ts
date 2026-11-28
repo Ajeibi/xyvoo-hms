@@ -1,3 +1,4 @@
+import { departmentLabel } from "@/lib/hms/outlet-keys";
 import { getHotelTenantBySlug } from "@/lib/hms/data";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { staffIdentifierFromEmail } from "@/lib/hms/staff-identity";
@@ -66,7 +67,7 @@ async function loadDepartmentLoginsForTenant(tenantId: string, includeSuspended:
       const status = row.status === "suspended" ? "suspended" : "active";
       if (status === "suspended" && !includeSuspended) return null;
 
-      const fullName = typeof meta.full_name === "string" && meta.full_name.trim() ? meta.full_name.trim() : departmentRole;
+      const fullName = typeof meta.full_name === "string" && meta.full_name.trim() ? meta.full_name.trim() : departmentLabel(departmentRole);
       const internal = staffIdentifierFromEmail(data.user.email);
       return {
         departmentRole,

@@ -4,6 +4,7 @@ import {
   type HmsNavItem,
   type HmsSectionKey,
 } from "@/lib/hms/department-access";
+import { departmentLabel, isOutletKey, type OutletLookup } from "@/lib/hms/outlet-keys";
 
 /*
  * Department merge: a small hotel lets one department (the HOST) also handle the work of others (the ABSORBED).
@@ -25,7 +26,8 @@ export const MERGEABLE_DEPARTMENTS: string[] = Object.keys(DEPARTMENT_ROLE_SCOPE
 /** Departments offered as absorbable by default. The inspector is kept apart so nobody passes their own cleaning. */
 export const DEFAULT_ABSORBABLE_DEPARTMENTS: string[] = MERGEABLE_DEPARTMENTS.filter((d) => d !== HOUSEKEEPING_INSPECTOR);
 
-export const isMergeableDepartment = (value: string) => MERGEABLE_DEPARTMENTS.includes(value);
+/** A built-in department, or a point of sale key (`outlet:<id>`; the server checks the outlet is this hotel's). */
+export const isMergeableDepartment = (value: string) => MERGEABLE_DEPARTMENTS.includes(value) || isOutletKey(value);
 
 /**
  * Cleans a list of merges: unknown departments, self-merges and duplicates are dropped. Pure, so the
@@ -73,9 +75,9 @@ export function departmentsHandling(department: string, merges: readonly Departm
 }
 
 /** The union of every effective department's own sections. */
-export function sectionsForDepartments(departments: readonly string[]): HmsSectionKey[] {
+export function sectionsForDepartments(departments: readonly string[], outlets?: OutletLookup): HmsSectionKey[] {
   const out = new Set<HmsSectionKey>();
-  for (const d of departments) for (const s of getDepartmentScopeDefinition(d)?.allowedSections ?? []) out.add(s);
+  for (const d of departments) for (const s of getDepartmentScopeDefinition(d, outlets)?.allowedSections ?? []) out.add(s);
   return [...out];
 }
 
@@ -84,8 +86,8 @@ export function sectionsForDepartments(departments: readonly string[]): HmsSecti
  * items they always had (no group). With more, each item carries its department's name as `group` and an item
  * that several departments share (Notifications) appears once, under the first.
  */
-export function navForDepartments(slug: string, departments: readonly string[]): HmsNavItem[] {
-  const defs = departments.map((d) => getDepartmentScopeDefinition(d)).filter((d) => d !== null);
+export function navForDepartments(slug: string, departments: readonly string[], outlets?: OutletLookup): HmsNavItem[] {
+  const defs = departments.map((d) => getDepartmentScopeDefinition(d, outlets)).filter((d) => d !== null);
   if (defs.length <= 1) return defs[0]?.navItems(slug) ?? [];
   const seenPaths = new Set<string>();
   const out: HmsNavItem[] = [];
@@ -127,31 +129,34 @@ const CASH_TAKERS = ["Cashier", "Front Desk", "F&B Staff"];
 export type MergeWarning = { host: string; message: string };
 
 /** Warnings that never block a save. One per problem per host, so the screen can show them next to the host's row. */
-export function mergeWarnings(merges: readonly DepartmentMerge[]): MergeWarning[] {
+export function mergeWarnings(merges: readonly DepartmentMerge[], outlets?: OutletLookup): MergeWarning[] {
   const out: MergeWarning[] = [];
   for (const host of new Set(merges.map((m) => m.host))) {
     const held = effectiveDepartments(host, merges);
-    if (held.includes("Accounts") && CASH_TAKERS.some((d) => held.includes(d))) {
+    const hostName = departmentLabel(host, outlets);
+    // A point of sale takes cash at its till like the built-in cash takers.
+    const takesCash = (d: string) => CASH_TAKERS.includes(d) || isOutletKey(d);
+    if (held.includes("Accounts") && held.some(takesCash)) {
       out.push({
         host,
-        message: `${host} staff could take cash and also accept a cash-up. The system still stops anyone accepting their own cash-up, but the same small team now both takes and checks the money.`,
+        message: `${hostName} staff could take cash and also accept a cash-up. The system still stops anyone accepting their own cash-up, but the same small team now both takes and checks the money.`,
       });
     }
     if (held.includes("Housekeeping") && held.includes(HOUSEKEEPING_INSPECTOR)) {
       out.push({
         host,
-        message: `${host} staff would both clean and inspect rooms. The system will not let someone pass a room they cleaned themselves, so another person must always inspect.`,
+        message: `${hostName} staff would both clean and inspect rooms. The system will not let someone pass a room they cleaned themselves, so another person must always inspect.`,
       });
     }
-    const cashHolders = CASH_TAKERS.filter((d) => held.includes(d));
+    const cashHolders = held.filter(takesCash);
     if (cashHolders.length > 1) {
-      out.push({ host, message: `${host} staff hold ${cashHolders.join(", ")} together: they get one cash float per shift; payments stay tagged by where they came from.` });
+      out.push({ host, message: `${hostName} staff hold ${cashHolders.map((d) => departmentLabel(d, outlets)).join(", ")} together: they get one cash float per shift; payments stay tagged by where they came from.` });
     }
   }
   return out;
 }
 
-function sectionLabels(department: string): string[] {
+function sectionLabels(department: string, outlets?: OutletLookup): string[] {
   switch (department) {
     case "Housekeeping":
       return ["Housekeeping tasks", "history", "lost & found", "guest requests"];
@@ -176,14 +181,14 @@ function sectionLabels(department: string): string[] {
     case "Front Desk":
       return ["arrivals, reservations and check-out"];
     default:
-      return [department];
+      return isOutletKey(department) ? [`the ${departmentLabel(department, outlets)} till, stock and reports`] : [department];
   }
 }
 
 /** "Front Desk staff will also see: Housekeeping tasks, Cashier shifts…" for one host, or null when it absorbs nothing. */
-export function describeMergeEffect(host: string, merges: readonly DepartmentMerge[]): string | null {
+export function describeMergeEffect(host: string, merges: readonly DepartmentMerge[], outlets?: OutletLookup): string | null {
   const absorbed = effectiveDepartments(host, merges).slice(1);
   if (absorbed.length === 0) return null;
-  const items = absorbed.flatMap(sectionLabels);
-  return `${host} staff will also see: ${items.join(", ")}.`;
+  const items = absorbed.flatMap((d) => sectionLabels(d, outlets));
+  return `${departmentLabel(host, outlets)} staff will also see: ${items.join(", ")}.`;
 }

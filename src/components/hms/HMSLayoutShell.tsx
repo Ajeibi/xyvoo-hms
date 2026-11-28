@@ -25,6 +25,7 @@ import {
   Menu,
   Moon,
   Package,
+  Store,
   Search,
   Settings,
   Soup,
@@ -114,6 +115,7 @@ const ICON_MAP: Record<HmsNavIconKey, React.ComponentType<{ className?: string }
   arrowLeftRight: ArrowLeftRight,
   clipboardCheck: ClipboardCheck,
   trash2: Trash2,
+  store: Store,
 };
 
 export default function HMSLayoutShell({

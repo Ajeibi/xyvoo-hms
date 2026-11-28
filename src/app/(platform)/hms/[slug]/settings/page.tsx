@@ -38,6 +38,7 @@ import { SettingsDepartmentPointer } from "@/components/hms/settings/SettingsDep
 import { getHotelRoleAccess } from "@/lib/hms/access";
 import { listGuestServiceCategories } from "@/lib/hms/guest-service-categories";
 import { getDepartmentLoginsBySlug } from "@/lib/hms/department-logins";
+import { loadOutlets, outletInfos } from "@/lib/hms/outlets";
 import { loadDepartmentMerges } from "@/lib/hms/department-merges-store";
 import { getHotelTenantBySlug, getRoomUnitCountForTenant, getTenantRoomCount } from "@/lib/hms/data";
 import { normalizeFloorPlan } from "@/lib/hms/floor-plan";
@@ -119,6 +120,9 @@ export default async function SettingsPage({ params }: { params: Promise<{ slug:
       idleLock.minutes = Number(data.idle_lock_minutes) || 5;
     }
   }
+
+  // The hotel's points of sale: their logins are created here like any department's.
+  const outlets = tenant && access.isOwnerOrAdmin ? outletInfos(await loadOutlets(tenant.id)) : [];
 
   const hodOverrides = tenant && access.isOwnerOrAdmin ? await loadHodOverrides(createServerSupabaseClient(), tenant.id) : [];
   const hodOnlyByDepartment = CREATABLE_DEPARTMENT_ROLES.filter((r) => r !== "Admin / GM").map((department) => ({
@@ -337,11 +341,15 @@ export default async function SettingsPage({ params }: { params: Promise<{ slug:
               initialDepartmentLogins={departmentLogins}
               hrEmployees={hrEmployees}
               handledBy={handledBy}
+              outlets={outlets}
               isAdmin
             />
-            <div className="mt-3">
+            <div className="mt-3 flex flex-wrap gap-2">
               <Link href={`/hms/${slug}/settings/departments`} className={hmsButton.secondary}>
                 Department merge: let one department also handle others
+              </Link>
+              <Link href={`/hms/${slug}/settings/outlets`} className={hmsButton.secondary}>
+                Points of sale: shops, cyber cafe, pool bar
               </Link>
             </div>
             <ApprovalPinCard slug={slug} />

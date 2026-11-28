@@ -5,6 +5,7 @@ import { Copy, KeyRound, ShieldCheck, UserPlus, UserX, UserCheck } from "lucide-
 import { HmsAlert, HmsCard, HmsField, HmsPill, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { CREATABLE_DEPARTMENT_ROLES } from "@/lib/hms/role-sections";
 import type { DepartmentLoginSummary } from "@/lib/hms/department-logins";
+import { departmentLabel, outletKey, type OutletInfo } from "@/lib/hms/outlet-keys";
 import { toastError, toastSuccess } from "@/lib/app-toast";
 import { SettingsSectionInfo } from "@/components/hms/settings/SettingsSectionInfo";
 import { Button } from "@/components/ui/button";
@@ -38,6 +39,7 @@ export default function DepartmentAccessSetup({
   hrEmployees = [],
   handledBy = {},
   managedDepartments,
+  outlets = [],
 }: {
   slug: string;
   initialDepartmentLogins: DepartmentLoginSummary[];
@@ -49,8 +51,11 @@ export default function DepartmentAccessSetup({
   handledBy?: Record<string, string>;
   /** For a head of department: their own department plus any it handles, whose staff they manage. */
   managedDepartments?: string[];
+  /** The hotel's points of sale: an admin can create their logins too (paused ones are not offered). */
+  outlets?: OutletInfo[];
 }) {
-  const departments = CREATABLE_DEPARTMENT_ROLES;
+  const departments = [...CREATABLE_DEPARTMENT_ROLES, ...outlets.filter((o) => o.status === "active").map((o) => outletKey(o.id))];
+  const label = (d: string) => departmentLabel(d, outlets);
   const [logins, setLogins] = useState(initialDepartmentLogins);
 
   const [fullName, setFullName] = useState("");
@@ -197,7 +202,7 @@ export default function DepartmentAccessSetup({
           <div className="divide-y divide-slate-200">
             {grouped.map(([dept, members]) => (
               <div key={dept} className="px-3 py-3 sm:px-6">
-                {isAdmin ? <h3 className="mb-2 text-sm font-semibold text-slate-900">{dept}</h3> : null}
+                {isAdmin ? <h3 className="mb-2 text-sm font-semibold text-slate-900">{label(dept)}</h3> : null}
                 <ul className="space-y-2">
                   {members.map((m) => {
                     const suspended = m.status === "suspended";
@@ -291,7 +296,7 @@ export default function DepartmentAccessSetup({
                   >
                     {departments.map((d) => (
                       <option key={d} value={d} disabled={Boolean(handledBy[d])}>
-                        {handledBy[d] ? `${d} (Handled by ${handledBy[d]})` : d}
+                        {handledBy[d] ? `${label(d)} (Handled by ${label(handledBy[d])})` : label(d)}
                       </option>
                     ))}
                   </select>

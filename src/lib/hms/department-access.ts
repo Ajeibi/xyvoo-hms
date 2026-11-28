@@ -1,3 +1,5 @@
+import { OUTLET_PAGES, outletForDepartment, outletHomePath, outletIdFromKey, type OutletInfo, type OutletLookup } from "@/lib/hms/outlet-keys";
+
 export type HmsSectionKey =
   | "dashboard"
   | "reports"
@@ -77,7 +79,11 @@ export type HmsSectionKey =
   | "revenue-settings"
   | "team"
   | "activity"
-  | "my-work";
+  | "my-work"
+  /** Points of sale the hotel creates: the admin list, and an outlet's own pages. The section alone is not
+   * enough for an outlet page: it must also check the person holds that outlet (requireOutletAccess). */
+  | "outlets"
+  | "outlet";
 
 /**
  * Every Cashier screen is gated by these section keys, never by the role's name, so another department
@@ -116,7 +122,8 @@ export type HmsNavIconKey =
   | "truck"
   | "arrowLeftRight"
   | "clipboardCheck"
-  | "trash2";
+  | "trash2"
+  | "store";
 
 export type HmsNavItem = {
   key: string;
@@ -218,6 +225,8 @@ const ADMIN_SECTIONS: HmsSectionKey[] = [
   "revenue-settings",
   "team",
   "activity",
+  "outlets",
+  "outlet",
 ];
 
 export const DEPARTMENT_ROLE_SCOPES: Record<string, DepartmentScopeDefinition> = {
@@ -652,6 +661,12 @@ export function getAdminNavItems(slug: string): HmsNavItem[] {
       path: `/hms/${slug}/revenue`,
     },
     {
+      key: "outlets",
+      icon: "store",
+      label: "Points of sale",
+      path: `/hms/${slug}/outlets`,
+    },
+    {
       key: "activity",
       icon: "clipboardCheck",
       label: "Activity",
@@ -689,8 +704,33 @@ export function hasFullHotelAccess(
   );
 }
 
-export function getDepartmentScopeDefinition(departmentRole: string | null) {
+/**
+ * The generic scope of a point of sale the hotel created (department text `outlet:<id>`). Paths come from the id
+ * alone, so this stays pure; with the outlet's row (`info`) the label is its name and the menu shows only the
+ * pages its template has. Without it (pure callers such as the merge screen) the label is "Point of sale".
+ */
+function outletScopeDefinition(departmentRole: string, outletId: string, info: OutletInfo | null): DepartmentScopeDefinition {
+  const home = (slug: string) => outletHomePath(slug, outletId);
+  const pages = OUTLET_PAGES.filter((p) => !info || p.templates.includes(info.template));
+  return {
+    departmentRole,
+    roleLabel: info?.name ?? "Point of sale",
+    homeSection: "outlet",
+    settingsSection: "outlet",
+    homePath: home,
+    settingsPath: home,
+    navItems: (slug) => [
+      { key: `outlet-${outletId}`, icon: "store", label: "Overview", path: home(slug) },
+      ...pages.map((p) => ({ key: `outlet-${outletId}-${p.section}`, icon: "store" as const, label: p.label, path: `${home(slug)}/${p.section}` })),
+    ],
+    allowedSections: ["outlet", "notifications"],
+  };
+}
+
+export function getDepartmentScopeDefinition(departmentRole: string | null, outlets?: OutletLookup) {
   if (!departmentRole) return null;
+  const outletId = outletIdFromKey(departmentRole);
+  if (outletId) return outletScopeDefinition(departmentRole, outletId, outletForDepartment(departmentRole, outlets));
   return DEPARTMENT_ROLE_SCOPES[departmentRole] ?? null;
 }
 

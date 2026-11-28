@@ -8,6 +8,7 @@ import { getHotelTenantBySlug } from "@/lib/hms/data";
 import { getDepartmentLoginsForTenant } from "@/lib/hms/department-logins";
 import { departmentMergesAvailable, loadDepartmentMerges } from "@/lib/hms/department-merges-store";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { loadOutlets, outletInfos } from "@/lib/hms/outlets";
 
 export const metadata: Metadata = { title: "Departments" };
 
@@ -17,13 +18,14 @@ export default async function DepartmentsSettingsPage({ params }: { params: Prom
   const access = await getHmsAccessContext(slug);
   if (access.userId && !access.isOwnerOrAdmin) redirect(access.homePath);
   const tenant = await getHotelTenantBySlug(slug);
-  const [merges, available, logins] = tenant
+  const [merges, available, logins, outlets] = tenant
     ? await Promise.all([
         loadDepartmentMerges(tenant.id, createServerSupabaseClient()),
         departmentMergesAvailable(createServerSupabaseClient()),
         getDepartmentLoginsForTenant(tenant.id, { includeSuspended: false }),
+        loadOutlets(tenant.id),
       ])
-    : [[], true, []];
+    : [[], true, [], []];
 
   return (
     <HMSLayout slug={slug} requiredSection="settings">
@@ -37,6 +39,7 @@ export default async function DepartmentsSettingsPage({ params }: { params: Prom
           slug={slug}
           initialMerges={merges}
           available={available}
+          outlets={outletInfos(outlets)}
           logins={logins.map((l) => ({ userId: l.userId, fullName: l.fullName, departmentRole: l.departmentRole, staffLevel: l.staffLevel }))}
         />
       </HmsPage>

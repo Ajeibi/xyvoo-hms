@@ -15,6 +15,8 @@ import {
   type HmsNavItem,
   type HmsSectionKey,
 } from "@/lib/hms/department-access";
+import { loadOutlets, outletInfos } from "@/lib/hms/outlets";
+import { isOutletKey, outletIdFromKey, type OutletInfo } from "@/lib/hms/outlet-keys";
 
 export type HmsAccessContext = {
   userId: string | null;
@@ -45,6 +47,8 @@ export type HmsAccessContext = {
   hasPin?: boolean;
   /** A XYVOO staff member is in this hotel as support until this time (ISO). */
   supportUntil?: string | null;
+  /** The points of sale among departmentRoles (name, template, status), for labels and the outlet pages. */
+  outlets?: OutletInfo[];
 };
 
 export async function getHotelRoleAccess(slug: string) {
@@ -145,7 +149,17 @@ export const getHmsAccessContext = cache(async (slug: string): Promise<HmsAccess
   const isOwnerOrAdmin = isAdminLikeRole(role);
   const canAccessAllDepartments = hasFullHotelAccess(role, departmentRole);
   // Computed here on the server from the membership and the hotel's setting, never from the request.
-  const departmentRoles = canAccessAllDepartments ? [] : effectiveDepartments(departmentRole, await loadDepartmentMerges(tenant.id));
+  const mergedRoles = canAccessAllDepartments ? [] : effectiveDepartments(departmentRole, await loadDepartmentMerges(tenant.id));
+  // Points of sale among them: a staff login loses a paused one (its HOD keeps it, read only), and one that no
+  // longer exists is dropped for everyone.
+  const outletRows = mergedRoles.some(isOutletKey) ? outletInfos(await loadOutlets(tenant.id)) : [];
+  const usableOutlet = (d: string) => {
+    if (!isOutletKey(d)) return true;
+    const row = outletRows.find((o) => o.id === outletIdFromKey(d));
+    return Boolean(row) && (row!.status === "active" || standing.staffLevel === "hod");
+  };
+  const departmentRoles = mergedRoles.filter(usableOutlet);
+  const heldOutlets = outletRows.filter((o) => departmentRoles.some((d) => outletIdFromKey(d) === o.id));
   const hotelDisplayName = tenant.display_name?.trim() || tenant.name?.trim() || slug;
   const currentUserName =
     profile?.contact_name?.trim() || (effective.switched ? effective.name : fullNameFromMetadata) || (effective.switched ? null : user.email) || hotelDisplayName;
@@ -170,11 +184,12 @@ export const getHmsAccessContext = cache(async (slug: string): Promise<HmsAccess
     };
   }
 
-  const departmentScope = getDepartmentScopeDefinition(departmentRole);
+  // A staff login of a paused (or removed) point of sale falls through to the notifications-only result below.
+  const departmentScope = departmentRole && usableOutlet(departmentRole) ? getDepartmentScopeDefinition(departmentRole, outletRows) : null;
 
   if (departmentScope) {
     // A person's own department plus whatever it absorbs; the menu and the allowed sections cover all of them.
-    const sections = sectionsForDepartments(departmentRoles);
+    const sections = sectionsForDepartments(departmentRoles, outletRows);
     return {
       userId: actingId,
       role,
@@ -184,6 +199,7 @@ export const getHmsAccessContext = cache(async (slug: string): Promise<HmsAccess
       canAccessAllDepartments,
       ...standing,
       roleLabel: departmentScope.roleLabel,
+      outlets: heldOutlets,
       currentUserName,
       hotelDisplayName,
       logoUrl: tenant.logo_url || null,
@@ -191,7 +207,7 @@ export const getHmsAccessContext = cache(async (slug: string): Promise<HmsAccess
       settingsPath: departmentScope.settingsPath(slug),
       // A head of department also manages their own team's logins.
       navItems: [
-        ...navForDepartments(slug, departmentRoles),
+        ...navForDepartments(slug, departmentRoles, outletRows),
         ...[
           { key: "my-work", icon: "clipboardCheck" as const, label: "My work", path: `/hms/${slug}/my-work` },
           ...(standing.staffLevel === "hod"
@@ -217,7 +233,7 @@ export const getHmsAccessContext = cache(async (slug: string): Promise<HmsAccess
     isOwnerOrAdmin,
     canAccessAllDepartments,
     ...standing,
-    roleLabel: "Department User",
+    roleLabel: isOutletKey(departmentRole) ? "Point of sale (paused)" : "Department User",
     currentUserName,
     hotelDisplayName,
     logoUrl: tenant.logo_url || null,

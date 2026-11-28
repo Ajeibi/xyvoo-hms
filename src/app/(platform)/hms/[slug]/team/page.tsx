@@ -80,7 +80,7 @@ export default async function TeamPage({ params }: { params: Promise<{ slug: str
             </div>
           </HmsCard>
         ) : null}
-        <DepartmentAccessSetup slug={slug} initialDepartmentLogins={logins} isAdmin={false} department={access.departmentRole} managedDepartments={access.departmentRoles} hrEmployees={hrEmployees} />
+        <DepartmentAccessSetup slug={slug} initialDepartmentLogins={logins} isAdmin={false} department={access.departmentRole} managedDepartments={access.departmentRoles} hrEmployees={hrEmployees} outlets={access.outlets ?? []} />
       </HmsPage>
     </HMSLayout>
   );

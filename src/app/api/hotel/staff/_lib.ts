@@ -4,8 +4,12 @@ import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { isAdminLikeRole } from "@/lib/hms/department-access";
 import { CREATABLE_DEPARTMENT_ROLES } from "@/lib/hms/role-sections";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { isOutletKey } from "@/lib/hms/outlet-keys";
 
-export const DepartmentRoleSchema = z.enum(CREATABLE_DEPARTMENT_ROLES as [string, ...string[]]);
+/** A built-in department, or a point of sale key `outlet:<id>` (the route then checks the outlet is this hotel's and active). */
+export const DepartmentRoleSchema = z
+  .string()
+  .refine((v) => CREATABLE_DEPARTMENT_ROLES.includes(v) || isOutletKey(v), "Unknown department.");
 
 export type StaffManager = {
   userId: string;
