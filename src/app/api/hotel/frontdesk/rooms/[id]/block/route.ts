@@ -6,7 +6,7 @@ import { getRoomsCapabilities } from "@/lib/hms/rooms-rbac";
 import { setRoomStatus } from "@/lib/hms/room-status";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createWorkOrder, type Actor } from "@/lib/hms/maintenance-orders";
-import { adoptBlock } from "@/lib/hms/maintenance-rooms";
+import { adoptBlock, detachBlockFromOrders } from "@/lib/hms/maintenance-rooms";
 
 const PostSchema = z.object({
   slug: z.string().min(1),
@@ -229,6 +229,11 @@ export async function PATCH(
         entityId: id,
         after: { blockId: body.blockId },
       });
+
+      // A work order holding this block lets go of it but stays open: the repair may not be done.
+      const meta = (auth.user.user_metadata ?? {}) as Record<string, unknown>;
+      const name = (typeof meta.full_name === "string" && meta.full_name) || auth.user.email || null;
+      await detachBlockFromOrders(auth.service, auth.tenant.id, body.blockId, { userId: auth.user.id, name });
     }
 
     return NextResponse.json({ ok: true });

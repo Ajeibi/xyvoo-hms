@@ -207,6 +207,44 @@ export async function listBlockedRoomsWithoutOrder(service: SupabaseClient, tena
     .sort((a, b) => a.roomCode.localeCompare(b.roomCode, undefined, { numeric: true }));
 }
 
+/**
+ * The front desk lifted a block that one or more work orders hold. Each order lets go of the
+ * block (so the dashboard stops counting the room as out of order) but keeps
+ * took_room_out_of_order, and stays open: the room is back in use, the repair may not be done.
+ */
+export async function detachBlockFromOrders(
+  service: SupabaseClient,
+  tenantId: string,
+  blockId: string,
+  actor: Actor,
+): Promise<{ detached: number }> {
+  const { data: orders } = await service
+    .schema("hotel")
+    .from("maintenance_work_orders")
+    .select("id, wo_number, room_unit_id")
+    .eq("tenant_id", tenantId)
+    .eq("room_block_id", blockId);
+  const list = (orders ?? []) as any[];
+  for (const wo of list) {
+    await service
+      .schema("hotel")
+      .from("maintenance_work_orders")
+      .update({ room_block_id: null, updated_at: new Date().toISOString() })
+      .eq("tenant_id", tenantId)
+      .eq("id", wo.id);
+    await logEvent(service, tenantId, wo.id as string, "Room released by the front desk", actor);
+    await writeAuditLog({
+      tenantId,
+      actorUserId: actor.userId,
+      action: "work_order_room_released",
+      entityType: "maintenance_work_order",
+      entityId: wo.id as string,
+      after: { blockId, workOrder: wo.wo_number, roomUnitId: wo.room_unit_id, by: "front_desk" },
+    });
+  }
+  return { detached: list.length };
+}
+
 /** Attaches an existing front desk block to a work order, so completing the order lifts it. */
 export async function adoptBlock(
   service: SupabaseClient,

@@ -352,8 +352,35 @@ export function WorkOrderDetailClient({
         <HmsCard id="wo-room" title={`Room ${wo.roomCode ?? ""}`} description="Taking the room out of order blocks it from sale until the job is done.">
           <p className="text-sm text-slate-700">
             Room status: <strong>{roomStatus ? roomStatus.replace(/_/g, " ") : "unknown"}</strong>.{" "}
-            {wo.roomBlockId ? "This order is holding the room out of order." : "The room is not blocked by this order."}
+            {wo.roomBlockId
+              ? "This order is holding the room out of order."
+              : open && wo.tookRoomOutOfOrder
+                ? null
+                : "The room is not blocked by this order."}
           </p>
+          {open && wo.tookRoomOutOfOrder && !wo.roomBlockId ? (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+              <span>Room back in use; the order is still open.</span>
+              {canManage ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  className={hmsButton.small}
+                  onClick={() => {
+                    setMode("finish");
+                    // The finish form lives in the order card above; bring it into view once it renders.
+                    setTimeout(() => {
+                      const notesBox = document.getElementById("d-notes");
+                      notesBox?.scrollIntoView({ behavior: "smooth", block: "center" });
+                      notesBox?.focus({ preventScroll: true });
+                    }, 0);
+                  }}
+                >
+                  Mark done
+                </button>
+              ) : null}
+            </div>
+          ) : null}
           {canManage && open ? (
             <div className="mt-3 space-y-3">
               {wo.roomBlockId ? (
