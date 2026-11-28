@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
+import { requireHotelApiSection, SETTINGS_DENIED, SETTINGS_SECTIONS } from "@/lib/hms/hotel-api-auth";
 import { deleteGuestServiceCategory, updateGuestServiceCategory } from "@/lib/hms/guest-service-categories";
 
 const PatchSchema = z.object({
@@ -14,7 +14,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   try {
     const { id } = await params;
     const body = PatchSchema.parse(await req.json());
-    const auth = await requireHotelApiMember(body.slug);
+    const auth = await requireHotelApiSection(body.slug, SETTINGS_SECTIONS, SETTINGS_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const result = await updateGuestServiceCategory(auth.service, {
@@ -42,7 +42,7 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
     const { id } = await params;
     const url = new URL(req.url);
     const body = DeleteSchema.parse({ slug: url.searchParams.get("slug") });
-    const auth = await requireHotelApiMember(body.slug);
+    const auth = await requireHotelApiSection(body.slug, SETTINGS_SECTIONS, SETTINGS_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const result = await deleteGuestServiceCategory(auth.service, { tenantId: auth.tenant.id, id });

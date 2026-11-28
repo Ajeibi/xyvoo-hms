@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
+import { requireHotelApiSection, FRONT_DESK_ACTION_DENIED } from "@/lib/hms/hotel-api-auth";
+import { FRONT_DESK_GUEST_SECTIONS } from "@/lib/hms/department-access";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
 import { getGuestServicesCapabilities } from "@/lib/hms/guest-services-rbac";
 import { appendGuestRequestEvent } from "@/lib/hms/guest-services";
@@ -21,7 +22,7 @@ export async function POST(
   try {
     const { id } = await params;
     const body = PostBody.parse(await req.json());
-    const auth = await requireHotelApiMember(body.slug);
+    const auth = await requireHotelApiSection(body.slug, FRONT_DESK_GUEST_SECTIONS, FRONT_DESK_ACTION_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const caps = getGuestServicesCapabilities({ membershipRole: auth.role, departmentRoles: auth.departmentRoles });

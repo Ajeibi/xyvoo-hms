@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
+import { requireHotelApiSection, FRONT_DESK_ACTION_DENIED } from "@/lib/hms/hotel-api-auth";
+import { ROOM_BOARD_SECTIONS } from "@/lib/hms/department-access";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
 import { runQueueableAction } from "@/lib/hms/pwa/queueable";
 import { RC_MAX_ACTION_AGE_HOURS, rcMetaSchema } from "@/lib/hms/reception-offline";
@@ -23,7 +24,7 @@ export async function POST(
   try {
     const { id } = await params;
     const body = PostSchema.parse(await req.json());
-    const auth = await requireHotelApiMember(body.slug);
+    const auth = await requireHotelApiSection(body.slug, ROOM_BOARD_SECTIONS, FRONT_DESK_ACTION_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     // Queueable (Reception offline): clientRef, duplicate-safe (the note's id comes from the ref), refused when
@@ -84,7 +85,7 @@ export async function PATCH(
   try {
     const { id } = await params;
     const body = PatchSchema.parse(await req.json());
-    const auth = await requireHotelApiMember(body.slug);
+    const auth = await requireHotelApiSection(body.slug, ROOM_BOARD_SECTIONS, FRONT_DESK_ACTION_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const { error } = await auth.service

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
+import { requireHotelApiSection, GUEST_DETAILS_DENIED } from "@/lib/hms/hotel-api-auth";
+import { FRONT_DESK_GUEST_SECTIONS } from "@/lib/hms/department-access";
 import { resolveArrivalsDateRange, type ArrivalsDatePreset } from "@/lib/hms/arrivals-workbench";
 
 const QuerySchema = z.object({
@@ -20,7 +21,7 @@ export async function GET(req: Request) {
       end: url.searchParams.get("end") ?? undefined,
     });
 
-    const auth = await requireHotelApiMember(query.slug);
+    const auth = await requireHotelApiSection(query.slug, FRONT_DESK_GUEST_SECTIONS, GUEST_DETAILS_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const { startIso, endIso } = resolveArrivalsDateRange(

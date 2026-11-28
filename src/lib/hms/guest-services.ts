@@ -84,6 +84,10 @@ export type GuestRequestRow = {
   guestPhone: string | null;
   roomCode: string | null;
   reservationStatus: string | null;
+  /** The Maintenance work order this repair request became (MX-4), if any. */
+  workOrderId: string | null;
+  workOrderNumber: string | null;
+  workOrderStatus: string | null;
 };
 
 export type GuestServicesSummary = {
@@ -144,6 +148,72 @@ export function computeExpectedCompletedIso(createdAtIso: string, department: st
 
 export function isTerminalStatus(status: string): boolean {
   return status === "completed" || status === "cancelled";
+}
+
+/** A repair: Maintenance does it as a work order, so the order's clock is the request's clock (MX-4).
+ * The Front Desk form fills the category with free text, so the team picked counts as much as the category. */
+export function isMaintenanceGuestRequest(r: { department?: string | null; serviceCategory?: string | null }): boolean {
+  return r.department === "maintenance" || r.serviceCategory === "maintenance";
+}
+
+/**
+ * Closes a guest request with the same side effects as the Front Desk marking it completed:
+ * the status line in its history, the "completed" notification and the audit line.
+ * Used when the Maintenance order it became is completed, so it skips the step-by-step status
+ * rules (an order can be finished while the request still reads "assigned").
+ */
+export async function completeGuestRequest(
+  service: SupabaseClient,
+  params: { tenantId: string; requestId: string; actorUserId: string | null; via?: string; resolution?: string | null },
+): Promise<{ error: string | null; completed: boolean }> {
+  const { data: existing } = await service
+    .schema("hotel")
+    .from("guest_requests")
+    .select("id,status,request_type")
+    .eq("tenant_id", params.tenantId)
+    .eq("id", params.requestId)
+    .maybeSingle();
+  if (!existing) return { error: "Guest request not found.", completed: false };
+  const fromStatus = existing.status as string;
+  if (isTerminalStatus(fromStatus)) return { error: null, completed: false };
+
+  const nowIso = new Date().toISOString();
+  const updates = { status: "completed", completed_at: nowIso, updated_at: nowIso };
+  const { error } = await service
+    .schema("hotel")
+    .from("guest_requests")
+    .update(updates)
+    .eq("tenant_id", params.tenantId)
+    .eq("id", params.requestId);
+  if (error) return { error: error.message, completed: false };
+
+  await appendGuestRequestEvent(service, {
+    tenantId: params.tenantId,
+    guestRequestId: params.requestId,
+    action: "status_changed",
+    payload: { from: fromStatus, to: "completed", ...(params.via ? { via: params.via } : {}), ...(params.resolution ? { resolution: params.resolution } : {}) },
+    actorUserId: params.actorUserId,
+  });
+  // Imported here, not at the top: front-desk-ops pulls in the server Supabase client.
+  const { emitNotification, writeAuditLog } = await import("@/lib/hms/front-desk-ops");
+  await emitNotification({
+    tenantId: params.tenantId,
+    type: "guest_service_completed",
+    title: "Guest service completed",
+    body: params.via ? `${existing.request_type as string} (fixed by Maintenance, ${params.via})` : `${existing.request_type as string}`,
+    severity: "info",
+    entityType: "guest_request",
+    entityId: params.requestId,
+  });
+  await writeAuditLog({
+    tenantId: params.tenantId,
+    actorUserId: params.actorUserId,
+    action: "guest_service_request_updated",
+    entityType: "guest_request",
+    entityId: params.requestId,
+    after: updates,
+  });
+  return { error: null, completed: true };
 }
 
 export function isDelayedRow(expectedCompletedAt: string | null, status: string): boolean {
@@ -232,30 +302,51 @@ export async function listGuestRequestsForTenant(
   caps: GuestServicesRoleCapabilities,
 ): Promise<GuestServicesListPayload> {
   const limit = Math.min(filters.limit ?? 150, 300);
+  const baseColumns =
+    "id,reservation_id,room_unit_id,request_type,service_category,details,department,status,priority,notes,assigned_user_id,assigned_at,expected_completed_at,completed_at,billable,service_amount,folio_line_id,is_vip_snapshot,created_at,updated_at";
 
-  let q = service
-    .schema("hotel")
-    .from("guest_requests")
-    .select(
-      "id,reservation_id,room_unit_id,request_type,service_category,details,department,status,priority,notes,assigned_user_id,assigned_at,expected_completed_at,completed_at,billable,service_amount,folio_line_id,is_vip_snapshot,created_at,updated_at",
-    )
-    .eq("tenant_id", tenantId)
-    .order("created_at", { ascending: false })
-    .limit(limit);
+  const runList = (columns: string) => {
+    let q = service
+      .schema("hotel")
+      .from("guest_requests")
+      .select(columns)
+      .eq("tenant_id", tenantId)
+      .order("created_at", { ascending: false })
+      .limit(limit);
 
-  if (caps.departmentScopes) {
-    q = q.in("department", caps.departmentScopes);
-  }
+    if (caps.departmentScopes) {
+      q = q.in("department", caps.departmentScopes);
+    }
 
-  if (filters.status) q = q.eq("status", filters.status);
-  if (filters.priority) q = q.eq("priority", filters.priority);
-  if (filters.department) q = q.eq("department", filters.department);
-  if (filters.vipOnly) q = q.eq("is_vip_snapshot", true);
-  if (filters.dateFrom) q = q.gte("created_at", filters.dateFrom);
-  if (filters.dateTo) q = q.lte("created_at", filters.dateTo);
+    if (filters.status) q = q.eq("status", filters.status);
+    if (filters.priority) q = q.eq("priority", filters.priority);
+    if (filters.department) q = q.eq("department", filters.department);
+    if (filters.vipOnly) q = q.eq("is_vip_snapshot", true);
+    if (filters.dateFrom) q = q.gte("created_at", filters.dateFrom);
+    if (filters.dateTo) q = q.lte("created_at", filters.dateTo);
+    return q;
+  };
 
-  const { data: rows, error } = await q;
+  // work_order_id comes with the MX-4 migration; until it has run, the list still loads without it.
+  let listed = await runList(`${baseColumns},work_order_id`);
+  if (listed.error?.code === "42703") listed = await runList(baseColumns);
+  const { error } = listed;
   if (error) throw new Error(error.message);
+  const rows = (listed.data ?? []) as unknown as Record<string, unknown>[];
+
+  const workOrderIds = [
+    ...new Set(rows.map((r) => r.work_order_id as string | null | undefined).filter((x): x is string => Boolean(x))),
+  ];
+  const workOrderById = new Map<string, { woNumber: string; status: string }>();
+  if (workOrderIds.length > 0) {
+    const { data: orders } = await service
+      .schema("hotel")
+      .from("maintenance_work_orders")
+      .select("id,wo_number,status")
+      .eq("tenant_id", tenantId)
+      .in("id", workOrderIds);
+    for (const o of orders ?? []) workOrderById.set(o.id as string, { woNumber: o.wo_number as string, status: o.status as string });
+  }
 
   const reservationIds = [...new Set((rows ?? []).map((r) => r.reservation_id as string))];
   const roomUnitIds = [
@@ -364,6 +455,9 @@ export async function listGuestRequestsForTenant(
       guestPhone: guestPhoneFromReservationEmbeds(res?.reservation_guests ?? null),
       roomCode: ru ? roomCodeById.get(ru) ?? null : null,
       reservationStatus: res?.status ?? null,
+      workOrderId: (r.work_order_id as string | null | undefined) ?? null,
+      workOrderNumber: r.work_order_id ? workOrderById.get(r.work_order_id as string)?.woNumber ?? null : null,
+      workOrderStatus: r.work_order_id ? workOrderById.get(r.work_order_id as string)?.status ?? null : null,
     };
   });
 
@@ -540,12 +634,25 @@ export async function getGuestRequestDetail(
         : "System",
   }));
 
+  let workOrder: { id: string; woNumber: string; status: string } | null = null;
+  if (r.work_order_id) {
+    const { data: wo } = await service
+      .schema("hotel")
+      .from("maintenance_work_orders")
+      .select("id,wo_number,status")
+      .eq("tenant_id", tenantId)
+      .eq("id", r.work_order_id as string)
+      .maybeSingle();
+    if (wo) workOrder = { id: wo.id as string, woNumber: wo.wo_number as string, status: wo.status as string };
+  }
+
   return {
     request: r,
     reservation: res,
     roomCode,
     notes,
     events,
+    workOrder,
   };
 }
 

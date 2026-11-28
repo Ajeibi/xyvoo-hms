@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
+import { requireHotelApiSection, GUEST_DETAILS_DENIED, FRONT_DESK_ACTION_DENIED } from "@/lib/hms/hotel-api-auth";
+import { FRONT_DESK_GUEST_SECTIONS } from "@/lib/hms/department-access";
 import { getArrivalDetail } from "@/lib/hms/arrivals-workbench";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
 import { normalizePricingSetup } from "@/lib/hms/room-pricing";
@@ -22,7 +23,7 @@ export async function GET(
     const slug = url.searchParams.get("slug");
     if (!slug) return NextResponse.json({ error: "slug required" }, { status: 400 });
 
-    const auth = await requireHotelApiMember(slug);
+    const auth = await requireHotelApiSection(slug, FRONT_DESK_GUEST_SECTIONS, GUEST_DETAILS_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const currency = normalizePricingSetup(auth.tenant.pricing_setup).currency;
@@ -47,7 +48,7 @@ export async function PATCH(
   try {
     const { id } = await params;
     const body = PatchSchema.parse(await req.json());
-    const auth = await requireHotelApiMember(body.slug);
+    const auth = await requireHotelApiSection(body.slug, FRONT_DESK_GUEST_SECTIONS, FRONT_DESK_ACTION_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const updates: Record<string, string | null> = {};

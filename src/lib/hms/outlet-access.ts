@@ -33,7 +33,8 @@ export async function outletForPage(access: HmsAccessContext, tenantId: string, 
  */
 export async function requireOutletApi(slug: string, outletId: string, options: { write?: boolean } = {}) {
   const auth = await requireHotelApiMember(slug);
-  if ("error" in auth) return auth;
+  // `auth.error` too: with `in` alone TypeScript also lets the signed-in result through here, and callers lose `outlet`.
+  if ("error" in auth && auth.error) return auth;
   if (!isOutletId(outletId)) return { error: "Unknown point of sale." as const, status: 404 as const };
   const outlet = await loadOutlet(auth.tenant.id, outletId, auth.service);
   if (!outlet) return { error: "Unknown point of sale." as const, status: 404 as const };

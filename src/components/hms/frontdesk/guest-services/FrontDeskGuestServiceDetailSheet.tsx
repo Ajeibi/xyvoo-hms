@@ -1,17 +1,23 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import {
   Sheet,
   SheetContent,
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { ConciergeBell, History, NotebookPen, Receipt, UserCog, UserRound } from "lucide-react";
+import { ConciergeBell, History, NotebookPen, Receipt, UserCog, UserRound, Wrench } from "lucide-react";
 import { HmsField, HmsIconBadge, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import type { HmsMeaning } from "@/components/hms/meaning";
 import type { GuestServicesRoleCapabilities } from "@/lib/hms/guest-services-rbac";
-import { GUEST_REQUEST_DEPARTMENTS, GUEST_REQUEST_DEPARTMENT_LABELS, GUEST_REQUEST_PRIORITIES } from "@/lib/hms/guest-services";
+import {
+  GUEST_REQUEST_DEPARTMENTS,
+  GUEST_REQUEST_DEPARTMENT_LABELS,
+  GUEST_REQUEST_PRIORITIES,
+  isMaintenanceGuestRequest,
+} from "@/lib/hms/guest-services";
 import { toastError, toastSuccess } from "@/lib/app-toast";
 
 const focusRing = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2";
@@ -60,6 +66,8 @@ type DetailPayload = {
     created_at: string;
     actorName: string;
   }[];
+  /** MX-4: the Maintenance work order this repair became. */
+  workOrder?: { id: string; woNumber: string; status: string } | null;
 };
 
 function toDatetimeLocalValue(iso: string): string {
@@ -94,6 +102,7 @@ export function FrontDeskGuestServiceDetailSheet({
   const [folioDesc, setFolioDesc] = useState("Guest service");
   const [complimentary, setComplimentary] = useState(false);
   const [assignableStaff, setAssignableStaff] = useState<AssignableStaffMember[]>([]);
+  const [sending, setSending] = useState(false);
 
   const load = useCallback(async () => {
     if (!requestId) return;
@@ -192,6 +201,28 @@ export function FrontDeskGuestServiceDetailSheet({
     void load();
   }
 
+  async function sendToMaintenance() {
+    if (!requestId || !capabilities.canUpdate || capabilities.readOnly) return;
+    setSending(true);
+    try {
+      const r = await fetch(`/api/hotel/frontdesk/guest-services/${requestId}/work-order`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ slug }),
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        toastError("Could not send to Maintenance", data.error ?? "Try again.");
+        return;
+      }
+      toastSuccess(data.existing ? `Already with Maintenance as ${data.woNumber}` : `Sent to Maintenance as ${data.woNumber}`, data.warning ?? undefined);
+      onUpdated();
+      void load();
+    } finally {
+      setSending(false);
+    }
+  }
+
   const guestEmbeds = res?.reservation_guests as
     | { is_primary: boolean; guests: { first_name?: string; last_name?: string; phone?: string } | null }[]
     | null;
@@ -199,6 +230,16 @@ export function FrontDeskGuestServiceDetailSheet({
   const g = primary?.guests;
   const guestName = g ? `${g.first_name ?? ""} ${g.last_name ?? ""}`.trim() : null;
   const guestPhone = g?.phone ?? null;
+
+  const workOrder = detail?.workOrder ?? null;
+  const orderOpen = Boolean(workOrder && !["completed", "cancelled"].includes(workOrder.status));
+  const isRepair = req ? isMaintenanceGuestRequest({ department: String(req.department), serviceCategory: String(req.service_category ?? "") }) : false;
+  const requestClosed = req ? ["completed", "cancelled"].includes(String(req.status)) : true;
+  // The "it's fixed" message is only offered once Maintenance has actually completed the order.
+  const fixedMessage =
+    req && workOrder?.status === "completed" && String(req.status) === "completed"
+      ? `Hi${guestName ? ` ${guestName}` : ""}, the ${String(req.request_type).toLowerCase()} you reported${detail?.roomCode ? ` in room ${detail.roomCode}` : ""} has now been fixed. Thank you for your patience.`
+      : null;
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -238,6 +279,57 @@ export function FrontDeskGuestServiceDetailSheet({
                 </dl>
               </SheetSection>
 
+              {workOrder || (isRepair && !requestClosed) ? (
+                <SheetSection icon={Wrench} meaning="care" title="Maintenance">
+                  {workOrder ? (
+                    <div className="space-y-3 text-sm">
+                      <p className="text-slate-800">
+                        Work order{" "}
+                        <Link href={`/hms/${slug}/maintenance/orders/${workOrder.id}`} className={`rounded font-semibold text-blue-700 hover:underline ${focusRing}`}>
+                          {workOrder.woNumber}
+                        </Link>{" "}
+                        is {workOrder.status.replace(/_/g, " ")}.
+                      </p>
+                      {orderOpen ? (
+                        <p className="text-slate-600">This request closes by itself when Maintenance completes the order. Its due time is the order&apos;s target.</p>
+                      ) : workOrder.status === "cancelled" && !requestClosed ? (
+                        <p className="text-amber-800">Maintenance cancelled the order. The request is still open: follow it up with the guest.</p>
+                      ) : null}
+                      {fixedMessage ? (
+                        <div className="space-y-1">
+                          <p className="text-slate-600">A message you could send the guest (copy it into your usual app):</p>
+                          <div className="flex items-start gap-2 rounded-lg bg-slate-50 p-2 text-slate-800">
+                            <span className="flex-1">{fixedMessage}</span>
+                            <button
+                              type="button"
+                              className={`shrink-0 rounded font-medium text-blue-700 hover:underline ${focusRing}`}
+                              onClick={() => {
+                                void navigator.clipboard.writeText(fixedMessage);
+                                toastSuccess("Message copied");
+                              }}
+                            >
+                              Copy
+                            </button>
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : detail?.roomCode ? (
+                    <div className="space-y-3 text-sm">
+                      <p className="text-slate-700">This repair isn&apos;t a Maintenance work order yet.</p>
+                      {capabilities.canUpdate && !capabilities.readOnly ? (
+                        <button type="button" className={`${hmsButton.secondary} ${focusRing}`} disabled={sending} onClick={() => void sendToMaintenance()}>
+                          <Wrench className="h-4 w-4" aria-hidden />
+                          {sending ? "Sending…" : "Send to Maintenance"}
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <p className="text-sm text-slate-600">This request has no room, so it can&apos;t become a work order.</p>
+                  )}
+                </SheetSection>
+              ) : null}
+
               <SheetSection icon={UserCog} meaning="team" title="Who's dealing with it">
                 {capabilities.canUpdate && !capabilities.readOnly ? (
                   <div className="space-y-4">
@@ -267,7 +359,7 @@ export function FrontDeskGuestServiceDetailSheet({
                     <HmsField id="gs-detail-status" label="Status">
                       <select id="gs-detail-status" className={`${hmsInput} capitalize`} value={String(req.status)} onChange={(e) => patch({ status: e.target.value })}>
                         {["pending", "assigned", "in_progress", "waiting", "completed", "cancelled", "escalated"].map((s) => (
-                          <option key={s} value={s}>
+                          <option key={s} value={s} disabled={s === "completed" && orderOpen && String(req.status) !== "completed"}>
                             {s.replace(/_/g, " ")}
                           </option>
                         ))}

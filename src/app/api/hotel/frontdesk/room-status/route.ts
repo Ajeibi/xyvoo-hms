@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
+import { requireHotelApiSection, FRONT_DESK_ACTION_DENIED } from "@/lib/hms/hotel-api-auth";
+import { ROOM_BOARD_SECTIONS } from "@/lib/hms/department-access";
 import { notifyMaintenance, notifyRoomReady, notifyRoomStatus } from "@/lib/hms/notification-rules";
 import { getRoomsCapabilities } from "@/lib/hms/rooms-rbac";
 import { pauseHousekeepingTaskForRoom, syncHousekeepingTaskForManualRoomStatus } from "@/lib/hms/housekeeping-tasks";
@@ -25,7 +26,7 @@ const PatchSchema = z.object({
 export async function PATCH(req: Request) {
   try {
     const body = PatchSchema.parse(await req.json());
-    const auth = await requireHotelApiMember(body.slug);
+    const auth = await requireHotelApiSection(body.slug, ROOM_BOARD_SECTIONS, FRONT_DESK_ACTION_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const caps = getRoomsCapabilities(auth.role);

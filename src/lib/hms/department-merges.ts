@@ -1,6 +1,7 @@
 import {
   DEPARTMENT_ROLE_SCOPES,
   getDepartmentScopeDefinition,
+  hasFullHotelAccess,
   type HmsNavItem,
   type HmsSectionKey,
 } from "@/lib/hms/department-access";
@@ -72,6 +73,20 @@ export function departmentsHandling(department: string, merges: readonly Departm
   const out = [department];
   for (const m of merges) if (m.absorbed === department && !out.includes(m.host)) out.push(m.host);
   return out;
+}
+
+/**
+ * Whether a person reaches at least one of `sections`, the rule every API route and screen shares: owners and
+ * full-access admins reach everything; anyone else only the sections of the departments they hold (merges included).
+ */
+export function reachesAnySection(
+  person: { membershipRole: string | null; departmentRole: string | null; departmentRoles: readonly string[] },
+  sections: readonly HmsSectionKey[],
+  outlets?: OutletLookup,
+): boolean {
+  if (hasFullHotelAccess(person.membershipRole, person.departmentRole)) return true;
+  const allowed = sectionsForDepartments(person.departmentRoles, outlets);
+  return sections.some((s) => allowed.includes(s));
 }
 
 /** The union of every effective department's own sections. */

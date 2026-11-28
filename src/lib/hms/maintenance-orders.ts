@@ -3,6 +3,7 @@ import { writeAuditLog } from "@/lib/hms/front-desk-ops";
 import { sendAlert } from "@/lib/hms/alerts";
 import { getMaintenanceSettings } from "@/lib/hms/maintenance-settings";
 import { releaseRoomForOrder } from "@/lib/hms/maintenance-rooms";
+import { appendGuestRequestEvent, completeGuestRequest } from "@/lib/hms/guest-services";
 import {
   OPEN_STATUSES,
   WO_PRIORITIES,
@@ -482,7 +483,41 @@ export async function changeStatus(
     before: { status: from },
     after: { status: patch.status },
   });
+
+  // MX-4: an order raised from a guest request closes that request; a cancelled one leaves it open with a note.
+  if (row.source === "guest" && row.external_ref && (to === "completed" || to === "cancelled")) {
+    await closeLinkedGuestRequest(service, tenantId, row, to, actor, opts?.resolutionNotes?.trim() ?? null);
+  }
   return { error: null, roomReleased };
+}
+
+async function closeLinkedGuestRequest(service: SupabaseClient, tenantId: string, row: any, to: "completed" | "cancelled", actor: Actor, resolution: string | null) {
+  try {
+    const requestId = row.external_ref as string;
+    if (to === "completed") {
+      const done = await completeGuestRequest(service, { tenantId, requestId, actorUserId: actor.userId, via: row.wo_number as string, resolution });
+      if (done.error) console.warn("[maintenance changeStatus] guest request not closed", requestId, done.error);
+      return;
+    }
+    const { data: req } = await service.schema("hotel").from("guest_requests").select("id,status").eq("tenant_id", tenantId).eq("id", requestId).maybeSingle();
+    if (!req || ["completed", "cancelled"].includes(req.status as string)) return;
+    await appendGuestRequestEvent(service, {
+      tenantId,
+      guestRequestId: requestId,
+      action: "maintenance_cancelled_order",
+      payload: { workOrderId: row.id, woNumber: row.wo_number },
+      actorUserId: actor.userId,
+    });
+    await service.schema("hotel").from("guest_request_notes").insert({
+      tenant_id: tenantId,
+      guest_request_id: requestId,
+      body: `Maintenance cancelled work order ${row.wo_number as string}. The guest's request is still open: follow it up with them.`,
+      visibility: "front_desk",
+      author_user_id: actor.userId,
+    });
+  } catch (e) {
+    console.warn("[maintenance changeStatus] linked guest request", e);
+  }
 }
 
 export async function updateDetails(

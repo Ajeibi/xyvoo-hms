@@ -37,7 +37,7 @@ export default async function MaintenanceOrderPage({
   }
 
   const { workOrder: wo } = detail;
-  const [technicians, items, stores, blocks, unit] = await Promise.all([
+  const [technicians, items, stores, blocks, unit, guestRequest] = await Promise.all([
     listTechnicians(service, tenant.id, { activeOnly: true }),
     caps.canManage ? listItems(service, tenant.id, { activeOnly: true, excludeFixedAssets: true }) : Promise.resolve([]),
     caps.canManage ? listLocations(service, tenant.id) : Promise.resolve([]),
@@ -45,7 +45,12 @@ export default async function MaintenanceOrderPage({
       ? service.schema("hotel").from("room_blocks").select("id, reason, start_at").eq("tenant_id", tenant.id).eq("room_unit_id", wo.roomUnitId).eq("active", true).neq("block_type", "soft")
       : Promise.resolve({ data: [] }),
     wo.roomUnitId ? service.schema("hotel").from("room_units").select("status").eq("id", wo.roomUnitId).maybeSingle() : Promise.resolve({ data: null }),
+    // MX-4: an order raised from a guest request shows where it came from.
+    wo.source === "guest"
+      ? service.schema("hotel").from("guest_requests").select("id, request_type, status").eq("tenant_id", tenant.id).eq("work_order_id", wo.id).maybeSingle()
+      : Promise.resolve({ data: null }),
   ]);
+  const fromRequest = guestRequest.data as { id: string; request_type: string; status: string } | null;
 
   return (
     <HMSLayout slug={slug} requiredSection="maintenance">
@@ -54,11 +59,22 @@ export default async function MaintenanceOrderPage({
           eyebrow="Maintenance"
           meaning="care"
           title={wo.woNumber}
-          description="Everything about this job in one place."
+          description={
+            fromRequest
+              ? `From guest request: ${fromRequest.request_type}. Completing this order closes the guest's request.`
+              : "Everything about this job in one place."
+          }
           actions={
-            <Link href={`/hms/${slug}/maintenance/orders`} className={hmsButton.secondary}>
-              All work orders
-            </Link>
+            <>
+              {fromRequest ? (
+                <Link href={`/hms/${slug}/frontdesk/guest-services?q=${encodeURIComponent(fromRequest.id.slice(0, 8))}`} className={hmsButton.secondary}>
+                  Open the guest request
+                </Link>
+              ) : null}
+              <Link href={`/hms/${slug}/maintenance/orders`} className={hmsButton.secondary}>
+                All work orders
+              </Link>
+            </>
           }
         />
         <MaintenanceSubNav slug={slug} />

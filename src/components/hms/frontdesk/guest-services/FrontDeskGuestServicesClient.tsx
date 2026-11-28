@@ -1,12 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CircleCheck, Clock, ConciergeBell, Hourglass, Plus, Receipt, RefreshCw, Search, Siren } from "lucide-react";
+import Link from "next/link";
+import { CircleCheck, Clock, ConciergeBell, Hourglass, Plus, Receipt, RefreshCw, Search, Siren, Wrench } from "lucide-react";
 import { HmsCard, HmsEmptyState, HmsField, HmsPage, HmsPageHeader, HmsPill, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { HMS_MEANING, type HmsMeaning } from "@/components/hms/meaning";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { GuestServicesListPayload, GuestRequestRow, InHouseGuestOption } from "@/lib/hms/guest-services";
-import { GUEST_REQUEST_DEPARTMENTS, GUEST_REQUEST_DEPARTMENT_LABELS } from "@/lib/hms/guest-services";
+import { GUEST_REQUEST_DEPARTMENTS, GUEST_REQUEST_DEPARTMENT_LABELS, isMaintenanceGuestRequest } from "@/lib/hms/guest-services";
 import type { GuestServicesRoleCapabilities } from "@/lib/hms/guest-services-rbac";
 import { useFrontDeskRealtime } from "@/hooks/useFrontDeskRealtime";
 import { toastError, toastSuccess } from "@/lib/app-toast";
@@ -434,6 +435,9 @@ export function FrontDeskGuestServicesClient({
                 <GuestServiceCard
                   key={row.id}
                   row={row}
+                  slug={slug}
+                  canSend={capabilities.canUpdate && !capabilities.readOnly}
+                  onSent={() => void refresh()}
                   onOpen={() => {
                     setSelectedId(row.id);
                     setSheetOpen(true);
@@ -467,6 +471,9 @@ export function FrontDeskGuestServicesClient({
                     <GuestServiceTableRow
                       key={row.id}
                       row={row}
+                      slug={slug}
+                      canSend={capabilities.canUpdate && !capabilities.readOnly}
+                      onSent={() => void refresh()}
                       onOpen={() => {
                         setSelectedId(row.id);
                         setSheetOpen(true);
@@ -734,7 +741,54 @@ function Nothing() {
   );
 }
 
-function GuestServiceCard({ row, onOpen }: { row: GuestRequestRow; onOpen: () => void }) {
+type RowActions = { row: GuestRequestRow; onOpen: () => void; slug: string; canSend: boolean; onSent: () => void };
+
+/** MX-4: the work order a repair request became, or a button that makes one for an older request. */
+function MaintenanceOrderLink({ row, slug, canSend, onSent }: Omit<RowActions, "onOpen">) {
+  const [busy, setBusy] = useState(false);
+  if (row.workOrderId) {
+    return (
+      <Link
+        href={`/hms/${slug}/maintenance/orders/${row.workOrderId}`}
+        className={`inline-flex items-center gap-1 rounded text-xs font-medium text-blue-700 hover:underline ${focusRing}`}
+      >
+        <Wrench className="h-3.5 w-3.5" aria-hidden />
+        {row.workOrderNumber ?? "Work order"}
+        {row.workOrderStatus ? <span className="text-slate-600">({words(row.workOrderStatus)})</span> : null}
+      </Link>
+    );
+  }
+  if (!canSend || !isMaintenanceGuestRequest(row) || ["completed", "cancelled"].includes(row.status)) return null;
+  if (!row.roomUnitId) return <span className="text-xs text-slate-600">No room to send Maintenance to</span>;
+  async function send() {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/hotel/frontdesk/guest-services/${row.id}/work-order`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ slug }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toastError("Could not send to Maintenance", data.error ?? "Try again.");
+        return;
+      }
+      toastSuccess(data.existing ? `Already with Maintenance as ${data.woNumber}` : `Sent to Maintenance as ${data.woNumber}`, data.warning ?? undefined);
+      onSent();
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <button type="button" className={`${hmsButton.secondary} px-2.5 py-1 text-xs ${focusRing}`} disabled={busy} onClick={() => void send()}>
+      <Wrench className="h-3.5 w-3.5" aria-hidden />
+      {busy ? "Sending…" : "Send to Maintenance"}
+      <span className="sr-only">: {row.requestType}</span>
+    </button>
+  );
+}
+
+function GuestServiceCard({ row, onOpen, slug, canSend, onSent }: RowActions) {
   const delayed =
     row.expectedCompletedAt &&
     !["completed", "cancelled"].includes(row.status) &&
@@ -808,6 +862,8 @@ function GuestServiceCard({ row, onOpen }: { row: GuestRequestRow; onOpen: () =>
         </div>
       </dl>
 
+      <MaintenanceOrderLink row={row} slug={slug} canSend={canSend} onSent={onSent} />
+
       <button type="button" className={`${hmsButton.secondary} w-full ${focusRing}`} onClick={onOpen}>
         View<span className="sr-only"> {row.requestType}</span>
       </button>
@@ -815,7 +871,7 @@ function GuestServiceCard({ row, onOpen }: { row: GuestRequestRow; onOpen: () =>
   );
 }
 
-function GuestServiceTableRow({ row, onOpen }: { row: GuestRequestRow; onOpen: () => void }) {
+function GuestServiceTableRow({ row, onOpen, slug, canSend, onSent }: RowActions) {
   const delayed =
     row.expectedCompletedAt &&
     !["completed", "cancelled"].includes(row.status) &&
@@ -851,7 +907,12 @@ function GuestServiceTableRow({ row, onOpen }: { row: GuestRequestRow; onOpen: (
         <p className="font-medium text-slate-900">{row.requestType}</p>
         <p className="text-xs capitalize text-slate-600">{row.serviceCategory.replace(/_/g, " ")}</p>
       </td>
-      <td className="px-4 py-3 capitalize">{row.department.replace(/_/g, " ")}</td>
+      <td className="px-4 py-3">
+        <p className="capitalize">{row.department.replace(/_/g, " ")}</p>
+        <div className="mt-1">
+          <MaintenanceOrderLink row={row} slug={slug} canSend={canSend} onSent={onSent} />
+        </div>
+      </td>
       <td className="px-4 py-3">
         <HmsPill tone={row.priority === "urgent" ? "red" : row.priority === "vip" || row.priority === "high" ? "amber" : "slate"}>
           {words(row.priority)}
