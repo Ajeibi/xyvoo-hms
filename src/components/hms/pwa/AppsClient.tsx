@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Copy, ExternalLink, Link2, Loader2, QrCode as QrIcon, Trash2 } from "lucide-react";
+import { Check, Copy, ExternalLink, Link2, Loader2, QrCode as QrIcon, Smartphone, Trash2 } from "lucide-react";
 import { hmsButton } from "@/components/hms/hms-ui";
 import { QrCode } from "@/components/hms/pwa/QrCode";
 import { toastError, toastSuccess } from "@/lib/app-toast";
@@ -23,8 +23,53 @@ type LinkRow = {
 const STATUS_STYLE = { active: "bg-emerald-50 text-emerald-800", expired: "bg-slate-100 text-slate-600", revoked: "bg-red-50 text-red-700" } as const;
 const fmt = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
-export function AppsClient({ slug, apps, initialLinks, migrationMissing }: { slug: string; apps: AppCard[]; initialLinks: LinkRow[]; migrationMissing: boolean }) {
+type DeviceItem = {
+  id: string;
+  app_id: string;
+  platform: string | null;
+  device_label: string | null;
+  installed_at: string;
+  last_seen_at: string;
+  last_user_name: string | null;
+  activity: "active" | "quiet" | "stale";
+};
+
+const ACTIVITY_STYLE = { active: "bg-emerald-50 text-emerald-800", quiet: "bg-amber-50 text-amber-800", stale: "bg-slate-100 text-slate-600" } as const;
+const ACTIVITY_LABEL = { active: "Active", quiet: "Quiet", stale: "Not seen for a month" } as const;
+
+export function AppsClient({
+  slug,
+  apps,
+  initialLinks,
+  migrationMissing,
+  initialDevices,
+  devicesMigrationMissing,
+}: {
+  slug: string;
+  apps: AppCard[];
+  initialLinks: LinkRow[];
+  migrationMissing: boolean;
+  initialDevices: DeviceItem[];
+  devicesMigrationMissing: boolean;
+}) {
   const [links, setLinks] = useState(initialLinks);
+  const [devices, setDevices] = useState(initialDevices);
+
+  async function removeFromList(id: string) {
+    setBusy(id);
+    try {
+      const res = await fetch("/api/hotel/apps/devices", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slug, id }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toastError("Could not remove the device", data.error ?? "Try again.");
+        return;
+      }
+      setDevices((d) => d.filter((x) => x.id !== id));
+      toastSuccess("Device removed from the list", "It comes back if its app is opened again.");
+    } finally {
+      setBusy(null);
+    }
+  }
   const [busy, setBusy] = useState<string | null>(null);
   const [days, setDays] = useState(7);
   // The fresh link is shown once: only its hash is stored.
@@ -87,6 +132,14 @@ export function AppsClient({ slug, apps, initialLinks, migrationMissing }: { slu
         <b>Shared computers:</b> if you install an app on a front-desk PC while signed in as admin, sign out afterwards so the next person does not open the app as you. For staff phones, send a link instead: they install it on their own device and sign in as themselves.
       </p>
 
+      <p className="text-sm text-slate-700">
+        Step-by-step help for Android, iPhone, Windows and Mac, and the front-desk computer setup:{" "}
+        <a href={`/hms/${slug}/notifications/app-guide`} className="font-semibold text-blue-700 underline">
+          Install guide
+        </a>
+        .
+      </p>
+
       <label className="flex items-center gap-2 text-sm text-slate-800">
         Links work for
         <select value={days} onChange={(e) => setDays(Number(e.target.value))} className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm">
@@ -141,7 +194,34 @@ export function AppsClient({ slug, apps, initialLinks, migrationMissing }: { slu
         {links.length === 0 ? (
           <p className="text-sm text-slate-600">No links yet.</p>
         ) : (
-          <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
+          <>
+          <ul className="space-y-3 md:hidden">
+            {links.map((l) => (
+              <li key={l.id} className="rounded-2xl border border-slate-200 bg-white p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <p className="min-w-0 font-semibold text-slate-900">{nameOf(l.app_id)}</p>
+                  <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium capitalize ${STATUS_STYLE[l.status]}`}>{l.status}</span>
+                </div>
+                <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+                  <dt className="text-slate-500">Created</dt>
+                  <dd className="text-slate-800">
+                    {fmt(l.created_at)}
+                    {l.created_by_name ? ` · ${l.created_by_name}` : ""}
+                  </dd>
+                  <dt className="text-slate-500">Expires</dt>
+                  <dd className="text-slate-800">{fmt(l.expires_at)}</dd>
+                  <dt className="text-slate-500">Opened</dt>
+                  <dd className="text-slate-800">{l.open_count}×</dd>
+                </dl>
+                {l.status === "active" ? (
+                  <button type="button" disabled={busy === l.id} onClick={() => revoke(l.id)} className={`${hmsButton.danger} mt-3 w-full justify-center`}>
+                    <Trash2 className="h-4 w-4" aria-hidden /> Revoke
+                  </button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+          <div data-no-stack className="hidden overflow-x-auto rounded-2xl border border-slate-200 bg-white md:block">
             <table className="w-full text-left text-sm">
               <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                 <tr>
@@ -178,6 +258,80 @@ export function AppsClient({ slug, apps, initialLinks, migrationMissing }: { slu
               </tbody>
             </table>
           </div>
+          </>
+        )}
+      </section>
+
+      <section aria-labelledby="devices-title" className="space-y-3">
+        <h2 id="devices-title" className="flex items-center gap-2 text-lg font-semibold text-slate-900">
+          <Smartphone className="h-5 w-5" aria-hidden /> Devices
+        </h2>
+        <p className="text-sm text-slate-600">
+          Phones and computers that have an app installed. To lock a person out, suspend their login in the team list: the app on their device then signs out and clears its saved data.
+        </p>
+        {devicesMigrationMissing ? (
+          <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+            The Devices list needs a database update that has not been run yet (20261228100000_hms_pwa_devices.sql).
+          </p>
+        ) : null}
+        {devices.length === 0 ? (
+          <p className="text-sm text-slate-600">No devices yet. They appear here once someone installs an app.</p>
+        ) : (
+          <>
+          <ul className="space-y-3 md:hidden">
+            {devices.map((d) => (
+              <li key={d.id} className="rounded-2xl border border-slate-200 bg-white p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <p className="min-w-0 font-semibold text-slate-900">{nameOf(d.app_id)}</p>
+                  <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${ACTIVITY_STYLE[d.activity]}`}>{ACTIVITY_LABEL[d.activity]}</span>
+                </div>
+                <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+                  <dt className="text-slate-500">Device</dt>
+                  <dd className="text-slate-800">{d.device_label ?? d.platform ?? "Unknown"}</dd>
+                  <dt className="text-slate-500">Last person</dt>
+                  <dd className="text-slate-800">{d.last_user_name ?? "—"}</dd>
+                  <dt className="text-slate-500">Last seen</dt>
+                  <dd className="text-slate-800">{fmt(d.last_seen_at)}</dd>
+                </dl>
+                <button type="button" disabled={busy === d.id} onClick={() => removeFromList(d.id)} className={`${hmsButton.danger} mt-3 w-full justify-center`}>
+                  <Trash2 className="h-4 w-4" aria-hidden /> Remove
+                </button>
+              </li>
+            ))}
+          </ul>
+          <div data-no-stack className="hidden overflow-x-auto rounded-2xl border border-slate-200 bg-white md:block">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                <tr>
+                  <th className="px-4 py-2">App</th>
+                  <th className="px-4 py-2">Device</th>
+                  <th className="px-4 py-2">Last person</th>
+                  <th className="px-4 py-2">Last seen</th>
+                  <th className="px-4 py-2">Status</th>
+                  <th className="px-4 py-2" />
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {devices.map((d) => (
+                  <tr key={d.id}>
+                    <td className="px-4 py-2 font-medium text-slate-900">{nameOf(d.app_id)}</td>
+                    <td className="px-4 py-2 text-slate-600">{d.device_label ?? d.platform ?? "Unknown"}</td>
+                    <td className="px-4 py-2 text-slate-600">{d.last_user_name ?? "—"}</td>
+                    <td className="px-4 py-2 text-slate-600">{fmt(d.last_seen_at)}</td>
+                    <td className="px-4 py-2">
+                      <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${ACTIVITY_STYLE[d.activity]}`}>{ACTIVITY_LABEL[d.activity]}</span>
+                    </td>
+                    <td className="px-4 py-2 text-right">
+                      <button type="button" disabled={busy === d.id} onClick={() => removeFromList(d.id)} className={hmsButton.danger}>
+                        <Trash2 className="h-4 w-4" aria-hidden /> Remove
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          </>
         )}
       </section>
     </div>

@@ -5,7 +5,7 @@ import { getHotelTenantBySlug } from "@/lib/hms/data";
 import { getHmsAccessContext } from "@/lib/hms/access";
 import { getHmsApp } from "@/lib/hms/pwa/apps";
 import { hmsPwaEnabled } from "@/lib/hms/pwa/flag";
-import { appIconPath, appManifestPath } from "@/lib/hms/pwa/manifest";
+import { appManifestPath, hotelIconPath } from "@/lib/hms/pwa/manifest";
 import { checkInstallToken } from "@/lib/hms/pwa/install-links";
 import { InstallAppClient } from "@/components/hms/pwa/InstallAppClient";
 
@@ -38,7 +38,7 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
     // Only a visitor who may install carries this department's manifest; anyone else gets a plain page.
     ...(visit.allowed ? { manifest: appManifestPath(slug, app.id) } : {}),
     appleWebApp: { capable: true, title: app.shortName, statusBarStyle: "default" },
-    icons: { apple: [{ url: appIconPath(app, "apple-touch-icon-180"), sizes: "180x180" }] },
+    icons: { apple: [{ url: hotelIconPath(slug, app, "apple-touch-icon-180"), sizes: "180x180" }] },
     other: { "mobile-web-app-capable": "yes" },
   };
 }
@@ -71,7 +71,7 @@ export default async function InstallPage({ params, searchParams }: Props) {
         description: app.description,
         themeColor: app.themeColor,
         backgroundColor: app.backgroundColor,
-        iconSrc: appIconPath(app, "icon-192"),
+        iconSrc: hotelIconPath(slug, app, "icon-192"),
         startPath: app.homePath(slug),
       }}
     />

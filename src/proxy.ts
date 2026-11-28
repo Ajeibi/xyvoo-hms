@@ -24,7 +24,7 @@ import {
 
 const PROTECTED_PREFIXES = ["/admin", "/tenants", "/onboard", "/hms", "/hms-group", "/storefront"];
 
-const HMS_PWA_PUBLIC_PATH = /^\/hms\/[a-z0-9-]+\/(?:app\/[a-z]+\/manifest\.webmanifest|install\/[a-z]+)\/?$/i;
+const HMS_PWA_PUBLIC_PATH = /^\/hms\/[a-z0-9-]+\/(?:app\/[a-z]+\/(?:manifest\.webmanifest|icon\/[a-z0-9-]+\.png)|install\/[a-z]+)\/?$/i;
 
 /** XYVOO staff sign in on their own page; it must stay reachable without a session. */
 const STAFF_LOGIN_PATH = "/admin/login";

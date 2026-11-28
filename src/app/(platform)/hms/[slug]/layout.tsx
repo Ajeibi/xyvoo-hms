@@ -11,7 +11,7 @@ import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { listSwitchablePeople } from "@/lib/hms/session-switch";
 import { AppDepartmentLock, type LockApps } from "@/components/hms/pwa/AppDepartmentLock";
 import { HMS_APPS, appForDepartmentRole, appsForDepartmentRoles } from "@/lib/hms/pwa/apps";
-import { appIconPath } from "@/lib/hms/pwa/manifest";
+import { hotelIconPath } from "@/lib/hms/pwa/manifest";
 import { OfflineProvider } from "@/components/hms/pwa/offline/OfflineProvider";
 import { CardBlockSkeleton, PageHeaderSkeleton } from "@/components/hms/PageSkeletons";
 import SupportBanner from "@/components/admin/SupportBanner";
@@ -109,7 +109,7 @@ export default async function HmsSlugLayout({
   }
 
   const lockApps: LockApps = Object.fromEntries(
-    HMS_APPS.map((a) => [a.id, { name: a.name, shortName: a.shortName, themeColor: a.themeColor, backgroundColor: a.backgroundColor, iconSrc: appIconPath(a, "icon-192") }]),
+    HMS_APPS.map((a) => [a.id, { name: a.name, shortName: a.shortName, themeColor: a.themeColor, backgroundColor: a.backgroundColor, iconSrc: hotelIconPath(slug, a, "icon-192") }]),
   );
 
   const offlineApp = appForDepartmentRole(access.canAccessAllDepartments ? null : access.departmentRole)?.id ?? "manager";

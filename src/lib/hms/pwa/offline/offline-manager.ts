@@ -1,3 +1,4 @@
+import { beaconPlatform, deviceLabel, getDeviceId, isStandaloneApp } from "@/lib/hms/pwa/device-info";
 import { HMS_APP_VERSION, shellPath } from "@/lib/hms/pwa/offline/constants";
 import { openLocalStore, retireOtherUsersStore, type LocalStore, type SnapshotSummary } from "@/lib/hms/pwa/offline/idb-store";
 import { clockIsOff, countItems, type Counts, type OutboxItem, type SendResult } from "@/lib/hms/pwa/offline/outbox-core";
@@ -105,12 +106,27 @@ export function createOfflineManager(cfg: { slug: string; userId: string; app: s
     set({ ...initial, ready: true, online: state.online, wiped: true, lastMessage: reason ?? null });
   }
 
+  let lastBeat = 0;
+  /** Installed apps only, at most every 10 minutes: tells the server this device has the app (the Devices list). */
+  function deviceQuery() {
+    try {
+      if (!isStandaloneApp() || Date.now() - lastBeat < 10 * 60_000) return "";
+      const id = getDeviceId();
+      if (!id) return "";
+      lastBeat = Date.now();
+      const app = sessionStorage.getItem("xyvoo-hms-app") || cfg.app;
+      return `&d=${id}&app=${encodeURIComponent(app)}&p=${beaconPlatform()}&l=${encodeURIComponent(deviceLabel())}`;
+    } catch {
+      return "";
+    }
+  }
+
   /** Asks the server: minimum version, still signed in, not suspended, and its clock. */
   async function checkStatus() {
     if (!navigator.onLine) return;
     try {
       const started = Date.now();
-      const res = await fetch(`/api/hms/app/status?slug=${encodeURIComponent(cfg.slug)}`, { cache: "no-store", credentials: "same-origin" });
+      const res = await fetch(`/api/hms/app/status?slug=${encodeURIComponent(cfg.slug)}${deviceQuery()}`, { cache: "no-store", credentials: "same-origin" });
       if (!res.ok) return;
       const json = (await res.json()) as { minVersion: number; serverTime: number; session: "ok" | "suspended" | "none" };
       const finished = Date.now();

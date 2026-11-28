@@ -8,8 +8,9 @@ import { getHotelTenantBySlug } from "@/lib/hms/data";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { HMS_APPS } from "@/lib/hms/pwa/apps";
 import { hmsPwaEnabled } from "@/lib/hms/pwa/flag";
-import { appIconPath } from "@/lib/hms/pwa/manifest";
+import { hotelIconPath } from "@/lib/hms/pwa/manifest";
 import { linkStatus, listInstallLinks } from "@/lib/hms/pwa/install-links";
+import { deviceActivity, listDevices } from "@/lib/hms/pwa/devices";
 
 export const metadata: Metadata = { title: "Apps" };
 
@@ -19,7 +20,9 @@ export default async function AppsPage({ params }: { params: Promise<{ slug: str
   const access = await getHmsAccessContext(slug);
   if (access.userId && !access.isOwnerOrAdmin) redirect(access.homePath);
   const tenant = await getHotelTenantBySlug(slug);
-  const { rows, missing } = tenant ? await listInstallLinks(createServerSupabaseClient(), tenant.id) : { rows: [], missing: false };
+  const service = createServerSupabaseClient();
+  const { rows, missing } = tenant ? await listInstallLinks(service, tenant.id) : { rows: [], missing: false };
+  const devices = tenant ? await listDevices(service, tenant.id) : { rows: [], missing: false };
 
   return (
     <HMSLayout slug={slug} requiredSection="settings">
@@ -34,9 +37,11 @@ export default async function AppsPage({ params }: { params: Promise<{ slug: str
         ) : (
           <AppsClient
             slug={slug}
-            apps={HMS_APPS.map((a) => ({ id: a.id, name: a.name, shortName: a.shortName, description: a.description, themeColor: a.themeColor, iconSrc: appIconPath(a, "icon-192") }))}
+            apps={HMS_APPS.map((a) => ({ id: a.id, name: a.name, shortName: a.shortName, description: a.description, themeColor: a.themeColor, iconSrc: hotelIconPath(slug, a, "icon-192") }))}
             initialLinks={rows.map((r) => ({ ...r, status: linkStatus(r) }))}
             migrationMissing={missing}
+            initialDevices={devices.rows.map((d) => ({ ...d, activity: deviceActivity(d.last_seen_at) }))}
+            devicesMigrationMissing={devices.missing}
           />
         )}
       </HmsPage>

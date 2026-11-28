@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { CheckCircle2, Download, LogOut, MonitorSmartphone, Share, SquarePlus, TriangleAlert } from "lucide-react";
+import { beaconPlatform, deviceLabel, getDeviceId, isStandaloneApp as isStandalone } from "@/lib/hms/pwa/device-info";
 
 type InstallApp = {
   id: string;
@@ -30,20 +31,6 @@ function detectPlatform(): Platform {
   if (/iPhone|iPad|iPod/.test(ua) || iPadOs) return "ios";
   if (/Macintosh/.test(ua) && /Safari/.test(ua) && !/Chrome|Chromium|Edg|OPR|Firefox/.test(ua)) return "mac-safari";
   return "other";
-}
-
-function beaconPlatform() {
-  const ua = navigator.userAgent;
-  if (/Android/.test(ua)) return "android";
-  if (/iPhone|iPad|iPod/.test(ua)) return "ios";
-  if (/Windows/.test(ua)) return "windows";
-  if (/Macintosh/.test(ua)) return navigator.maxTouchPoints > 1 ? "ios" : "mac";
-  if (/Linux/.test(ua)) return "linux";
-  return "other";
-}
-
-function isStandalone() {
-  return window.matchMedia("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
 }
 
 export function InstallAppClient({
@@ -83,7 +70,7 @@ export function InstallAppClient({
       void fetch("/api/hms-app/installed", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug, appId: app.id, platform: beaconPlatform() }),
+        body: JSON.stringify({ slug, appId: app.id, platform: beaconPlatform(), deviceId: getDeviceId(), label: deviceLabel() }),
         keepalive: true,
       }).catch(() => {});
     };
