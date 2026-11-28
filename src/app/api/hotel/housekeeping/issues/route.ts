@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { getHousekeepingCapabilities } from "@/lib/hms/housekeeping-rbac";
-import { createWorkOrder } from "@/lib/hms/maintenance-orders";
+import { addEvent, createWorkOrder } from "@/lib/hms/maintenance-orders";
 import { runQueueableAction } from "@/lib/hms/pwa/queueable";
 import { HK_MAX_ACTION_AGE_HOURS, hkMetaSchema, hkPhotosSchema, storeHousekeepingPhotos } from "@/lib/hms/housekeeping-offline";
 
@@ -50,16 +50,13 @@ export async function POST(req: Request) {
 
         const when =
           ctx.tookOffline && ctx.offlineAt ? ` (noticed ${ctx.offlineAt.toISOString().slice(0, 16).replace("T", " ")} UTC, sent later)` : "";
-        const description = [
-          body.details?.trim() || null,
-          stored.urls.length ? `Photos: ${stored.urls.join(" ")}` : null,
-          `Reported by Housekeeping from room ${unit.room_code}${when}.`,
-        ]
+        const description = [body.details?.trim() || null, `Reported by Housekeeping from room ${unit.room_code}${when}.`]
           .filter(Boolean)
           .join("\n");
 
         const meta = (auth.user.user_metadata ?? {}) as Record<string, unknown>;
         const name = (typeof meta.full_name === "string" && meta.full_name) || auth.user.email || null;
+        const actor = { userId: auth.user.id, name };
         const created = await createWorkOrder(auth.service, {
           tenantId: auth.tenant.id,
           title: body.title,
@@ -68,10 +65,14 @@ export async function POST(req: Request) {
           source: "housekeeping",
           roomUnitId: unit.id as string,
           externalRef: body.clientRef ?? null,
-          actor: { userId: auth.user.id, name },
+          actor,
         });
         if (created.error || !created.workOrder) return { error: created.error ?? "Could not report the issue.", status: 400 };
         if (created.existing) return { duplicate: true, result: { id: created.workOrder.id } };
+        // Photos go on the order's activity as a photo event, so they show in its photo strip.
+        if (stored.urls.length) {
+          await addEvent(auth.service, auth.tenant.id, created.workOrder.id, "photo", "Photo added", actor, { photos: stored.urls });
+        }
         return { ok: true, entityType: "maintenance_work_order", entityId: created.workOrder.id };
       },
     });
