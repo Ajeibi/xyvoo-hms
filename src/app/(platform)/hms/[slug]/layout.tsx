@@ -14,6 +14,7 @@ import { HMS_APPS, appForDepartmentRole, appsForDepartmentRoles } from "@/lib/hm
 import { appIconPath } from "@/lib/hms/pwa/manifest";
 import { OfflineProvider } from "@/components/hms/pwa/offline/OfflineProvider";
 import { CardBlockSkeleton, PageHeaderSkeleton } from "@/components/hms/PageSkeletons";
+import SupportBanner from "@/components/admin/SupportBanner";
 
 export async function generateMetadata({
   params,
@@ -147,6 +148,7 @@ export default async function HmsSlugLayout({
         {children}
       </Suspense>
     </HMSLayoutShell>
+    {access.supportUntil ? <SupportBanner tenantName={access.hotelDisplayName} until={access.supportUntil} product="hotel" /> : null}
     </AppDepartmentLock>
     </OfflineProvider>
   );

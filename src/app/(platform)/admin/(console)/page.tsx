@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { AlertCircle, ArrowRight, Building2, CheckCircle2, Clock, PlusCircle } from "lucide-react";
-import { getPlatformTenants } from "@/lib/platform/tenants";
+import { AlertCircle, ArrowRight, Building2, CheckCircle2, Clock, PlusCircle, ShoppingBag } from "lucide-react";
+import { getPlatformStores, getPlatformTenants } from "@/lib/platform/tenants";
+import { sweepExpiredSupport } from "@/lib/platform/tenant-admin";
 import { requireStaffPage, staffHasRole } from "@/lib/platform/staff";
 
 export const metadata: Metadata = {
@@ -19,12 +20,14 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
   const staff = await requireStaffPage();
   const { notice } = await searchParams;
   const canOnboard = staffHasRole(staff, "onboarding");
-  const tenants = await getPlatformTenants();
+  // Tidy up support access that has run out, so no stale helper logins linger in a tenant's team list.
+  await sweepExpiredSupport().catch(() => {});
+  const [tenants, stores] = await Promise.all([getPlatformTenants(), getPlatformStores()]);
   const stats = {
-    total: tenants.length,
-    active: tenants.filter((t) => t.status === "active").length,
-    pending: tenants.filter((t) => t.status === "pending").length,
-    suspended: tenants.filter((t) => t.status === "suspended").length,
+    hotels: tenants.length,
+    hotelsActive: tenants.filter((t) => t.status === "active").length,
+    stores: stores.length,
+    storesPaid: stores.filter((s) => s.plan === "standard" || s.plan === "enterprise").length,
   };
 
   return (
@@ -50,30 +53,30 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
           {[
-            { label: "Total Tenants", value: stats.total, icon: Building2, color: "text-blue-600", bg: "bg-blue-50" },
-            { label: "Active", value: stats.active, icon: CheckCircle2, color: "text-emerald-600", bg: "bg-emerald-50" },
-            { label: "Pending", value: stats.pending, icon: Clock, color: "text-amber-600", bg: "bg-amber-50" },
-            { label: "Suspended", value: stats.suspended, icon: AlertCircle, color: "text-red-500", bg: "bg-red-50" },
-          ].map(({ label, value, icon: Icon, color, bg }) => (
-            <div key={label} className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm">
+            { label: "Hotels (HMS)", value: stats.hotels, icon: Building2, color: "text-blue-600", bg: "bg-blue-50", href: "/admin/tenants?product=hotel" },
+            { label: "Hotels on trial", value: stats.hotelsActive, icon: Clock, color: "text-amber-600", bg: "bg-amber-50", href: "/admin/tenants?product=hotel" },
+            { label: "Stores", value: stats.stores, icon: ShoppingBag, color: "text-emerald-600", bg: "bg-emerald-50", href: "/admin/tenants?product=store" },
+            { label: "Stores on a paid plan", value: stats.storesPaid, icon: CheckCircle2, color: "text-emerald-600", bg: "bg-emerald-50", href: "/admin/tenants?product=store" },
+          ].map(({ label, value, icon: Icon, color, bg, href }) => (
+            <Link key={label} href={href} className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm transition-colors hover:border-blue-200">
               <div className={`w-9 h-9 ${bg} rounded-lg flex items-center justify-center mb-3`}>
                 <Icon className={`w-4 h-4 ${color}`} />
               </div>
               <p className="text-2xl font-bold text-slate-900">{value}</p>
               <p className="text-sm text-slate-500 mt-0.5">{label}</p>
-            </div>
+            </Link>
           ))}
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-x-auto">
           <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
-            <h2 className="text-sm font-semibold text-slate-800">Recent Tenants</h2>
-            <Link href="/admin/tenants"className="text-blue-600 text-xs flex items-center gap-1 hover:gap-2 transition-all">View all <ArrowRight className="w-3 h-3" /></Link>
+            <h2 className="text-sm font-semibold text-slate-800">Recent hotels</h2>
+            <Link href="/admin/tenants?product=hotel" className="text-blue-600 text-xs flex items-center gap-1 hover:gap-2 transition-all">View all <ArrowRight className="w-3 h-3" /></Link>
           </div>
           {tenants.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-20">
               <Building2 className="w-12 h-12 text-slate-200 mb-3" />
-              <p className="text-slate-600 text-sm font-medium">No tenants yet</p>
+              <p className="text-slate-600 text-sm font-medium">No hotels yet</p>
             </div>
           ) : (
             <table className="w-full min-w-[640px]">
@@ -105,6 +108,42 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
                     </tr>
                   );
                 })}
+              </tbody>
+            </table>
+          )}
+        </div>
+
+        <div className="mt-6 bg-white border border-slate-200 rounded-xl shadow-sm overflow-x-auto">
+          <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
+            <h2 className="text-sm font-semibold text-slate-800">Recent stores</h2>
+            <Link href="/admin/tenants?product=store" className="text-blue-600 text-xs flex items-center gap-1 hover:gap-2 transition-all">View all <ArrowRight className="w-3 h-3" /></Link>
+          </div>
+          {stores.length === 0 ? (
+            <div className="flex flex-col items-center justify-center py-16">
+              <ShoppingBag className="w-12 h-12 text-slate-200 mb-3" />
+              <p className="text-slate-600 text-sm font-medium">No stores yet</p>
+            </div>
+          ) : (
+            <table className="w-full min-w-[640px]">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50/60">
+                  {["Store", "Owner", "Plan", "Status"].map((h) => (
+                    <th key={h} className="text-left px-6 py-3 text-xs font-medium text-slate-500 uppercase tracking-wider">{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {stores.slice(0, 5).map((s) => (
+                  <tr key={s.id} className="hover:bg-slate-50/60 transition-colors group">
+                    <td className="px-6 py-3.5">
+                      <Link href={`/admin/tenants/${s.id}`} className="text-sm font-medium text-slate-800 group-hover:text-blue-600 transition-colors">{s.store_name}</Link>
+                      <p className="text-xs text-slate-500 mt-0.5 font-mono">{s.slug}</p>
+                    </td>
+                    <td className="px-6 py-3.5 text-sm text-slate-500">{s.owner_email || "—"}</td>
+                    <td className="px-6 py-3.5"><span className="text-xs capitalize text-slate-600 bg-slate-100 px-2 py-1 rounded font-medium">{s.plan || "—"}</span></td>
+                    <td className="px-6 py-3.5 text-sm capitalize text-slate-500">{s.status?.replace(/_/g, " ") || "—"}</td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           )}

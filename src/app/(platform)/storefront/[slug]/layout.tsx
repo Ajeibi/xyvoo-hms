@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { getStoreAccessContext } from "@/lib/store/access";
+import SupportBanner from "@/components/admin/SupportBanner";
 
 /**
  * Members only, for everything under /storefront/<slug>: the dashboard
@@ -20,5 +21,10 @@ export default async function StorefrontSlugLayout({
     redirect(access.homePath);
   }
 
-  return children;
+  return (
+    <>
+      {children}
+      {access.supportUntil ? <SupportBanner tenantName={access.storeDisplayName} until={access.supportUntil} product="store" /> : null}
+    </>
+  );
 }

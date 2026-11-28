@@ -23,6 +23,8 @@ export type HotelMembership = {
   /** Whether this person has set a PIN (the PIN itself is never passed around), and whether it is locked out. */
   hasPin: boolean;
   pinLocked: boolean;
+  /** Set only for a XYVOO staff support membership: when its access ends (ISO time). */
+  supportUntil: string | null;
 };
 
 const NEW_COLUMNS = "staff_level, status, username, must_change_password, pin_hash, pin_locked_at";
@@ -44,11 +46,39 @@ function toMembership(row: Record<string, unknown>): HotelMembership {
     mustChangePassword: row.must_change_password === true,
     hasPin: typeof row.pin_hash === "string" && row.pin_hash.length > 0,
     pinLocked: Boolean(row.pin_locked_at),
+    supportUntil: typeof row.support_until === "string" ? row.support_until : null,
   };
 }
 
-/** The caller's membership at a hotel, or null when they aren't a member. */
+/** A XYVOO support membership past its end time counts as no membership at all. */
+export function supportExpired(supportUntil: string | null | undefined) {
+  return Boolean(supportUntil) && new Date(supportUntil as string).getTime() <= Date.now();
+}
+
+/** The caller's membership at a hotel, or null when they aren't a member (or their support access has ended). */
 export async function readHotelMembership(
+  service: SupabaseClient,
+  tenantId: string,
+  userId: string,
+): Promise<HotelMembership | null> {
+  // support_until arrives with migration 20261222100000; until then the read below skips it.
+  const withSupport = await service
+    .schema("hotel")
+    .from("memberships")
+    .select(`role, department_role, ${NEW_COLUMNS}, support_until`)
+    .eq("tenant_id", tenantId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (!withSupport.error) {
+    if (!withSupport.data) return null;
+    const membership = toMembership(withSupport.data as unknown as Record<string, unknown>);
+    return supportExpired(membership.supportUntil) ? null : membership;
+  }
+  // Missing column (migration not run) or an older column set: the reads below handle both.
+  return readHotelMembershipWithoutSupport(service, tenantId, userId);
+}
+
+async function readHotelMembershipWithoutSupport(
   service: SupabaseClient,
   tenantId: string,
   userId: string,

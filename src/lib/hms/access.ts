@@ -43,6 +43,8 @@ export type HmsAccessContext = {
   switched?: boolean;
   sessionUserId?: string;
   hasPin?: boolean;
+  /** A XYVOO staff member is in this hotel as support until this time (ISO). */
+  supportUntil?: string | null;
 };
 
 export async function getHotelRoleAccess(slug: string) {
@@ -136,6 +138,7 @@ export const getHmsAccessContext = cache(async (slug: string): Promise<HmsAccess
     staffLevel: membership?.staffLevel ?? ("hod" as "hod" | "staff"),
     status: membership?.status ?? ("active" as const),
     mustChangePassword: membership?.mustChangePassword ?? false,
+    supportUntil: membership?.supportUntil ?? null,
   };
   // The department role at this hotel (one login can hold a different one at each hotel in a group).
   const departmentRole = effectiveDepartmentRole(membership, effective.switched ? null : user.user_metadata);

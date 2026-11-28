@@ -96,6 +96,8 @@ export type StoreAccessContext = {
   logoUrl: string | null;
   currentUserName: string;
   homePath: string;
+  /** A XYVOO staff member is in this store as support until this time (ISO). */
+  supportUntil?: string | null;
 };
 
 function loggedOutContext(slug: string): StoreAccessContext {
@@ -153,13 +155,15 @@ async function loadStoreAccessContext(slug: string): Promise<StoreAccessContext>
   }
 
   const service = createServerSupabaseClient();
-  const { data: membership } = await service
-    .schema("store")
-    .from("memberships")
-    .select("role")
-    .eq("tenant_id", tenant.id)
-    .eq("user_id", user.id)
-    .maybeSingle();
+  const memberships = () => service.schema("store").from("memberships");
+  // support_until arrives with migration 20261222100000; until then read the role alone.
+  const withSupport = await memberships().select("role, support_until").eq("tenant_id", tenant.id).eq("user_id", user.id).maybeSingle();
+  const row: { role: string; support_until?: string | null } | null = withSupport.error
+    ? (await memberships().select("role").eq("tenant_id", tenant.id).eq("user_id", user.id).maybeSingle()).data
+    : withSupport.data;
+  const supportUntil = row?.support_until ?? null;
+  // A XYVOO support membership past its end time counts as none.
+  const membership = row && !(supportUntil && new Date(supportUntil).getTime() <= Date.now()) ? row : null;
 
   const storeDisplayName = tenant.display_name?.trim() || tenant.name?.trim() || slug;
 
@@ -184,7 +188,8 @@ async function loadStoreAccessContext(slug: string): Promise<StoreAccessContext>
     role: membership.role,
     storeDisplayName,
     logoUrl: tenant.logo_url || null,
-    currentUserName: fullNameFromMetadata || user.email || "User",
+    currentUserName: supportUntil ? `XYVOO support (${user.email ?? "staff"})` : fullNameFromMetadata || user.email || "User",
     homePath: `/storefront/${slug}/dashboard`,
+    supportUntil,
   };
 }

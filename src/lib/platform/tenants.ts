@@ -70,3 +70,65 @@ export async function getPlatformTenantById(id: string): Promise<PlatformTenant 
   const tenants = await getPlatformTenants();
   return tenants.find((t) => t.id === id) || null;
 }
+
+export type PlatformStore = {
+  id: string;
+  store_name: string;
+  slug: string;
+  plan: string | null;
+  status: string | null;
+  owner_name: string | null;
+  owner_email: string | null;
+  created_at: string | null;
+};
+
+/** Every storefront tenant, newest first, with its plan and owner. */
+export async function getPlatformStores(): Promise<PlatformStore[]> {
+  const supabase = createServerSupabaseClient();
+  const { data: tenantRows, error } = await supabase
+    .from("tenants")
+    .select("id, subdomain, name, display_name, created_at")
+    .eq("product", "store")
+    .order("created_at", { ascending: false });
+  if (error || !tenantRows?.length) return [];
+
+  const ids = tenantRows.map((t) => t.id as string);
+  const [{ data: subs }, { data: owners }] = await Promise.all([
+    supabase.schema("store").from("subscriptions").select("tenant_id, plan, status").in("tenant_id", ids),
+    supabase.schema("store").from("memberships").select("tenant_id, user_id").eq("role", "owner").in("tenant_id", ids),
+  ]);
+  const subByTenant = new Map((subs ?? []).map((s) => [s.tenant_id as string, s as { plan: string | null; status: string | null }]));
+  const ownerByTenant = new Map<string, string>();
+  for (const o of owners ?? []) if (!ownerByTenant.has(o.tenant_id as string)) ownerByTenant.set(o.tenant_id as string, o.user_id as string);
+
+  // The owner's name and email live on their login.
+  const ownerIds = [...new Set(ownerByTenant.values())];
+  const people = new Map<string, { name: string | null; email: string | null }>();
+  await Promise.all(
+    ownerIds.map(async (userId) => {
+      const { data } = await supabase.auth.admin.getUserById(userId);
+      const meta = data.user?.user_metadata as Record<string, unknown> | undefined;
+      people.set(userId, { name: typeof meta?.full_name === "string" ? meta.full_name : null, email: data.user?.email ?? null });
+    }),
+  );
+
+  return tenantRows.map((t) => {
+    const sub = subByTenant.get(t.id as string);
+    const owner = people.get(ownerByTenant.get(t.id as string) ?? "");
+    return {
+      id: t.id as string,
+      store_name: (t.display_name as string | null)?.trim() || (t.name as string | null) || "Unnamed store",
+      slug: (t.subdomain as string | null) || (t.name as string | null) || (t.id as string),
+      plan: sub?.plan ?? null,
+      status: sub?.status ?? null,
+      owner_name: owner?.name ?? null,
+      owner_email: owner?.email ?? null,
+      created_at: (t.created_at as string | null) ?? null,
+    };
+  });
+}
+
+export async function getPlatformStoreById(id: string): Promise<PlatformStore | null> {
+  const stores = await getPlatformStores();
+  return stores.find((s) => s.id === id) || null;
+}

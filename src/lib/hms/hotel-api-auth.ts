@@ -58,7 +58,10 @@ export async function requireHotelApiMember(slug: string) {
   // from the session here on the server and never from the request.
   const actor: Actor = {
     userId: acting.id,
-    name: actorDisplayName(acting, membership.username),
+    // XYVOO staff working in the hotel as support are named as such in the hotel's own activity log.
+    name: membership.supportUntil
+      ? `XYVOO support (${acting.email ?? actorDisplayName(acting, membership.username)})`
+      : actorDisplayName(acting, membership.username),
     department: departmentRole,
     staffLevel: membership.staffLevel,
     role: membership.role,
