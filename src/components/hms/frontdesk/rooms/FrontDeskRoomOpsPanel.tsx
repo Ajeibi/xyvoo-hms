@@ -23,6 +23,7 @@ import { Input } from "@/components/ui/input";
 import type { RoomsRoleCapabilities } from "@/lib/hms/rooms-rbac";
 import type { FrontDeskRoomBoardItem } from "@/lib/hms/front-desk-board";
 import type { RoomSuggestion } from "@/lib/hms/rooms-ai";
+import { toastError, toastSuccess } from "@/lib/app-toast";
 import { useRoomsMutation } from "./useRoomsMutation";
 import { AssignPanel } from "./ops/AssignPanel";
 import { BlockPanel } from "./ops/BlockPanel";
@@ -138,6 +139,7 @@ export function FrontDeskRoomOpsDialog({
   const [targetRoomSearch, setTargetRoomSearch] = useState("");
   const [priority, setPriority] = useState("urgent");
   const [blockType, setBlockType] = useState("temporary");
+  const [raiseWorkOrder, setRaiseWorkOrder] = useState(true);
   const [roomBCode, setRoomBCode] = useState("");
   const [roomOptions, setRoomOptions] = useState<RoomOption[]>([]);
   const [connectingLinks, setConnectingLinks] = useState<
@@ -231,10 +233,21 @@ export function FrontDeskRoomOpsDialog({
           reason,
           startAt: blockStart ? new Date(blockStart).toISOString() : undefined,
           endAt: blockEnd ? new Date(blockEnd).toISOString() : null,
+          ...(blockType === "maintenance_hold" ? { raiseWorkOrder } : {}),
         },
-        { successMessage: "Room blocked", errorTitle: "Could not block room" },
+        { errorTitle: "Could not block room" },
       );
       ok = result.ok;
+      if (ok) {
+        const woNumber = result.data.workOrderNumber ? String(result.data.workOrderNumber) : null;
+        const woError = result.data.workOrderError ? String(result.data.workOrderError) : null;
+        if (woError) {
+          // The block stands; Maintenance's dashboard lists it under rooms blocked with no work order.
+          toastError("Room blocked, but no work order", woError);
+        } else {
+          toastSuccess("Room blocked", woNumber ? `Work order ${woNumber} sent to Maintenance.` : undefined);
+        }
+      }
     } else if (action === "priority-clean" && room) {
       const result = await run(
         `/api/hotel/frontdesk/rooms/${room.id}/priority-clean`,
@@ -408,6 +421,8 @@ export function FrontDeskRoomOpsDialog({
               onBlockEndChange={setBlockEnd}
               activeBlocks={activeBlocks}
               onDeactivateBlock={deactivateBlock}
+              raiseWorkOrder={raiseWorkOrder}
+              onRaiseWorkOrderChange={setRaiseWorkOrder}
             />
           ) : null}
           {action !== "change-assignment" ? (

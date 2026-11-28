@@ -4,6 +4,9 @@ import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { writeAuditLog, emitNotification } from "@/lib/hms/front-desk-ops";
 import { getRoomsCapabilities } from "@/lib/hms/rooms-rbac";
 import { setRoomStatus } from "@/lib/hms/room-status";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { createWorkOrder, type Actor } from "@/lib/hms/maintenance-orders";
+import { adoptBlock } from "@/lib/hms/maintenance-rooms";
 
 const PostSchema = z.object({
   slug: z.string().min(1),
@@ -12,7 +15,44 @@ const PostSchema = z.object({
   startAt: z.string().datetime().optional(),
   endAt: z.string().datetime().nullable().optional(),
   notes: z.string().max(1000).optional(),
+  /** Maintenance hold only: also raise a work order that holds this block, so completing it lifts the block. */
+  raiseWorkOrder: z.boolean().optional(),
 });
+
+/**
+ * Raises the Maintenance work order for a maintenance-hold block and links the block to it, in
+ * the same request, so the room is never out of order with nobody on the repair. The block's id
+ * is the order's reference, so a retried request finds the same order. A failure here does not
+ * undo the block: the room really is out of order, and the Maintenance dashboard lists blocks
+ * with no order so someone can still pick it up.
+ */
+async function raiseOrderForBlock(
+  service: SupabaseClient,
+  tenantId: string,
+  roomUnitId: string,
+  blockId: string,
+  reason: string,
+  notes: string | null,
+  actor: Actor,
+): Promise<{ woNumber: string | null; error: string | null }> {
+  const created = await createWorkOrder(service, {
+    tenantId,
+    title: reason,
+    description: [notes?.trim() || null, "Raised by the front desk when the room was blocked."].filter(Boolean).join("\n"),
+    // A room that can't be sold costs money every night, so it starts high, not normal.
+    priority: "high",
+    source: "front_desk",
+    roomUnitId,
+    externalRef: blockId,
+    actor,
+  });
+  if (created.error || !created.workOrder) return { woNumber: null, error: created.error ?? "Could not raise the work order." };
+  if (!created.workOrder.roomBlockId) {
+    const adopted = await adoptBlock(service, tenantId, created.workOrder.id, blockId, actor);
+    if (adopted.error) return { woNumber: created.workOrder.woNumber, error: adopted.error };
+  }
+  return { woNumber: created.workOrder.woNumber, error: null };
+}
 
 const PatchSchema = z.object({
   slug: z.string().min(1),
@@ -91,7 +131,27 @@ export async function POST(
       entityId: id,
     });
 
-    return NextResponse.json({ ok: true, blockId: data.id });
+    let workOrder: { woNumber: string | null; error: string | null } | null = null;
+    if (body.blockType === "maintenance_hold" && body.raiseWorkOrder) {
+      const meta = (auth.user.user_metadata ?? {}) as Record<string, unknown>;
+      const name = (typeof meta.full_name === "string" && meta.full_name) || auth.user.email || null;
+      workOrder = await raiseOrderForBlock(
+        auth.service,
+        auth.tenant.id,
+        id,
+        data.id as string,
+        body.reason,
+        body.notes ?? null,
+        { userId: auth.user.id, name },
+      );
+    }
+
+    return NextResponse.json({
+      ok: true,
+      blockId: data.id,
+      workOrderNumber: workOrder?.woNumber ?? null,
+      workOrderError: workOrder?.error ?? null,
+    });
   } catch (e) {
     if (e instanceof z.ZodError) {
       return NextResponse.json({ error: e.issues[0]?.message }, { status: 400 });

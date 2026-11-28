@@ -12,7 +12,11 @@ export function BlockPanel({
   onBlockEndChange,
   activeBlocks,
   onDeactivateBlock,
+  raiseWorkOrder,
+  onRaiseWorkOrderChange,
 }: {
+  raiseWorkOrder: boolean;
+  onRaiseWorkOrderChange: (v: boolean) => void;
   blockType: string;
   onBlockTypeChange: (v: string) => void;
   blockStart: string;
@@ -34,6 +38,23 @@ export function BlockPanel({
         <option value="soft">Soft block</option>
         <option value="maintenance_hold">Maintenance hold</option>
       </select>
+      {blockType === "maintenance_hold" ? (
+        <label className="flex items-start gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700">
+          <input
+            type="checkbox"
+            className="mt-0.5 h-4 w-4"
+            checked={raiseWorkOrder}
+            onChange={(e) => onRaiseWorkOrderChange(e.target.checked)}
+          />
+          <span>
+            Also raise a Maintenance work order
+            <span className="block text-xs text-slate-500">
+              The reason becomes the order&apos;s title. When Maintenance completes it, the block lifts and the room goes to
+              housekeeping.
+            </span>
+          </span>
+        </label>
+      ) : null}
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <Input type="datetime-local" value={blockStart} onChange={(e) => onBlockStartChange(e.target.value)} />
         <Input type="datetime-local" value={blockEnd} onChange={(e) => onBlockEndChange(e.target.value)} />
