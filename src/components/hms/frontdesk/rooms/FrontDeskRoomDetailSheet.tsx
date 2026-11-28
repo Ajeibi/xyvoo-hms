@@ -32,6 +32,9 @@ import { ROOM_STATUS_CELL_CLASS } from "../board/status-styles";
 import { cn } from "@/lib/utils";
 import { toastError, toastSuccess } from "@/lib/app-toast";
 import type { RoomOpsAction } from "./FrontDeskRoomOpsPanel";
+import type { RoomOpenWorkOrder } from "@/lib/hms/rooms-ai";
+import { PRIORITY_LABEL, STATUS_LABEL, describeDue } from "@/lib/hms/maintenance-shared";
+import { PRIORITY_CHIP } from "./FrontDeskMaintenanceInsights";
 
 const ROOM_UNIT_STATUS_OPTIONS: { value: string; label: string }[] = [
   { value: "vacant_clean", label: "Vacant — clean" },
@@ -94,6 +97,7 @@ export function FrontDeskRoomDetailSheet({
   const [assets, setAssets] = useState<
     { id: string; assetType: string; label: string; condition: string; serialNumber: string | null }[]
   >([]);
+  const [openOrders, setOpenOrders] = useState<RoomOpenWorkOrder[] | null>(null);
   const [supplementLoading, setSupplementLoading] = useState(false);
   const [supplementError, setSupplementError] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -176,6 +180,21 @@ export function FrontDeskRoomDetailSheet({
     }
   }, [room, slug, assetsRequested]);
 
+  const canSeeOrders = capabilities.canBlockRoom || capabilities.canLogIncidents;
+
+  const loadOpenOrders = useCallback(async () => {
+    if (!room || !canSeeOrders) return;
+    try {
+      const res = await fetch(
+        `/api/hotel/frontdesk/rooms/maintenance-insights?slug=${encodeURIComponent(slug)}&roomUnitId=${encodeURIComponent(room.id)}`,
+      );
+      const j = (await res.json()) as { orders?: RoomOpenWorkOrder[] };
+      setOpenOrders(res.ok ? (j.orders ?? []) : []);
+    } catch {
+      setOpenOrders([]);
+    }
+  }, [room, slug, canSeeOrders]);
+
   const load = useCallback(
     async (force = false) => {
       if (!room) return;
@@ -184,9 +203,10 @@ export function FrontDeskRoomDetailSheet({
       setHistory(null);
       setAssetsRequested(false);
       setAssets([]);
+      void loadOpenOrders();
       await loadSupplement(force);
     },
-    [room, loadSupplement],
+    [room, loadSupplement, loadOpenOrders],
   );
 
   useEffect(() => {
@@ -194,12 +214,14 @@ export function FrontDeskRoomDetailSheet({
     setDetail(null);
     setHistory(null);
     setAssets([]);
+    setOpenOrders(null);
     setStatusError(null);
     setSupplementError(false);
     setHistoryRequested(false);
     setAssetsRequested(false);
     void loadSupplement();
-  }, [open, room?.id, loadSupplement]);
+    void loadOpenOrders();
+  }, [open, room?.id, loadSupplement, loadOpenOrders]);
 
   useEffect(() => {
     if (!detail || !capabilities.canEditNotes || assetsRequested) return;
@@ -606,6 +628,46 @@ export function FrontDeskRoomDetailSheet({
                           {b.end_at ? ` → ${formatBoardDateTime(b.end_at)}` : ""}
                         </p>
                       </div>
+                    ))}
+                  </CardContent>
+                </Card>
+              ) : null}
+
+              {canSeeOrders && openOrders === null ? <InlineCardSkeleton title="Open work orders" /> : null}
+
+              {openOrders && openOrders.length > 0 ? (
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="text-base">Open work orders</CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-2 text-sm">
+                    {openOrders.map((o) => (
+                      <Link
+                        key={o.id}
+                        href={`/hms/${slug}/maintenance/orders/${o.id}`}
+                        className="flex items-start justify-between gap-3 rounded-lg border bg-white p-3 hover:bg-slate-50"
+                      >
+                        <span className="min-w-0">
+                          <span className="block font-medium text-slate-900">
+                            <span className="mr-1.5 font-mono text-xs text-slate-500">{o.woNumber}</span>
+                            {o.title}
+                          </span>
+                          <span className="mt-0.5 block text-xs text-slate-600">
+                            {STATUS_LABEL[o.status]} ·{" "}
+                            <span className={o.overdue ? "font-semibold text-red-700" : undefined}>
+                              {o.status === "on_hold" ? "On hold" : describeDue(o.slaDueAt)}
+                            </span>
+                          </span>
+                        </span>
+                        <span
+                          className={cn(
+                            "shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase",
+                            PRIORITY_CHIP[o.priority],
+                          )}
+                        >
+                          {PRIORITY_LABEL[o.priority]}
+                        </span>
+                      </Link>
                     ))}
                   </CardContent>
                 </Card>

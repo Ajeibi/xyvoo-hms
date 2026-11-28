@@ -2,6 +2,14 @@
 
 import { useEffect, useState } from "react";
 import type { MaintenanceInsight } from "@/lib/hms/rooms-ai";
+import { PRIORITY_LABEL, type WoPriority } from "@/lib/hms/maintenance-shared";
+
+export const PRIORITY_CHIP: Record<WoPriority, string> = {
+  urgent: "bg-red-100 text-red-800",
+  high: "bg-orange-100 text-orange-800",
+  normal: "bg-slate-100 text-slate-700",
+  low: "bg-slate-50 text-slate-500",
+};
 
 export function FrontDeskMaintenanceInsights({
   slug,
@@ -24,7 +32,7 @@ export function FrontDeskMaintenanceInsights({
   return (
     <section className="rounded-2xl border border-amber-200 bg-amber-50/60 p-4">
       <h2 className="text-sm font-semibold text-amber-950">Rooms needing attention</h2>
-      <p className="mt-1 text-xs text-amber-800">Predictive signals from incidents and blocks</p>
+      <p className="mt-1 text-xs text-amber-800">Open work orders, repeat faults, incidents and blocks</p>
       <ul className="mt-3 space-y-2">
         {insights.slice(0, 5).map((i) => (
           <li key={i.roomUnitId}>
@@ -35,7 +43,26 @@ export function FrontDeskMaintenanceInsights({
             >
               <span>
                 <span className="font-semibold text-slate-900">Room {i.roomCode}</span>
-                <span className="mt-0.5 block text-xs text-slate-600">{i.signals.join(" · ")}</span>
+                {i.workOrders && (i.workOrders.open > 0 || i.workOrders.repeatFault) ? (
+                  <span className="mt-1 flex flex-wrap gap-1">
+                    {i.workOrders.topPriority ? (
+                      <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${PRIORITY_CHIP[i.workOrders.topPriority]}`}>
+                        {i.workOrders.open} open · {PRIORITY_LABEL[i.workOrders.topPriority]}
+                      </span>
+                    ) : null}
+                    {i.workOrders.overdue ? (
+                      <span className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">Overdue</span>
+                    ) : null}
+                    {i.workOrders.repeatFault ? (
+                      <span className="rounded bg-violet-100 px-1.5 py-0.5 text-[10px] font-semibold text-violet-800">
+                        Repeat fault · {i.workOrders.last90Days} in 90 days
+                      </span>
+                    ) : null}
+                  </span>
+                ) : null}
+                {i.signals.length > 0 ? (
+                  <span className="mt-0.5 block text-xs text-slate-600">{i.signals.join(" · ")}</span>
+                ) : null}
               </span>
               <span
                 className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
