@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { getGuestsDirectory } from "@/lib/hms/guests-directory";
 import { canEditGuests, requireGuestsApi } from "@/lib/hms/guest-access";
 import { guestFieldsSchema } from "@/lib/hms/guest-fields";
@@ -44,7 +45,7 @@ export async function GET(req: Request) {
       pageSize: url.searchParams.get("pageSize") ?? undefined,
       segment: url.searchParams.get("segment") ?? undefined,
     });
-    const auth = await requireGuestsApi(query.slug);
+    const auth = await requireHotelApiMember(query.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const payload = await getGuestsDirectory(auth.tenant.id, {

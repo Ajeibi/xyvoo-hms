@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireHotelApiSection, GUEST_DETAILS_DENIED, FRONT_DESK_ACTION_DENIED } from "@/lib/hms/hotel-api-auth";
-import { FRONT_DESK_GUEST_SECTIONS } from "@/lib/hms/department-access";
+import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
 import { getRequestsIncidentsCapabilities } from "@/lib/hms/requests-incidents-rbac";
 import { WAITLIST_STATUSES, listWaitlistEntries } from "@/lib/hms/waitlist";
@@ -34,7 +33,7 @@ export async function GET(req: Request) {
       status: url.searchParams.get("status") ?? undefined,
     });
 
-    const auth = await requireHotelApiSection(query.slug, FRONT_DESK_GUEST_SECTIONS, GUEST_DETAILS_DENIED);
+    const auth = await requireHotelApiMember(query.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const caps = getRequestsIncidentsCapabilities({ membershipRole: auth.role, departmentRoles: auth.departmentRoles });
@@ -61,7 +60,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const body = PostBody.parse(await req.json());
-    const auth = await requireHotelApiSection(body.slug, FRONT_DESK_GUEST_SECTIONS, FRONT_DESK_ACTION_DENIED);
+    const auth = await requireHotelApiMember(body.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const caps = getRequestsIncidentsCapabilities({ membershipRole: auth.role, departmentRoles: auth.departmentRoles });

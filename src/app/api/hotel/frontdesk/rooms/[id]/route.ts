@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireHotelApiSection, GUEST_DETAILS_DENIED } from "@/lib/hms/hotel-api-auth";
-import { ROOM_BOARD_SECTIONS } from "@/lib/hms/department-access";
+import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { getRoomDetail } from "@/lib/hms/rooms-workbench";
 import { normalizePricingSetup, normalizeRoomTypes } from "@/lib/hms/room-pricing";
 
@@ -15,7 +14,7 @@ export async function GET(
     const slug = url.searchParams.get("slug");
     if (!slug) return NextResponse.json({ error: "slug required" }, { status: 400 });
 
-    const auth = await requireHotelApiSection(slug, ROOM_BOARD_SECTIONS, GUEST_DETAILS_DENIED);
+    const auth = await requireHotelApiMember(slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const pricing = normalizePricingSetup(auth.tenant.pricing_setup);

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireHotelApiMember, requireHotelApiSection, SETTINGS_DENIED, SETTINGS_SECTIONS } from "@/lib/hms/hotel-api-auth";
+import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { createGuestServiceCategory, listGuestServiceCategories } from "@/lib/hms/guest-service-categories";
 
 const QuerySchema = z.object({ slug: z.string().min(1) });
@@ -33,7 +33,7 @@ const PostSchema = z.object({
 export async function POST(req: Request) {
   try {
     const body = PostSchema.parse(await req.json());
-    const auth = await requireHotelApiSection(body.slug, SETTINGS_SECTIONS, SETTINGS_DENIED);
+    const auth = await requireHotelApiMember(body.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const { row, error } = await createGuestServiceCategory(auth.service, {

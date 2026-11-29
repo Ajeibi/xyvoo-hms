@@ -2,8 +2,7 @@ import { NextResponse } from "next/server";
 import { HmsDataUnavailableError } from "@/lib/hms/data-unavailable";
 import { hmsDataUnavailableResponse } from "@/lib/hms/data-unavailable-response";
 import { z } from "zod";
-import { requireHotelApiSection, GUEST_DETAILS_DENIED } from "@/lib/hms/hotel-api-auth";
-import { ROOM_BOARD_SECTIONS } from "@/lib/hms/department-access";
+import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { getRoomsWorkbenchData, type RoomsWorkbenchFilters } from "@/lib/hms/rooms-workbench";
 import { normalizePricingSetup, normalizeRoomTypes } from "@/lib/hms/room-pricing";
 
@@ -34,7 +33,7 @@ export async function GET(req: Request) {
       readyOnly: url.searchParams.get("readyOnly") ?? undefined,
     });
 
-    const auth = await requireHotelApiSection(query.slug, ROOM_BOARD_SECTIONS, GUEST_DETAILS_DENIED);
+    const auth = await requireHotelApiMember(query.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const pricing = normalizePricingSetup(auth.tenant.pricing_setup);

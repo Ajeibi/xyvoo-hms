@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireHotelApiSection, GUEST_DETAILS_DENIED } from "@/lib/hms/hotel-api-auth";
-import { IN_HOUSE_GUEST_SECTIONS } from "@/lib/hms/department-access";
+import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { getGuestServicesCapabilities } from "@/lib/hms/guest-services-rbac";
 import { listInHouseGuestsForTenant } from "@/lib/hms/guest-services";
 
@@ -13,7 +12,7 @@ export async function GET(req: Request) {
   try {
     const url = new URL(req.url);
     const query = QuerySchema.parse({ slug: url.searchParams.get("slug") });
-    const auth = await requireHotelApiSection(query.slug, IN_HOUSE_GUEST_SECTIONS, GUEST_DETAILS_DENIED);
+    const auth = await requireHotelApiMember(query.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const caps = getGuestServicesCapabilities({ membershipRole: auth.role, departmentRoles: auth.departmentRoles });

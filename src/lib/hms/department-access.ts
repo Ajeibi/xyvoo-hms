@@ -99,18 +99,6 @@ export const CASHIER_SECTIONS: HmsSectionKey[] = [
   "cashier-settings",
 ];
 
-/**
- * Who may read the front desk's guest lists (waitlist, incidents, arrivals, guest services): the front desk
- * and reservations. Kitchen, Housekeeping, a point of sale and the rest never get guest names, phones or emails.
- */
-export const FRONT_DESK_GUEST_SECTIONS: HmsSectionKey[] = ["frontdesk", "reservations"];
-
-/** The room board shows who is in each room: the front desk, reservations and the admin Rooms screen. */
-export const ROOM_BOARD_SECTIONS: HmsSectionKey[] = [...FRONT_DESK_GUEST_SECTIONS, "rooms"];
-
-/** In-house guests are also picked by Accounts when it bills a guest (customer invoices). */
-export const IN_HOUSE_GUEST_SECTIONS: HmsSectionKey[] = [...FRONT_DESK_GUEST_SECTIONS, "accounts"];
-
 export type HmsNavIconKey =
   | "dashboard"
   | "frontdesk"

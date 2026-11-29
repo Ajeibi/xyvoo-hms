@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireHotelApiSection, GUEST_DETAILS_DENIED, FRONT_DESK_ACTION_DENIED } from "@/lib/hms/hotel-api-auth";
-import { ROOM_BOARD_SECTIONS } from "@/lib/hms/department-access";
+import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { writeAuditLog, emitNotification } from "@/lib/hms/front-desk-ops";
 import { getRoomsCapabilities } from "@/lib/hms/rooms-rbac";
 
@@ -11,7 +10,7 @@ export async function GET(req: Request) {
     const slug = url.searchParams.get("slug");
     if (!slug) return NextResponse.json({ error: "slug required" }, { status: 400 });
 
-    const auth = await requireHotelApiSection(slug, ROOM_BOARD_SECTIONS, GUEST_DETAILS_DENIED);
+    const auth = await requireHotelApiMember(slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const { data: links } = await auth.service
@@ -57,7 +56,7 @@ const PostSchema = z.object({
 export async function POST(req: Request) {
   try {
     const body = PostSchema.parse(await req.json());
-    const auth = await requireHotelApiSection(body.slug, ROOM_BOARD_SECTIONS, FRONT_DESK_ACTION_DENIED);
+    const auth = await requireHotelApiMember(body.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const caps = getRoomsCapabilities(auth.role);
@@ -133,7 +132,7 @@ const DeleteSchema = z.object({
 export async function DELETE(req: Request) {
   try {
     const body = DeleteSchema.parse(await req.json());
-    const auth = await requireHotelApiSection(body.slug, ROOM_BOARD_SECTIONS, FRONT_DESK_ACTION_DENIED);
+    const auth = await requireHotelApiMember(body.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const caps = getRoomsCapabilities(auth.role);

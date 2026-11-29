@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireHotelApiSection, GUEST_DETAILS_DENIED, FRONT_DESK_ACTION_DENIED } from "@/lib/hms/hotel-api-auth";
-import { ROOM_BOARD_SECTIONS } from "@/lib/hms/department-access";
+import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { getRoomsCapabilities } from "@/lib/hms/rooms-rbac";
 
 const PostSchema = z.object({
@@ -36,7 +35,7 @@ export async function GET(
     const slug = url.searchParams.get("slug");
     if (!slug) return NextResponse.json({ error: "slug required" }, { status: 400 });
 
-    const auth = await requireHotelApiSection(slug, ROOM_BOARD_SECTIONS, GUEST_DETAILS_DENIED);
+    const auth = await requireHotelApiMember(slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const { data, error } = await auth.service
@@ -71,7 +70,7 @@ export async function POST(
   try {
     const { id } = await params;
     const body = PostSchema.parse(await req.json());
-    const auth = await requireHotelApiSection(body.slug, ROOM_BOARD_SECTIONS, FRONT_DESK_ACTION_DENIED);
+    const auth = await requireHotelApiMember(body.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const caps = getRoomsCapabilities(auth.role);
@@ -111,7 +110,7 @@ export async function PATCH(
   try {
     const { id } = await params;
     const body = PatchSchema.parse(await req.json());
-    const auth = await requireHotelApiSection(body.slug, ROOM_BOARD_SECTIONS, FRONT_DESK_ACTION_DENIED);
+    const auth = await requireHotelApiMember(body.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
@@ -144,7 +143,7 @@ export async function DELETE(
   try {
     const { id } = await params;
     const body = DeleteSchema.parse(await req.json());
-    const auth = await requireHotelApiSection(body.slug, ROOM_BOARD_SECTIONS, FRONT_DESK_ACTION_DENIED);
+    const auth = await requireHotelApiMember(body.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const { error } = await auth.service

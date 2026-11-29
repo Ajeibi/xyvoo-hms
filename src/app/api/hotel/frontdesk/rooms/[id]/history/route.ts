@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireHotelApiSection, GUEST_DETAILS_DENIED } from "@/lib/hms/hotel-api-auth";
-import { ROOM_BOARD_SECTIONS } from "@/lib/hms/department-access";
+import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { getRoomHistory } from "@/lib/hms/rooms-workbench";
 
 export async function GET(
@@ -13,7 +12,7 @@ export async function GET(
     const slug = url.searchParams.get("slug");
     if (!slug) return NextResponse.json({ error: "slug required" }, { status: 400 });
 
-    const auth = await requireHotelApiSection(slug, ROOM_BOARD_SECTIONS, GUEST_DETAILS_DENIED);
+    const auth = await requireHotelApiMember(slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const history = await getRoomHistory({ tenantId: auth.tenant.id, roomUnitId: id });
