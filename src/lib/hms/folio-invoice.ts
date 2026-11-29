@@ -2,8 +2,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { EARLY_CHECKOUT_ADJUSTMENT_REF, fetchFolioLines, isBookedStayLine, stayLinePart, type FolioLineRow } from "@/lib/hms/folio";
 import { EXTRA_NIGHT_REF_PREFIX } from "@/lib/hms/folio-extra-nights";
 import { DISCOUNT_REF_PREFIX } from "@/lib/hms/folio-discounts";
-import { normalizePricingSetup } from "@/lib/hms/room-pricing";
-import { badge, detailsPanel } from "@/lib/mail/layout";
+import { normalizePricingSetup, normalizeRoomTypes } from "@/lib/hms/room-pricing";
+import { badge, detailsPanel, escapeHtml } from "@/lib/mail/layout";
 import { sendBrandedEmail } from "@/lib/mail/mailtrap";
 import { TaggedPdf, type TableCell } from "@/lib/store/receipts-pdf";
 import { fileSlug, pdfMoney } from "@/lib/store/receipts-format";
@@ -141,6 +141,8 @@ export type InvoiceData = InvoiceBody & {
     contactEmail: string | null;
   };
   roomCode: string | null;
+  roomType: string | null;
+  adults: number | null;
   confirmationCode: string;
   folioNumber: string;
   invoiceNumber: string | null;
@@ -162,7 +164,7 @@ export async function loadInvoiceData(supabase: SupabaseClient, tenantId: string
     .schema("hotel")
     .from("reservations")
     .select(
-      "id,status,confirmation_code,folio_number,arrival_at,departure_at,checked_in_at,checked_out_at,nights,room_unit_id,bill_to_account,po_number,bill_to_contact_name,bill_to_contact_phone,bill_to_contact_email,invoice_number,invoice_issued_at,reservation_guests(is_primary,guests(first_name,last_name,title,email,phone,whatsapp))",
+      "id,status,confirmation_code,folio_number,arrival_at,departure_at,checked_in_at,checked_out_at,nights,adults,room_type_code,room_unit_id,bill_to_account,po_number,bill_to_contact_name,bill_to_contact_phone,bill_to_contact_email,invoice_number,invoice_issued_at,reservation_guests(is_primary,guests(first_name,last_name,title,email,phone,whatsapp))",
     )
     .eq("tenant_id", tenantId)
     .eq("id", reservationId)
@@ -181,7 +183,7 @@ export async function loadInvoiceData(supabase: SupabaseClient, tenantId: string
   }
 
   const [{ data: tenant }, { data: profile }, { data: settings }, { data: unit }, lines] = await Promise.all([
-    supabase.from("tenants").select("name,display_name,logo_url,pricing_setup").eq("id", tenantId).maybeSingle(),
+    supabase.from("tenants").select("name,display_name,logo_url,pricing_setup,room_types").eq("id", tenantId).maybeSingle(),
     // One profile per staff member; the hotel's contact details are on the one that has them.
     supabase
       .schema("hotel")
@@ -227,6 +229,10 @@ export async function loadInvoiceData(supabase: SupabaseClient, tenantId: string
       contactEmail: (r.bill_to_contact_email as string | null) ?? null,
     },
     roomCode: (unit?.room_code as string | undefined) ?? null,
+    roomType: r.room_type_code
+      ? (normalizeRoomTypes(tenant?.room_types).find((t) => t.id === r.room_type_code)?.name ?? (r.room_type_code as string))
+      : null,
+    adults: Number(r.adults) || null,
     confirmationCode: r.confirmation_code as string,
     folioNumber: r.folio_number as string,
     invoiceNumber,
@@ -360,6 +366,141 @@ export async function buildInvoicePdf(supabase: SupabaseClient, tenantId: string
   }
 }
 
+function dateTime(iso: string | null) {
+  if (!iso) return "";
+  const t = new Date(iso);
+  const time = t.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
+  return `${longDate(iso)}, ${time}`;
+}
+
+type Row = { label: string; value: string };
+
+/** The stay itself: who, which room, when, how long, and the references to quote. */
+export function stayRows(d: InvoiceData): Row[] {
+  const nights = d.nights > 0 ? `${d.nights} night${d.nights === 1 ? "" : "s"}` : "";
+  return [
+    { label: "Guest", value: d.guest.name },
+    ...(d.roomCode ? [{ label: "Room", value: d.roomType ? `${d.roomCode} (${d.roomType})` : d.roomCode }] : d.roomType ? [{ label: "Room type", value: d.roomType }] : []),
+    ...(d.adults ? [{ label: "Guests", value: `${d.adults} adult${d.adults === 1 ? "" : "s"}` }] : []),
+    ...(d.arrivalAt ? [{ label: d.isFinal ? "Checked in" : "Arrived", value: dateTime(d.arrivalAt) }] : []),
+    ...(d.departureAt ? [{ label: d.isFinal ? "Checked out" : "Departing", value: dateTime(d.departureAt) }] : []),
+    ...(nights ? [{ label: "Length of stay", value: nights }] : []),
+    ...(d.invoiceNumber ? [{ label: "Invoice number", value: d.invoiceNumber }] : []),
+    { label: "Booking reference", value: d.confirmationCode },
+    { label: "Bill number", value: d.folioNumber },
+    ...(d.company.account ? [{ label: "Billed to company", value: `${d.company.account}${d.company.po ? `, PO ${d.company.po}` : ""}` }] : []),
+  ];
+}
+
+/** Charges before tax, each tax, the total, every payment, and what is left. */
+export function summaryRows(d: InvoiceBody, money: (v: number) => string): Row[] {
+  const settled = Math.abs(d.balance) < 0.01;
+  return [
+    { label: "Charges before tax", value: money(d.itemsTotal) },
+    ...d.taxes.map((t) => ({ label: t.label, value: money(t.amount) })),
+    { label: "Total", value: money(d.total) },
+    ...(d.payments.length ? d.payments.map((p) => ({ label: `${p.description}, ${p.date}`, value: money(-p.amount) })) : [{ label: "No payments yet", value: money(0) }]),
+    settled
+      ? { label: "Balance", value: "Paid in full" }
+      : { label: d.balance > 0 ? "Balance due" : "Owed back to you", value: money(Math.abs(d.balance)) },
+  ];
+}
+
+const CELL = "padding:10px 14px;border-bottom:1px solid #e3e8ef;font-size:14px;color:#1f2a37;vertical-align:top";
+
+function sectionHeading(text: string) {
+  return `<p style="margin:28px 0 10px;color:#0b2545;font-size:13px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase">${escapeHtml(text)}</p>`;
+}
+
+function chargesTable(items: InvoiceItem[], money: (v: number) => string) {
+  const rows = items.length
+    ? items
+        .map(
+          (i) => `<tr>
+        <td style="${CELL};width:70px;color:#5b6b7f;white-space:nowrap">${escapeHtml(i.date)}</td>
+        <td style="${CELL}">${escapeHtml(i.description)}</td>
+        <td style="${CELL};text-align:right;white-space:nowrap;font-weight:600">${escapeHtml(money(i.amount))}</td>
+      </tr>`,
+        )
+        .join("")
+    : `<tr><td colspan="3" style="${CELL};color:#5b6b7f">No charges</td></tr>`;
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;border:1px solid #e3e8ef;border-radius:12px">
+    <tr>
+      <th align="left" style="${CELL};background:#f5f8fb;font-size:12px;color:#5b6b7f">Date</th>
+      <th align="left" style="${CELL};background:#f5f8fb;font-size:12px;color:#5b6b7f">Description</th>
+      <th align="right" style="${CELL};background:#f5f8fb;font-size:12px;color:#5b6b7f">Amount</th>
+    </tr>${rows}</table>`;
+}
+
+function summaryTable(rows: Row[]) {
+  const strong = (label: string) => label === "Total" || label === "Balance" || label === "Balance due" || label === "Owed back to you";
+  const body = rows
+    .map((r) => {
+      const w = strong(r.label) ? "font-weight:700;color:#0b2545" : "";
+      return `<tr>
+        <td style="${CELL};${w}">${escapeHtml(r.label)}</td>
+        <td style="${CELL};text-align:right;white-space:nowrap;${w || "font-weight:600"}">${escapeHtml(r.value)}</td>
+      </tr>`;
+    })
+    .join("");
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;border:1px solid #e3e8ef;border-radius:12px">${body}</table>`;
+}
+
+/** What the bill email says: the stay, every charge, taxes, payments and the balance. Pure, so it can be previewed. */
+export function invoiceEmailContent(d: InvoiceData) {
+  const money = (v: number) => formatShopCurrency(v, d.currency);
+  const settled = Math.abs(d.balance) < 0.01;
+  const docName = d.isFinal ? `invoice${d.invoiceNumber ? ` ${d.invoiceNumber}` : ""}` : "bill so far";
+  const status = settled ? "Paid in full" : d.balance > 0 ? `Balance due: ${money(d.balance)}` : `Owed back to you: ${money(-d.balance)}`;
+  const stay = stayRows(d);
+  const summary = summaryRows(d, money);
+  const quote = d.invoiceNumber ?? d.folioNumber;
+  return {
+    subject: d.isFinal ? `Your stay and invoice from ${d.hotelName}${d.invoiceNumber ? ` (${d.invoiceNumber})` : ""}` : `Your bill so far at ${d.hotelName}`,
+    text: [
+      `Hello ${d.guest.name},`,
+      "",
+      d.isFinal
+        ? `Thank you for staying at ${d.hotelName}. Here are the full details of your stay and what was charged. The invoice is also attached as a PDF.`
+        : `Here is your bill so far at ${d.hotelName}. It can still change before you check out. A PDF copy is attached.`,
+      "",
+      "YOUR STAY",
+      ...stay.map((r) => `${r.label}: ${r.value}`),
+      "",
+      "CHARGES",
+      ...(d.items.length ? d.items.map((i) => `${i.date}  ${i.description}  ${money(i.amount)}`) : ["No charges"]),
+      "",
+      "TAXES, PAYMENTS AND BALANCE",
+      ...summary.map((r) => `${r.label}: ${r.value}`),
+      "",
+      `Questions about this bill? Contact ${d.hotelName} and quote ${quote}.`,
+    ].join("\n"),
+    layout: {
+      preheader: `${d.hotelName}: total ${money(d.total)}. ${status}.`,
+      badges: [badge(settled ? "Paid" : d.isFinal ? "Invoice" : "Bill so far", settled ? "green" : "blue")],
+      title: d.isFinal ? "Thank you for staying with us" : "Your bill so far",
+      intro: d.isFinal
+        ? `Hello ${d.guest.name}, here are the full details of your stay at ${d.hotelName} and everything that was charged. Your ${docName} is also attached as a PDF.`
+        : `Hello ${d.guest.name}, here is your bill so far at ${d.hotelName}. It can still change before you check out. A PDF copy is attached.`,
+      body: [
+        sectionHeading("Your stay"),
+        detailsPanel(stay),
+        sectionHeading("Charges"),
+        chargesTable(d.items, money),
+        sectionHeading("Taxes, payments and balance"),
+        summaryTable(summary),
+        d.hotelLines.length || d.taxId
+          ? `<p style="margin:24px 0 0;color:#5b6b7f;font-size:13px;line-height:1.6">${escapeHtml(
+              [d.hotelName, ...d.hotelLines, d.taxId ? `Tax number (TIN): ${d.taxId}` : ""].filter(Boolean).join(" · "),
+            )}</p>`
+          : "",
+      ].join(""),
+      meta: `Questions about this bill? Contact ${d.hotelName} and quote ${quote}.`,
+      footerNote: `You're receiving this because you stayed at ${d.hotelName}.`,
+    },
+  };
+}
+
 /**
  * Emails the guest their invoice (or bill so far) with the PDF attached. `to` overrides the
  * guest's own address. Never throws: returns where it went, or why it didn't.
@@ -375,38 +516,9 @@ export async function sendInvoiceEmail(
     const to = params.to?.trim() || d.guest.email;
     if (!to) return { ok: false, error: "This guest has no email address. Enter one to send the bill." };
 
-    const money = (v: number) => formatShopCurrency(v, d.currency);
-    const settled = Math.abs(d.balance) < 0.01;
-    const docName = d.isFinal ? `invoice${d.invoiceNumber ? ` ${d.invoiceNumber}` : ""}` : "bill so far";
-    const status = settled ? "Paid in full" : d.balance > 0 ? `Balance due: ${money(d.balance)}` : `Owed back to you: ${money(-d.balance)}`;
     await sendBrandedEmail({
       to,
-      subject: d.isFinal ? `Your invoice from ${d.hotelName}${d.invoiceNumber ? ` (${d.invoiceNumber})` : ""}` : `Your bill so far at ${d.hotelName}`,
-      text: [
-        `Hello ${d.guest.name},`,
-        "",
-        `Your ${docName} from ${d.hotelName} is attached.`,
-        `Total: ${money(d.total)}`,
-        `Paid: ${money(d.paid)}`,
-        status,
-        "",
-        `Thank you for staying at ${d.hotelName}.`,
-      ].join("\n"),
-      layout: {
-        preheader: `${d.hotelName}: total ${money(d.total)}. ${status}.`,
-        badges: [badge(settled ? "Paid" : d.isFinal ? "Invoice" : "Bill so far", settled ? "green" : "blue")],
-        title: d.isFinal ? "Your invoice" : "Your bill so far",
-        intro: `Hello ${d.guest.name}, your ${docName} from ${d.hotelName} is attached to this email.`,
-        body: detailsPanel([
-          ...(d.invoiceNumber ? [{ label: "Invoice", value: d.invoiceNumber }] : []),
-          ...(d.roomCode ? [{ label: "Room", value: d.roomCode }] : []),
-          { label: "Booking", value: d.confirmationCode },
-          { label: "Total", value: money(d.total) },
-          { label: "Paid", value: money(d.paid) },
-          { label: settled ? "Status" : "Left to pay", value: settled ? "Paid in full" : money(Math.abs(d.balance)) },
-        ]),
-        footerNote: `You're receiving this because you stayed at ${d.hotelName}.`,
-      },
+      ...invoiceEmailContent(d),
       attachments: [{ filename: built.filename, content: built.bytes, contentType: "application/pdf" }],
     });
     return { ok: true, to, invoiceNumber: d.invoiceNumber };
