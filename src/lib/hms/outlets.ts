@@ -2,6 +2,7 @@ import { cache } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { addDaysToDate, postingDate } from "@/lib/hms/business-date";
+import { outletHasProducts } from "@/lib/hms/outlet-products";
 import {
   outletKey,
   type OutletBooksMode,
@@ -186,8 +187,8 @@ export async function countOutletLogins(service: SupabaseClient, tenantId: strin
 }
 
 /**
- * Deletes an outlet only while it has no history. Phase 1 has no sales or stock yet, so "history" is any login
- * or merge; later phases add their own tables to this check. Anything else: pause instead.
+ * Deletes an outlet only while it has no history: no login, merge or product. Later phases (stock, sales) add
+ * their own tables to this check. Anything else: pause instead.
  */
 export async function deleteOutletIfUnused(service: SupabaseClient, tenantId: string, outletId: string): Promise<Result<null>> {
   const key = outletKey(outletId);
@@ -197,6 +198,9 @@ export async function deleteOutletIfUnused(service: SupabaseClient, tenantId: st
   const merges = await service.schema("hotel").from("department_merges").select("id").eq("tenant_id", tenantId).or(`host_role.eq.${key},absorbed_role.eq.${key}`);
   if ((merges.data ?? []).length > 0) {
     return { ok: false, status: 409, error: "This point of sale is in a department merge. Remove the merge first, or pause it." };
+  }
+  if (await outletHasProducts(service, tenantId, outletId)) {
+    return { ok: false, status: 409, error: "This point of sale has products. Pause it instead; its records stay." };
   }
   const { error } = await service.schema("hotel").from("outlets").delete().eq("tenant_id", tenantId).eq("id", outletId);
   if (error) return { ok: false, error: friendly(error) };

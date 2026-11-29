@@ -55,14 +55,14 @@ export default async function OutletHomePage({ params }: { params: Promise<{ slu
           </div>
         </HmsCard>
         {pages.length > 0 ? (
-          <HmsCard title="Pages" description="These open as each part is built." meaning="stock">
+          <HmsCard title="Pages" description="The rest open as each part is built." meaning="stock">
             <ul className="divide-y divide-slate-100">
               {pages.map((p) => (
                 <li key={p.section} className="flex items-center justify-between py-2.5 text-sm">
                   <Link href={`${outletHomePath(slug, outlet.id)}/${p.section}`} className="font-medium text-slate-900 hover:underline">
                     {p.label}
                   </Link>
-                  <span className="text-slate-500">Coming soon</span>
+                  {p.built ? <span className="text-emerald-700">Open</span> : <span className="text-slate-500">Coming soon</span>}
                 </li>
               ))}
             </ul>

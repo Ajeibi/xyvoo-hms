@@ -80,10 +80,10 @@ export const isOutletTemplate = (value: unknown): value is OutletTemplate => val
 
 export const templateLabel = (template: OutletTemplate) => OUTLET_TEMPLATES.find((t) => t.key === template)?.label ?? template;
 
-/** Pages of an outlet, in menu order, and which templates have them. Phase 1 builds the frame; later phases fill them. */
-export const OUTLET_PAGES: { section: string; label: string; templates: OutletTemplate[]; phase: number }[] = [
+/** Pages of an outlet, in menu order, and which templates have them. `built` once its phase is done. */
+export const OUTLET_PAGES: { section: string; label: string; templates: OutletTemplate[]; phase: number; built?: boolean }[] = [
   { section: "till", label: "Till", templates: ["retail", "service"], phase: 4 },
-  { section: "products", label: "Products", templates: ["retail", "service"], phase: 2 },
+  { section: "products", label: "Products", templates: ["retail", "service"], phase: 2, built: true },
   { section: "stock", label: "Stock", templates: ["retail", "service"], phase: 3 },
   { section: "purchases", label: "Purchases", templates: ["retail", "service"], phase: 3 },
   { section: "shifts", label: "Shifts", templates: ["retail", "service"], phase: 4 },

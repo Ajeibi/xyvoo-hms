@@ -46,3 +46,18 @@ export async function requireOutletApi(slug: string, outletId: string, options: 
   }
   return { ...auth, outlet };
 }
+
+/** For routes that change an outlet's set-up (products, prices, categories): its HOD, or an owner/full admin. */
+export async function requireOutletManager(slug: string, outletId: string) {
+  const auth = await requireOutletApi(slug, outletId, { write: true });
+  if ("error" in auth && auth.error) return auth;
+  if (!hasFullHotelAccess(auth.role, auth.departmentRole) && auth.staffLevel !== "hod") {
+    return { error: "Only the head of this point of sale can change this." as const, status: 403 as const };
+  }
+  return auth;
+}
+
+/** The same rule for pages: whether to show the editing controls. */
+export function canManageOutlet(access: HmsAccessContext) {
+  return access.canAccessAllDepartments || access.staffLevel === "hod";
+}
