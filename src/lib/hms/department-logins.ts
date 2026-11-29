@@ -15,7 +15,7 @@ export type DepartmentLoginSummary = {
   userId: string;
   staffLevel: "hod" | "staff";
   status: "active" | "suspended";
-  /** What a staff login types to sign in (username@hotel); null for a login that uses a real email. */
+  /** What a staff login types to sign in (username@hotel.com); null for a login that uses a real email. */
   signInName: string | null;
   contactEmail: string | null;
   mustChangePassword: boolean;

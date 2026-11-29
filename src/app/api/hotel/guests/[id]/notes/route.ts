@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
+import { requireGuestsApi } from "@/lib/hms/guest-access";
 import { getArrivalsCapabilities } from "@/lib/hms/arrivals-rbac";
 import { addGuestNote, listGuestNotes } from "@/lib/hms/guest-management";
 import { runQueueableAction } from "@/lib/hms/pwa/queueable";
@@ -14,7 +14,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     const { id } = await params;
     const url = new URL(req.url);
     const query = QuerySchema.parse({ slug: url.searchParams.get("slug") });
-    const auth = await requireHotelApiMember(query.slug);
+    const auth = await requireGuestsApi(query.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const notes = await listGuestNotes(auth.service, auth.tenant.id, id);
@@ -31,7 +31,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   try {
     const { id } = await params;
     const body = PostBodySchema.parse(await req.json());
-    const auth = await requireHotelApiMember(body.slug);
+    const auth = await requireGuestsApi(body.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const capabilities = getArrivalsCapabilities(auth.role);

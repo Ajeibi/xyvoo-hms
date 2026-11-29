@@ -35,6 +35,8 @@ export function WorkOrderDetailClient({
   roomStatus,
   currency,
   canManage,
+  canWork,
+  staffLogin,
   startFinishing,
 }: {
   slug: string;
@@ -47,7 +49,12 @@ export function WorkOrderDetailClient({
   adoptable: AdoptableBlock[];
   roomStatus: string | null;
   currency: string;
+  /** HOD or a manager: assign, priority, cancel, reopen, room blocks. */
   canManage: boolean;
+  /** MX-5: start, hold, complete and parts: a manager, or a Staff login on an order given to them. */
+  canWork: boolean;
+  /** Set for a Maintenance Staff login, so it can be told why it can't work an order. */
+  staffLogin: { linked: boolean } | null;
   startFinishing: boolean;
 }) {
   const router = useRouter();
@@ -238,8 +245,22 @@ export function WorkOrderDetailClient({
           ) : null}
         </dl>
 
-        {canManage ? (
+        {staffLogin && !canWork ? (
+          <p role="status" className="mt-4 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700">
+            {staffLogin.linked
+              ? `This order is ${wo.technicianName ? `given to ${wo.technicianName}` : "not given to anyone yet"}. You can add notes; only its technician or the head of Maintenance can work it.`
+              : "Your login isn't linked to a technician yet, so you can only add notes. Ask the head of Maintenance to link it in Maintenance settings."}
+          </p>
+        ) : null}
+
+        {canWork ? (
           <div className="mt-5 space-y-4 border-t border-slate-100 pt-4">
+            {!canManage ? (
+              <p className="text-sm text-slate-600">
+                Given to you{wo.technicianName ? ` (${wo.technicianName})` : ""}. The head of Maintenance handles assigning, priority and taking the room out of order.
+              </p>
+            ) : null}
+            {canManage ? (
             <div className="grid gap-3 sm:grid-cols-2">
               <HmsField id="d-tech" label="Technician">
                 <select
@@ -273,6 +294,7 @@ export function WorkOrderDetailClient({
                 </select>
               </HmsField>
             </div>
+            ) : null}
 
             <div className="flex flex-wrap gap-2">
               {status !== "in_progress" && open && status !== "on_hold" ? (
@@ -295,7 +317,7 @@ export function WorkOrderDetailClient({
                   Mark done
                 </button>
               ) : null}
-              {open ? (
+              {!canManage ? null : open ? (
                 <button type="button" disabled={busy || !online} className={hmsButton.danger} onClick={() => setMode(mode === "cancel" ? "" : "cancel")}>
                   Cancel order
                 </button>
@@ -336,7 +358,7 @@ export function WorkOrderDetailClient({
                 </button>
               </div>
             ) : null}
-            {mode === "cancel" ? (
+            {mode === "cancel" && canManage ? (
               <div className="space-y-2 rounded-xl bg-slate-50 p-3">
                 <p className="text-sm text-slate-700">Cancel this order? {wo.roomBlockId ? "The room block will be lifted too." : ""}</p>
                 <button type="button" disabled={busy || !online} className={hmsButton.danger} onClick={() => setStatus("cancelled")}>
@@ -361,7 +383,7 @@ export function WorkOrderDetailClient({
           {open && wo.tookRoomOutOfOrder && !wo.roomBlockId ? (
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
               <span>Room back in use; the order is still open.</span>
-              {canManage ? (
+              {canWork ? (
                 <button
                   type="button"
                   disabled={busy}
@@ -438,7 +460,7 @@ export function WorkOrderDetailClient({
                 </span>
                 <span className="flex items-center gap-3">
                   <span className="tabular-nums text-slate-700">{money(p.qty * p.unitCost, currency)}</span>
-                  {canManage ? (
+                  {canWork ? (
                     <button type="button" disabled={busy || !online} className={hmsButton.quiet} onClick={() => returnPart(p.id)}>
                       Put back
                     </button>
@@ -448,7 +470,7 @@ export function WorkOrderDetailClient({
             ))}
           </ul>
         )}
-        {canManage && wo.status !== "cancelled" ? (
+        {canWork && wo.status !== "cancelled" ? (
           <form onSubmit={issuePart} className="mt-4 grid items-end gap-3 sm:grid-cols-[2fr_2fr_1fr_auto]">
             <HmsField id="p-item" label="Part">
               <select id="p-item" className={hmsInput} value={partItem} onChange={(e) => setPartItem(e.target.value)}>

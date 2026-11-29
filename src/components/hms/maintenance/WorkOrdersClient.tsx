@@ -21,6 +21,7 @@ export function WorkOrdersClient({
   categories,
   technicians,
   canManage,
+  myTechnicianId = null,
   filter,
   openNew,
   defaults,
@@ -32,6 +33,8 @@ export function WorkOrdersClient({
   categories: CategoryRow[];
   technicians: Technician[];
   canManage: boolean;
+  /** MX-5: a Maintenance Staff login's own technician; it gets Start and Done on the orders given to it. */
+  myTechnicianId?: string | null;
   filter: { status: string; priority: string; technicianId: string; q: string };
   openNew?: boolean;
   defaults?: { roomUnitId?: string; title?: string; assetId?: string };
@@ -241,7 +244,7 @@ export function WorkOrdersClient({
                     {wo.technicianName ? `With ${wo.technicianName}` : "Nobody assigned"} · {SOURCE_LABEL[wo.source]} · <DueText wo={wo} />
                   </p>
                 </div>
-                {canManage && (wo.status === "open" || wo.status === "assigned" || wo.status === "in_progress") ? (
+                {(canManage || (myTechnicianId && wo.technicianId === myTechnicianId)) && (wo.status === "open" || wo.status === "assigned" || wo.status === "in_progress") ? (
                   <div className="flex gap-2">
                     {wo.status !== "in_progress" && wo.technicianId ? (
                       <button type="button" disabled={busyId === wo.id} onClick={() => quick(wo, "in_progress")} className={hmsButton.small}>

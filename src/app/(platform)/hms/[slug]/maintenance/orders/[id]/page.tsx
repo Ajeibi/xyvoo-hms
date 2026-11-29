@@ -7,8 +7,8 @@ import { getHmsAccessContext } from "@/lib/hms/access";
 import { getHotelTenantBySlug } from "@/lib/hms/data";
 import { listItems, listLocations } from "@/lib/hms/inventory-items";
 import { getWorkOrder } from "@/lib/hms/maintenance-orders";
-import { listTechnicians } from "@/lib/hms/maintenance-settings";
-import { getMaintenanceCapabilities } from "@/lib/hms/maintenance-rbac";
+import { listTechnicians, technicianIdForUser } from "@/lib/hms/maintenance-settings";
+import { canWorkOrder, getMaintenanceCapabilities } from "@/lib/hms/maintenance-rbac";
 import { normalizePricingSetup } from "@/lib/hms/room-pricing";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 
@@ -22,7 +22,7 @@ export default async function MaintenanceOrderPage({
   const { slug, id } = await params;
   const sp = await searchParams;
   const [tenant, access] = await Promise.all([getHotelTenantBySlug(slug), getHmsAccessContext(slug)]);
-  const caps = getMaintenanceCapabilities({ membershipRole: access.role, departmentRoles: access.departmentRoles });
+  const caps = getMaintenanceCapabilities({ membershipRole: access.role, departmentRoles: access.departmentRoles, staffLevel: access.staffLevel });
   const service = createServerSupabaseClient();
   const detail = tenant ? await getWorkOrder(service, tenant.id, id) : null;
 
@@ -37,10 +37,13 @@ export default async function MaintenanceOrderPage({
   }
 
   const { workOrder: wo } = detail;
+  // MX-5: a Maintenance Staff login works this order only when it is given to their own technician.
+  const myTechnicianId = caps.canWorkOwn && !caps.canManage ? await technicianIdForUser(service, tenant.id, access.userId) : null;
+  const canWork = canWorkOrder(caps, wo.technicianId, myTechnicianId);
   const [technicians, items, stores, blocks, unit, guestRequest] = await Promise.all([
     listTechnicians(service, tenant.id, { activeOnly: true }),
-    caps.canManage ? listItems(service, tenant.id, { activeOnly: true, excludeFixedAssets: true }) : Promise.resolve([]),
-    caps.canManage ? listLocations(service, tenant.id) : Promise.resolve([]),
+    canWork ? listItems(service, tenant.id, { activeOnly: true, excludeFixedAssets: true }) : Promise.resolve([]),
+    canWork ? listLocations(service, tenant.id) : Promise.resolve([]),
     wo.roomUnitId && !wo.roomBlockId
       ? service.schema("hotel").from("room_blocks").select("id, reason, start_at").eq("tenant_id", tenant.id).eq("room_unit_id", wo.roomUnitId).eq("active", true).neq("block_type", "soft")
       : Promise.resolve({ data: [] }),
@@ -90,7 +93,9 @@ export default async function MaintenanceOrderPage({
           roomStatus={(unit.data as { status?: string } | null)?.status ?? null}
           currency={normalizePricingSetup(tenant.pricing_setup).currency}
           canManage={caps.canManage}
-          startFinishing={sp.finish === "1"}
+          canWork={canWork}
+          staffLogin={caps.canWorkOwn && !caps.canManage ? { linked: Boolean(myTechnicianId) } : null}
+          startFinishing={sp.finish === "1" && canWork}
         />
       </HmsPage>
     </HMSLayout>

@@ -1,4 +1,4 @@
-import { requireHotelApiSection } from "@/lib/hms/hotel-api-auth";
+import { GUEST_DETAILS_DENIED, requireHotelApiSection } from "@/lib/hms/hotel-api-auth";
 import { getArrivalsCapabilities } from "@/lib/hms/arrivals-rbac";
 import { hasFullHotelAccess, type HmsSectionKey } from "@/lib/hms/department-access";
 
@@ -7,7 +7,7 @@ export const GUEST_SECTIONS: HmsSectionKey[] = ["guests", "frontdesk", "reservat
 
 /** A signed-in member who can reach guests. */
 export async function requireGuestsApi(slug: string) {
-  return requireHotelApiSection(slug, GUEST_SECTIONS);
+  return requireHotelApiSection(slug, GUEST_SECTIONS, GUEST_DETAILS_DENIED);
 }
 
 /** Add or change a profile, notes and consent: anyone at the desk except Accounts. */

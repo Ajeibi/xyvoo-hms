@@ -3,7 +3,7 @@ import { z } from "zod";
 import { insertHotelMembership } from "@/lib/hms/membership-role";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
 import { linkLoginToEmployee } from "@/lib/hms/hr-link";
-import { normalizeUsername, staffInternalEmail } from "@/lib/hms/staff-identity";
+import { normalizeUsername, staffInternalEmail, staffSignInName } from "@/lib/hms/staff-identity";
 import { loadDepartmentMerges } from "@/lib/hms/department-merges-store";
 import { DepartmentRoleSchema, requireStaffManager } from "../_lib";
 import { departmentLabel, outletIdFromKey } from "@/lib/hms/outlet-keys";
@@ -145,7 +145,7 @@ export async function POST(req: Request) {
       }
     }
 
-    return NextResponse.json({ success: true, signInName: username ? `${username}@${hotelKey}` : loginEmail, hrLinkError });
+    return NextResponse.json({ success: true, signInName: username ? staffSignInName(username, hotelKey) : loginEmail, hrLinkError });
   } catch (error) {
     if (error instanceof z.ZodError) {
       return NextResponse.json({ error: error.issues[0]?.message || "Invalid input." }, { status: 400 });

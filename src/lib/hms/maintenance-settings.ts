@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
+import { getDepartmentLoginsForTenant } from "@/lib/hms/department-logins";
 import {
   DEFAULT_CATEGORIES,
   DEFAULT_SETTINGS,
@@ -7,6 +8,7 @@ import {
   type CategoryRow,
   type MaintenanceSettings,
   type Technician,
+  type TechnicianLoginChoice,
   type WoPriority,
 } from "@/lib/hms/maintenance-shared";
 
@@ -125,7 +127,76 @@ export async function listTechnicians(service: SupabaseClient, tenantId: string,
     phone: (r.phone as string | null) ?? null,
     specialty: (r.specialty as string | null) ?? null,
     active: Boolean(r.active),
+    userId: (r.user_id as string | null | undefined) ?? null,
   }));
+}
+
+/**
+ * MX-5: the technician a login is linked to at this hotel, or null. Before the migration the column
+ * doesn't exist, the query fails, and nobody is linked (a Staff login then works no orders).
+ */
+export async function technicianIdForUser(service: SupabaseClient, tenantId: string, userId: string | null): Promise<string | null> {
+  if (!userId) return null;
+  const { data, error } = await service
+    .schema("hotel")
+    .from("maintenance_technicians")
+    .select("id")
+    .eq("tenant_id", tenantId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (error || !data) return null;
+  return data.id as string;
+}
+
+/** The hotel's Maintenance Staff logins (active), which a technician can be linked to. */
+export async function listTechnicianLoginChoices(tenantId: string): Promise<TechnicianLoginChoice[]> {
+  const logins = await getDepartmentLoginsForTenant(tenantId);
+  return logins
+    .filter((l) => l.departmentRole === "Maintenance" && l.staffLevel === "staff")
+    .map((l) => ({ userId: l.userId, name: l.fullName, signIn: l.signInName ?? l.email }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Links a technician to a Maintenance Staff login, or unlinks it (`userId` null). Only a Staff login of
+ * Maintenance at this hotel can be linked, and only to one technician.
+ */
+export async function linkTechnicianLogin(
+  service: SupabaseClient,
+  tenantId: string,
+  actorUserId: string | null,
+  technicianId: string,
+  userId: string | null,
+): Promise<{ error: string | null }> {
+  const db = () => service.schema("hotel").from("maintenance_technicians");
+  const { data: tech } = await db().select("id, name, user_id").eq("tenant_id", tenantId).eq("id", technicianId).maybeSingle();
+  if (!tech) return { error: "Technician not found." };
+
+  if (userId) {
+    const choices = await listTechnicianLoginChoices(tenantId);
+    if (!choices.some((c) => c.userId === userId)) {
+      return { error: "Pick an active Maintenance Staff login. Add one under My team first." };
+    }
+    const { data: taken } = await db().select("id, name").eq("tenant_id", tenantId).eq("user_id", userId).neq("id", technicianId).maybeSingle();
+    if (taken) return { error: `That login is already linked to ${taken.name as string}. Unlink it there first.` };
+  }
+
+  const { error } = await db().update({ user_id: userId }).eq("tenant_id", tenantId).eq("id", technicianId);
+  if (error) {
+    if (error.code === "23505") return { error: "That login is already linked to another technician." };
+    if (error.code === "42703" || error.code === "PGRST204") return { error: "Linking logins needs the latest database update. Ask your administrator to run it." };
+    return { error: error.message };
+  }
+  await writeAuditLog({
+    tenantId,
+    actorUserId,
+    action: userId ? "maintenance_technician_linked" : "maintenance_technician_unlinked",
+    entityType: "maintenance_technician",
+    entityId: technicianId,
+    before: { user_id: (tech.user_id as string | null) ?? null },
+    after: { user_id: userId },
+  });
+  return { error: null };
 }
 
 export async function saveTechnician(

@@ -160,7 +160,17 @@ export type WorkOrderPart = {
   createdAt: string;
 };
 
-export type Technician = { id: string; name: string; phone: string | null; specialty: string | null; active: boolean };
+export type Technician = {
+  id: string;
+  name: string;
+  phone: string | null;
+  specialty: string | null;
+  active: boolean;
+  /** MX-5: the Maintenance Staff login this technician signs in with, once linked. */
+  userId: string | null;
+};
+/** A Maintenance Staff login a technician can be linked to (settings screen). */
+export type TechnicianLoginChoice = { userId: string; name: string; signIn: string };
 export type CategoryRow = { id: string; name: string; defaultPriority: WoPriority; active: boolean };
 
 export type AssetStatus = "in_service" | "out_of_service" | "retired";

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
+import { requireHotelApiSection, FRONT_DESK_ACTION_DENIED } from "@/lib/hms/hotel-api-auth";
+import { ROOM_BOARD_SECTIONS } from "@/lib/hms/department-access";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
 
 const PatchSchema = z.object({
@@ -14,7 +15,7 @@ const PatchSchema = z.object({
 export async function PATCH(req: Request) {
   try {
     const body = PatchSchema.parse(await req.json());
-    const auth = await requireHotelApiMember(body.slug);
+    const auth = await requireHotelApiSection(body.slug, ROOM_BOARD_SECTIONS, FRONT_DESK_ACTION_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const { data: unit } = await auth.service

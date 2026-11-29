@@ -36,6 +36,7 @@ const TYPE_GROUP: Record<string, AlertGroup> = {
   room_unlock: "front_desk",
   connecting_linked: "front_desk",
   connecting_unlinked: "front_desk",
+  room_order_locked: "front_desk",
 
   room_status: "housekeeping",
   room_ready: "housekeeping",

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
+import { requireHotelApiSection, GUEST_DETAILS_DENIED } from "@/lib/hms/hotel-api-auth";
+import { ROOM_BOARD_SECTIONS } from "@/lib/hms/department-access";
 import { suggestRoomsForReservation } from "@/lib/hms/rooms-ai";
 
 const QuerySchema = z.object({
@@ -16,7 +17,7 @@ export async function GET(req: Request) {
       reservationId: url.searchParams.get("reservationId"),
     });
 
-    const auth = await requireHotelApiMember(query.slug);
+    const auth = await requireHotelApiSection(query.slug, ROOM_BOARD_SECTIONS, GUEST_DETAILS_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const suggestions = await suggestRoomsForReservation(

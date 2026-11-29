@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
+import { requireHotelApiSection, FRONT_DESK_ACTION_DENIED } from "@/lib/hms/hotel-api-auth";
+import { FRONT_DESK_GUEST_SECTIONS } from "@/lib/hms/department-access";
 import { assertRoomAssignable } from "@/lib/hms/arrivals-room";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
 import { postBookedStayCharges, verifyManagerPin } from "@/lib/hms/folio";
@@ -11,6 +12,7 @@ import { getFolioForReservation } from "@/lib/hms/folio";
 import { notifyVipArrival } from "@/lib/hms/notification-rules";
 import { normalizePricingSetup } from "@/lib/hms/room-pricing";
 import { bookingSourceLabel } from "@/lib/hms/front-desk-board";
+import { issueStayPinSafely } from "@/lib/hms/room-orders/access";
 
 const BodySchema = z.object({
   slug: z.string().min(1),
@@ -32,7 +34,7 @@ export async function POST(
   try {
     const { id } = await params;
     const body = BodySchema.parse(await req.json());
-    const auth = await requireHotelApiMember(body.slug);
+    const auth = await requireHotelApiSection(body.slug, FRONT_DESK_GUEST_SECTIONS, FRONT_DESK_ACTION_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
 
@@ -145,6 +147,9 @@ export async function POST(
       .eq("id", unit.id)
       .eq("tenant_id", auth.tenant.id);
 
+    // In-room ordering: the stay's PIN and "My stay" link, shown once here and never stored in plain text.
+    const roomOrder = await issueStayPinSafely(auth.service, { tenantId: auth.tenant.id, reservationId: id }, "arrivals check-in");
+
     await writeAuditLog({
       tenantId: auth.tenant.id,
       actorUserId: auth.user.id,
@@ -253,6 +258,8 @@ export async function POST(
         source: reservation.source,
         booking_channel: reservation.booking_channel,
       }),
+      roomOrderPin: roomOrder?.pin,
+      roomOrderLinkToken: roomOrder?.linkToken,
     });
   } catch (e) {
     if (e instanceof z.ZodError) {

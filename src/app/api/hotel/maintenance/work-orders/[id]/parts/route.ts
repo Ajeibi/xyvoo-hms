@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { authMaintenance, fail, isFailure } from "@/lib/hms/maintenance-api";
+import { authMaintenance, fail, isFailure, requireOrderWork } from "@/lib/hms/maintenance-api";
 import { issuePart, returnPart } from "@/lib/hms/maintenance-parts";
 
 const Post = z.object({
@@ -16,8 +16,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   try {
     const { id } = await params;
     const body = Post.parse(await req.json());
-    const a = await authMaintenance(body.slug, "canManage");
+    // MX-5: the order's own technician or the HOD / a manager.
+    const a = await authMaintenance(body.slug, "canWorkOwn");
     if (isFailure(a)) return a;
+    const refused = await requireOrderWork(a, id);
+    if (refused) return refused;
     const r = await issuePart(a.auth.service, a.auth.tenant.id, id, body, a.actor);
     if (r.error) return fail(r.error);
     return NextResponse.json({ ok: true });
@@ -27,11 +30,25 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   }
 }
 
-export async function DELETE(req: Request) {
+export async function DELETE(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const { id } = await params;
     const body = Delete.parse(await req.json());
-    const a = await authMaintenance(body.slug, "canManage");
+    const a = await authMaintenance(body.slug, "canWorkOwn");
     if (isFailure(a)) return a;
+    if (!a.caps.canManage) {
+      // Staff put back parts only on their own order: the part must belong to this order, and the order to them.
+      const { data: part } = await a.auth.service
+        .schema("hotel")
+        .from("maintenance_work_order_parts")
+        .select("work_order_id")
+        .eq("tenant_id", a.auth.tenant.id)
+        .eq("id", body.partId)
+        .maybeSingle();
+      if (!part || part.work_order_id !== id) return fail("That part isn't on this order.", 404);
+      const refused = await requireOrderWork(a, id);
+      if (refused) return refused;
+    }
     const r = await returnPart(a.auth.service, a.auth.tenant.id, body.partId, a.actor);
     if (r.error) return fail(r.error);
     return NextResponse.json({ ok: true });

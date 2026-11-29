@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { authMaintenance, fail, isFailure } from "@/lib/hms/maintenance-api";
+import { authMaintenance, fail, isFailure, requireOrderWork } from "@/lib/hms/maintenance-api";
+import { OWN_ORDER_STATUSES } from "@/lib/hms/maintenance-rbac";
 import { addComment, assignTechnician, changePriority, changeStatus, getWorkOrder, updateDetails } from "@/lib/hms/maintenance-orders";
 import { adoptBlock, releaseRoomForOrder, takeRoomOutOfOrder } from "@/lib/hms/maintenance-rooms";
 import { setLabour } from "@/lib/hms/maintenance-parts";
@@ -47,9 +48,15 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   try {
     const { id } = await params;
     const body = Body.parse(await req.json());
-    // Anyone can add a note; everything else is Maintenance or a manager.
-    const a = await authMaintenance(body.slug, body.action === "comment" ? "canReport" : "canManage");
+    // Anyone can add a note. A Maintenance Staff login may start, hold and complete its own order and log
+    // labour on it (MX-5); everything else (assign, priority, cancel, reopen, details, rooms) is the HOD or a manager.
+    const ownWork = body.action === "labour" || (body.action === "status" && OWN_ORDER_STATUSES.includes(body.status));
+    const a = await authMaintenance(body.slug, body.action === "comment" ? "canReport" : ownWork ? "canWorkOwn" : "canManage");
     if (isFailure(a)) return a;
+    if (ownWork) {
+      const refused = await requireOrderWork(a, id);
+      if (refused) return refused;
+    }
     const { auth, actor } = a;
     const tenantId = auth.tenant.id;
     const db = auth.service;
@@ -120,8 +127,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   try {
     const { id } = await params;
     const body = QueuedBody.parse(await req.json());
-    const a = await authMaintenance(body.slug, body.action === "comment" ? "canReport" : "canManage");
+    // Start and complete: the order's own technician (MX-5) or the HOD / a manager. Notes: anyone.
+    const a = await authMaintenance(body.slug, body.action === "comment" ? "canReport" : "canWorkOwn");
     if (isFailure(a)) return a;
+    if (body.action !== "comment") {
+      const refused = await requireOrderWork(a, id);
+      if (refused) return refused;
+    }
     const { auth, actor } = a;
     const tenantId = auth.tenant.id;
     const db = auth.service;

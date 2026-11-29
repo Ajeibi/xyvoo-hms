@@ -37,8 +37,17 @@ export const ADDRESS_REDIRECT_DAYS = 90;
  */
 export const HOTEL_PASSTHROUGH_PREFIXES = ["/api/", "/_next/", "/template-previews/", "/__nextjs"];
 
+/**
+ * In-room ordering on the hotel's address (<address>.getxyvoo.com/order/...). It is a Next page
+ * (src/app/order/[slug]), not one of the website's static template pages.
+ */
+export const HOTEL_ORDER_PREFIX = "/order";
+
 /** Internal path a request on a hotel's subdomain is served from. Null means serve the path unchanged. */
 export function hotelRewritePath(slug: string, pathname: string): string | null {
   if (HOTEL_PASSTHROUGH_PREFIXES.some((prefix) => pathname.startsWith(prefix))) return null;
+  if (pathname === HOTEL_ORDER_PREFIX || pathname.startsWith(`${HOTEL_ORDER_PREFIX}/`)) {
+    return `${HOTEL_ORDER_PREFIX}/${slug}${pathname.slice(HOTEL_ORDER_PREFIX.length)}`;
+  }
   return pathname === "/" ? `/stay/${slug}` : `/stay/${slug}${pathname}`;
 }

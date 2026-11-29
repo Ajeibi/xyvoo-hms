@@ -4,12 +4,12 @@ import { clientIp, rateLimitShared } from "@/lib/rate-limit";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getHotelTenantBySlug } from "@/lib/hms/data";
 import { recordAudit } from "@/lib/hms/audit";
-import { normalizeHotelKey, normalizeUsername } from "@/lib/hms/staff-identity";
+import { parseStaffIdentifier } from "@/lib/hms/staff-identity";
 
 const Schema = z.object({ identifier: z.string().min(3).max(120) });
 
 /**
- * The sign-in page tells us a staff sign-in (username@hotel) failed, so the hotel's activity log shows
+ * The sign-in page tells us a staff sign-in (username@hotel.com) failed, so the hotel's activity log shows
  * repeated guessing. It reveals nothing (always the same answer) and logs only for a real staff username.
  */
 export async function POST(req: Request) {
@@ -19,11 +19,9 @@ export async function POST(req: Request) {
     const limited = await rateLimitShared(`staff-login-failed:${clientIp(req)}`, 20, 10 * 60_000);
     if (!limited.ok) return ok;
 
-    const at = identifier.lastIndexOf("@");
-    if (at <= 0 || identifier.slice(at + 1).includes(".")) return ok;
-    const username = normalizeUsername(identifier.slice(0, at));
-    const hotel = normalizeHotelKey(identifier.slice(at + 1));
-    if (!username || !hotel) return ok;
+    const staff = parseStaffIdentifier(identifier);
+    if (!staff) return ok;
+    const { username, hotel } = staff;
 
     const tenant = await getHotelTenantBySlug(hotel);
     if (!tenant) return ok;

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireHotelApiSection } from "@/lib/hms/hotel-api-auth";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
 import { revokeAllKeys } from "@/lib/hms/reservation-keys";
+import { rotateRoomKeySafely } from "@/lib/hms/room-orders/access";
 import { syncLoyaltyEarnings } from "@/lib/hms/guest-loyalty";
 import { requestStayFeedback } from "@/lib/hms/stay-feedback";
 import { isAdminLikeRole } from "@/lib/hms/department-access";
@@ -208,6 +209,11 @@ export async function POST(req: Request) {
       userId: auth.user.id,
       reason: "Guest checked out",
     });
+
+    // The room's ordering QR gets a new secret and the guest's ordering sessions end.
+    if (reservation.room_unit_id) {
+      await rotateRoomKeySafely(auth.service, { tenantId: auth.tenant.id, roomUnitId: reservation.room_unit_id }, "checkout");
+    }
 
     let roomCode = body.roomCode?.trim() ?? "—";
     if (reservation.room_unit_id) {

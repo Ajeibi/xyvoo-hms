@@ -9,6 +9,7 @@ import { listWorkOrders } from "@/lib/hms/maintenance-orders";
 import { loadChoices, loadOfflineBundle } from "@/lib/hms/maintenance-page";
 import { MaintenanceOfflineSaver } from "@/components/hms/maintenance/MaintenanceOfflineSaver";
 import { getMaintenanceCapabilities } from "@/lib/hms/maintenance-rbac";
+import { technicianIdForUser } from "@/lib/hms/maintenance-settings";
 import { WO_PRIORITIES, WO_STATUSES } from "@/lib/hms/maintenance-shared";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 
@@ -18,7 +19,7 @@ export default async function MaintenanceOrdersPage({ params, searchParams }: { 
   const { slug } = await params;
   const sp = await searchParams;
   const [tenant, access] = await Promise.all([getHotelTenantBySlug(slug), getHmsAccessContext(slug)]);
-  const caps = getMaintenanceCapabilities({ membershipRole: access.role, departmentRoles: access.departmentRoles });
+  const caps = getMaintenanceCapabilities({ membershipRole: access.role, departmentRoles: access.departmentRoles, staffLevel: access.staffLevel });
 
   if (!tenant) {
     return (
@@ -33,7 +34,7 @@ export default async function MaintenanceOrdersPage({ params, searchParams }: { 
   const service = createServerSupabaseClient();
   const status = sp.status && (sp.status === "open" || sp.status === "all" || (WO_STATUSES as readonly string[]).includes(sp.status)) ? sp.status : "open";
   const priority = sp.priority && (WO_PRIORITIES as readonly string[]).includes(sp.priority) ? sp.priority : "";
-  const [orders, choices, bundle] = await Promise.all([
+  const [orders, choices, bundle, myTechnicianId] = await Promise.all([
     listWorkOrders(service, tenant.id, {
       status: status as never,
       priority: priority ? (priority as never) : undefined,
@@ -42,6 +43,8 @@ export default async function MaintenanceOrdersPage({ params, searchParams }: { 
     }),
     loadChoices(service, tenant.id),
     loadOfflineBundle(service, tenant.id, caps.canManage),
+    // MX-5: a Staff login's own technician, for Start and Done on its own orders.
+    caps.canWorkOwn && !caps.canManage ? technicianIdForUser(service, tenant.id, access.userId) : Promise.resolve(null),
   ]);
 
   return (
@@ -59,6 +62,7 @@ export default async function MaintenanceOrdersPage({ params, searchParams }: { 
             categories={choices.categories}
             technicians={choices.technicians.filter((t) => t.active)}
             canManage={caps.canManage}
+            myTechnicianId={myTechnicianId}
             filter={{ status, priority, technicianId: sp.technicianId ?? "", q: sp.q ?? "" }}
             openNew={sp.new === "1"}
             defaults={sp.new === "1" ? { roomUnitId: sp.roomUnitId, title: sp.title, assetId: sp.assetId } : undefined}

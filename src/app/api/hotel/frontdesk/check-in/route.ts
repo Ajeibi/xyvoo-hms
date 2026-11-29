@@ -6,6 +6,7 @@ import { z } from "zod";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
 import { postWalkInFolioBundle } from "@/lib/hms/folio";
+import { issueStayPinSafely } from "@/lib/hms/room-orders/access";
 import { setGuestTag } from "@/lib/hms/guest-management";
 import { heldDiscountFor, resolveDiscountApprover } from "@/lib/hms/discount-approval";
 import { findUsableDiscountPackage, getCheckInDiscountThreshold } from "@/lib/hms/discount-packages";
@@ -850,6 +851,11 @@ export async function POST(req: Request) {
       if (!agent.ok) console.warn("[check-in] travel agent not set", agent.error);
     }
 
+    // In-room ordering: the stay's PIN and "My stay" link, shown once here and never stored in plain text.
+    const roomOrder = parsed.checkInNow && roomUnitId
+      ? await issueStayPinSafely(service, { tenantId: tenant.id, reservationId: reservation.id }, "check-in")
+      : null;
+
     const guestName = `${parsed.firstName} ${parsed.lastName}`;
     if (parsed.checkInNow) {
       await notifyWalkInCheckIn({
@@ -885,6 +891,8 @@ export async function POST(req: Request) {
       registrationNumber,
       grandTotal: pricingModel.taxes.grandTotal,
       warnings,
+      roomOrderPin: roomOrder?.pin,
+      roomOrderLinkToken: roomOrder?.linkToken,
     });
   } catch (error) {
     if (error instanceof z.ZodError) {

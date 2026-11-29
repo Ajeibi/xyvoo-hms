@@ -7,6 +7,7 @@ import { CREATABLE_DEPARTMENT_ROLES } from "@/lib/hms/role-sections";
 import type { DepartmentLoginSummary } from "@/lib/hms/department-logins";
 import { departmentLabel, outletKey, type OutletInfo } from "@/lib/hms/outlet-keys";
 import { toastError, toastSuccess } from "@/lib/app-toast";
+import { staffSignInName } from "@/lib/hms/staff-identity";
 import { SettingsSectionInfo } from "@/components/hms/settings/SettingsSectionInfo";
 import { Button } from "@/components/ui/button";
 import {
@@ -221,12 +222,12 @@ export default function DepartmentAccessSetup({
                             {m.hrEmployeeId ? <HmsPill tone="slate">HR linked</HmsPill> : null}
                           </p>
                           <p className="mt-0.5 flex items-center gap-1.5 text-sm text-slate-600">
-                            <span className="truncate">{m.signInName ? `${m.signInName.split("@")[0]}@${slug}` : m.email}</span>
+                            <span className="truncate">{m.signInName ? staffSignInName(m.signInName.split("@")[0], slug) : m.email}</span>
                             <button
                               type="button"
                               aria-label={`Copy sign-in for ${m.fullName}`}
                               className="rounded p-1 text-slate-500 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-                              onClick={() => void copy(m.signInName ? `${m.signInName.split("@")[0]}@${slug}` : m.email, "Sign-in")}
+                              onClick={() => void copy(m.signInName ? staffSignInName(m.signInName.split("@")[0], slug) : m.email, "Sign-in")}
                             >
                               <Copy className="h-3.5 w-3.5" aria-hidden />
                             </button>
@@ -313,7 +314,7 @@ export default function DepartmentAccessSetup({
               <HmsField
                 id="login-username"
                 label="Username"
-                hint={`They type it as username@${slug}. Letters, digits, dot, dash, underscore.${level === "hod" ? " Leave empty to use an email instead." : ""}`}
+                hint={`They type it as username@${slug}.com. Letters, digits, dot, dash, underscore.${level === "hod" ? " Leave empty to use an email instead." : ""}`}
               >
                 <input
                   id="login-username"

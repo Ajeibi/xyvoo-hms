@@ -3,6 +3,7 @@ import { z } from "zod";
 import { authMaintenance, fail, isFailure } from "@/lib/hms/maintenance-api";
 import {
   getMaintenanceSettings,
+  linkTechnicianLogin,
   listCategories,
   listTechnicians,
   saveCategory,
@@ -38,6 +39,13 @@ const Body = z.discriminatedUnion("action", [
     specialty: z.string().max(80).nullable().optional(),
     active: z.boolean(),
   }),
+  // MX-5: link a technician to a Maintenance Staff login, or unlink it (userId null).
+  z.object({
+    slug: z.string().min(1),
+    action: z.literal("technician_login"),
+    technicianId: z.string().uuid(),
+    userId: z.string().uuid().nullable(),
+  }),
 ]);
 
 export async function GET(req: Request) {
@@ -61,6 +69,7 @@ export async function POST(req: Request) {
     let r: { error: string | null };
     if (body.action === "settings") r = await saveMaintenanceSettings(auth.service, tenantId, actor.userId, body);
     else if (body.action === "category") r = await saveCategory(auth.service, tenantId, actor.userId, body);
+    else if (body.action === "technician_login") r = await linkTechnicianLogin(auth.service, tenantId, actor.userId, body.technicianId, body.userId);
     else r = await saveTechnician(auth.service, tenantId, actor.userId, body);
     if (r.error) return fail(r.error);
     return NextResponse.json({ ok: true });

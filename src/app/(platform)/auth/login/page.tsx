@@ -8,7 +8,7 @@ import { supabaseAuthBrowser } from "@/lib/supabase/auth-browser";
 import { formatSignInError } from "@/lib/auth-errors";
 import { getHmsApp } from "@/lib/hms/pwa/apps";
 import { appIconPath, hotelIconPath } from "@/lib/hms/pwa/manifest";
-import { signInEmailFor } from "@/lib/hms/staff-identity";
+import { signInEmailsFor } from "@/lib/hms/staff-identity";
 import { toastError, toastSuccess } from "@/lib/app-toast";
 import HotelAuthLayout from "@/features/hotel-register/components/HotelAuthLayout";
 import RegisterHighlights from "@/features/hotel-register/components/RegisterHighlights";
@@ -61,8 +61,13 @@ export default function LoginPage() {
     setLoading(true);
     setError("");
     try {
-      // Staff type username@hotel; that becomes the hidden email behind their login.
-      const { error: signInError } = await supabaseAuthBrowser.auth.signInWithPassword({ email: signInEmailFor(email), password });
+      // Staff type username@hotel.com; that becomes the hidden email behind their login. It can also be a
+      // real email, so that is tried first and the staff login second.
+      let signInError: Awaited<ReturnType<typeof supabaseAuthBrowser.auth.signInWithPassword>>["error"] = null;
+      for (const candidate of signInEmailsFor(email)) {
+        ({ error: signInError } = await supabaseAuthBrowser.auth.signInWithPassword({ email: candidate, password }));
+        if (!signInError) break;
+      }
       if (signInError) {
         // A staff username that failed goes in the hotel's activity log (the answer is always the same, so it reveals nothing).
         void fetch("/api/auth/staff-login-failed", {
@@ -171,7 +176,7 @@ export default function LoginPage() {
             inputMode="email"
             autoCapitalize="none"
             spellCheck={false}
-            placeholder="you@yourhotel.com or username@hotel"
+            placeholder="you@yourhotel.com or username@hotel.com"
             autoComplete="username"
             value={email}
             onChange={(e) => {

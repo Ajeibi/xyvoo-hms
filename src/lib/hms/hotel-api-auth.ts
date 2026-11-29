@@ -2,8 +2,8 @@ import { getSessionUser } from "@/lib/supabase/auth-server";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getHotelTenantBySlug } from "@/lib/hms/data";
 import { effectiveDepartmentRole, readHotelMembership } from "@/lib/hms/membership-role";
-import { hasFullHotelAccess, type HmsSectionKey } from "@/lib/hms/department-access";
-import { effectiveDepartments, sectionsForDepartments } from "@/lib/hms/department-merges";
+import { type HmsSectionKey } from "@/lib/hms/department-access";
+import { effectiveDepartments, reachesAnySection } from "@/lib/hms/department-merges";
 import { loadDepartmentMerges } from "@/lib/hms/department-merges-store";
 import { resolveEffectiveUser } from "@/lib/hms/active-person";
 import { actorDisplayName, attributedService, type Actor } from "@/lib/hms/attribution";
@@ -118,13 +118,25 @@ export const FOLIO_SECTIONS: HmsSectionKey[] = ["frontdesk", "reservations", "ac
  * owners and full-access admins reach everything; department staff only their department's
  * sections. Without this, anyone in the hotel could call a route a screen hides from them.
  */
-export async function requireHotelApiSection(slug: string, sections: HmsSectionKey[] = FOLIO_SECTIONS) {
+export async function requireHotelApiSection(
+  slug: string,
+  sections: HmsSectionKey[] = FOLIO_SECTIONS,
+  deniedMessage = "Your role can't use guest bills. Ask a manager if you need to.",
+) {
   const auth = await requireHotelApiMember(slug);
   if ("error" in auth) return auth;
-  if (hasFullHotelAccess(auth.role, auth.departmentRole)) return auth;
-  const allowed = sectionsForDepartments(auth.departmentRoles);
-  if (!sections.some((s) => allowed.includes(s))) {
-    return { error: "Your role can't use guest bills. Ask a manager if you need to." as const, status: 403 as const };
+  if (!reachesAnySection({ membershipRole: auth.role, departmentRole: auth.departmentRole, departmentRoles: auth.departmentRoles }, sections)) {
+    return { error: deniedMessage, status: 403 as const };
   }
   return auth;
 }
+
+/** The 403 a department gets when it asks for guest details its screens never show. */
+export const GUEST_DETAILS_DENIED = "Your role can't see guest details. Ask a manager if you need to.";
+
+/** The 403 for a front-desk action (check-in, room moves, waitlist...) from a department that isn't the desk. */
+export const FRONT_DESK_ACTION_DENIED = "Only the front desk can do this. Ask a manager if you need to.";
+
+/** Hotel-wide settings (the Settings screen): owners and full-access admins. */
+export const SETTINGS_SECTIONS: HmsSectionKey[] = ["settings"];
+export const SETTINGS_DENIED = "Only an owner or the general manager can change hotel settings.";

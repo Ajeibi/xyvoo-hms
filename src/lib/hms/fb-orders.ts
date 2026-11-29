@@ -401,13 +401,16 @@ export async function createFbOrder(
     tableId?: string | null;
     tabLabel?: string | null;
     reservationId?: string | null;
-    placedBy: string;
+    /** The staff member's user id; null for an order a guest placed from their room. */
+    placedBy: string | null;
     notes?: string;
     rush?: boolean;
     /** The till's own reference for the ticket; a second order with it is refused. */
     clientRef?: string | null;
     /** When a ticket taken offline was really ordered. */
     offlineOrderedAt?: string | null;
+    /** Placed by the guest from their room (needs the room-service migrations). */
+    guestRoom?: { roomUnitId: string; payment: "room" | "on_delivery"; acceptedAt?: string | null } | null;
   },
 ) {
   const { billRates } = await getTenantFbSettings(supabase, params.tenantId);
@@ -428,6 +431,15 @@ export async function createFbOrder(
       rush: Boolean(params.rush),
       client_ref: params.clientRef ?? null,
       offline_ordered_at: params.offlineOrderedAt ?? null,
+      // Only guest orders write these, so staff orders work before the room-service migrations run.
+      ...(params.guestRoom
+        ? {
+            source: "guest_room",
+            room_unit_id: params.guestRoom.roomUnitId,
+            guest_payment: params.guestRoom.payment,
+            guest_accepted_at: params.guestRoom.acceptedAt ?? null,
+          }
+        : {}),
     })
     .select("*")
     .single();

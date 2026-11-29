@@ -4,19 +4,22 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { HmsAlert, HmsCard, HmsField, HmsPill, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { callApi } from "@/components/hms/maintenance/maint-ui";
-import { PRIORITY_LABEL, WO_PRIORITIES, type CategoryRow, type MaintenanceSettings, type Technician, type WoPriority } from "@/lib/hms/maintenance-shared";
+import { PRIORITY_LABEL, WO_PRIORITIES, type CategoryRow, type MaintenanceSettings, type Technician, type TechnicianLoginChoice, type WoPriority } from "@/lib/hms/maintenance-shared";
 
 export function MaintenanceSettingsClient({
   slug,
   settings,
   categories,
   technicians,
+  logins,
   canConfigure,
 }: {
   slug: string;
   settings: MaintenanceSettings;
   categories: CategoryRow[];
   technicians: Technician[];
+  /** Maintenance Staff logins a technician can be linked to (empty for someone who can't change settings). */
+  logins: TechnicianLoginChoice[];
   canConfigure: boolean;
 }) {
   const router = useRouter();
@@ -35,6 +38,7 @@ export function MaintenanceSettingsClient({
   const [techName, setTechName] = useState("");
   const [techPhone, setTechPhone] = useState("");
   const [techSpecialty, setTechSpecialty] = useState("");
+  const [linkChoice, setLinkChoice] = useState<Record<string, string>>({});
 
   async function save(body: Record<string, unknown>, success: string): Promise<boolean> {
     setError("");
@@ -59,7 +63,7 @@ export function MaintenanceSettingsClient({
           {notice}
         </p>
       ) : null}
-      {!canConfigure ? <p className="text-sm text-slate-600">Only Maintenance or a manager can change these.</p> : null}
+      {!canConfigure ? <p className="text-sm text-slate-600">Only the head of Maintenance or a manager can change these.</p> : null}
 
       <HmsCard id="sla" title="How quickly jobs should be fixed" description="Each priority has a target time. A job that passes it turns red and staff are alerted.">
         <form
@@ -106,29 +110,90 @@ export function MaintenanceSettingsClient({
       <HmsCard id="technicians" title="Technicians" description="The people work orders can be given to.">
         <ul className="divide-y divide-slate-100">
           {technicians.length === 0 ? <li className="py-2 text-sm text-slate-600">No technicians yet.</li> : null}
-          {technicians.map((t) => (
-            <li key={t.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-              <span>
-                <span className="font-medium text-slate-900">{t.name}</span>
-                <span className="text-slate-600">
-                  {t.specialty ? ` · ${t.specialty}` : ""}
-                  {t.phone ? ` · ${t.phone}` : ""}
-                </span>{" "}
-                {!t.active ? <HmsPill tone="slate">Not working</HmsPill> : null}
-              </span>
-              {canConfigure ? (
-                <button
-                  type="button"
-                  disabled={busy}
-                  className={hmsButton.small}
-                  onClick={() => save({ action: "technician", id: t.id, name: t.name, phone: t.phone, specialty: t.specialty, active: !t.active }, t.active ? "Marked as not working." : "Back on the list.")}
-                >
-                  {t.active ? "Mark as not working" : "Put back"}
-                </button>
-              ) : null}
-            </li>
-          ))}
+          {technicians.map((t) => {
+            const linked = t.userId ? logins.find((l) => l.userId === t.userId) : null;
+            // Logins not already linked to another technician.
+            const free = logins.filter((l) => !technicians.some((o) => o.id !== t.id && o.userId === l.userId));
+            return (
+              <li key={t.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                <span>
+                  <span className="font-medium text-slate-900">{t.name}</span>
+                  <span className="text-slate-600">
+                    {t.specialty ? ` · ${t.specialty}` : ""}
+                    {t.phone ? ` · ${t.phone}` : ""}
+                  </span>{" "}
+                  {!t.active ? <HmsPill tone="slate">Not working</HmsPill> : null}
+                  <span className="block text-xs text-slate-500">
+                    {t.userId
+                      ? `Signs in as ${linked ? `${linked.name}${linked.signIn ? ` (${linked.signIn})` : ""}` : "a login that is no longer active"}`
+                      : "No login linked"}
+                  </span>
+                </span>
+                {canConfigure ? (
+                  <span className="flex flex-wrap items-center gap-2">
+                    {t.userId ? (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        className={hmsButton.small}
+                        onClick={() => save({ action: "technician_login", technicianId: t.id, userId: null }, `${t.name} unlinked from the login.`)}
+                      >
+                        Unlink login
+                      </button>
+                    ) : free.length > 0 ? (
+                      <>
+                        <label htmlFor={`t-login-${t.id}`} className="sr-only">
+                          Login for {t.name}
+                        </label>
+                        <select
+                          id={`t-login-${t.id}`}
+                          className={`${hmsInput} w-auto py-1`}
+                          value={linkChoice[t.id] ?? ""}
+                          onChange={(e) => setLinkChoice((p) => ({ ...p, [t.id]: e.target.value }))}
+                        >
+                          <option value="">Link a Staff login…</option>
+                          {free.map((l) => (
+                            <option key={l.userId} value={l.userId}>
+                              {l.name}
+                              {l.signIn ? ` (${l.signIn})` : ""}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={busy || !linkChoice[t.id]}
+                          className={hmsButton.small}
+                          onClick={async () => {
+                            if (await save({ action: "technician_login", technicianId: t.id, userId: linkChoice[t.id] }, `${t.name} linked. They can now work their own orders.`)) {
+                              setLinkChoice((p) => ({ ...p, [t.id]: "" }));
+                            }
+                          }}
+                        >
+                          Link
+                        </button>
+                      </>
+                    ) : null}
+                    <button
+                      type="button"
+                      disabled={busy}
+                      className={hmsButton.small}
+                      onClick={() => save({ action: "technician", id: t.id, name: t.name, phone: t.phone, specialty: t.specialty, active: !t.active }, t.active ? "Marked as not working." : "Back on the list.")}
+                    >
+                      {t.active ? "Mark as not working" : "Put back"}
+                    </button>
+                  </span>
+                ) : null}
+              </li>
+            );
+          })}
         </ul>
+        {canConfigure ? (
+          <p className="mt-2 text-xs text-slate-500">
+            {logins.length === 0
+              ? "To let a technician sign in, add a Maintenance Staff login under My team, then link it here."
+              : "A linked technician signs in with their Staff login and works only the orders given to them."}
+          </p>
+        ) : null}
         {canConfigure ? (
           <form
             className="mt-4 grid items-end gap-3 sm:grid-cols-[2fr_1fr_1fr_auto]"

@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
+import { requireHotelApiSection, FRONT_DESK_ACTION_DENIED } from "@/lib/hms/hotel-api-auth";
+import { ROOM_BOARD_SECTIONS } from "@/lib/hms/department-access";
 import { assignReservationToRoom } from "@/lib/hms/rooms-ops";
 import { writeAuditLog, emitNotification } from "@/lib/hms/front-desk-ops";
 import { verifyManagerPin } from "@/lib/hms/folio";
 import { getRoomsCapabilities } from "@/lib/hms/rooms-rbac";
 import { writeRoomStatus } from "@/lib/hms/room-status";
+import { rotateRoomKeySafely } from "@/lib/hms/room-orders/access";
 
 const BodySchema = z.object({
   slug: z.string().min(1),
@@ -22,7 +24,7 @@ export async function POST(
   try {
     const { id: fromRoomId } = await params;
     const body = BodySchema.parse(await req.json());
-    const auth = await requireHotelApiMember(body.slug);
+    const auth = await requireHotelApiSection(body.slug, ROOM_BOARD_SECTIONS, FRONT_DESK_ACTION_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const caps = getRoomsCapabilities(auth.role);
@@ -84,6 +86,9 @@ export async function POST(
         return NextResponse.json({ error: assignResult.error }, { status: 400 });
       }
     }
+
+    // The old room's ordering QR gets a new secret; the guest's ordering session follows them.
+    await rotateRoomKeySafely(auth.service, { tenantId: auth.tenant.id, roomUnitId: fromRoomId }, "room move");
 
     await writeRoomStatus(auth.service, {
       tenantId: auth.tenant.id,

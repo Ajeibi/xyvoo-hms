@@ -59,7 +59,7 @@ export async function POST(req: Request) {
     if (isFailure(a)) return a;
     const { auth, caps, actor } = a;
     if ((body.technicianId || body.takeRoomOutOfOrder) && !caps.canManage) {
-      return fail("Only Maintenance or a manager can assign a technician or take a room out of order.", 403);
+      return fail("Only the head of Maintenance or a manager can assign a technician or take a room out of order.", 403);
     }
 
     if (body.clientRef) {

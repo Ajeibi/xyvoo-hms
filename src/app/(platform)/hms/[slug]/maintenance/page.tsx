@@ -34,7 +34,7 @@ export default async function MaintenancePage({ params }: { params: Promise<{ sl
     console.warn("[maintenance dashboard] schedules", e);
   }
   const [d, access] = await Promise.all([loadDashboard(service, tenant.id), getHmsAccessContext(slug)]);
-  const caps = getMaintenanceCapabilities({ membershipRole: access.role, departmentRoles: access.departmentRoles });
+  const caps = getMaintenanceCapabilities({ membershipRole: access.role, departmentRoles: access.departmentRoles, staffLevel: access.staffLevel });
   const bundle = await loadOfflineBundle(service, tenant.id, caps.canManage);
   const base = `/hms/${slug}/maintenance`;
 
