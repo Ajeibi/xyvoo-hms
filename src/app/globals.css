@@ -579,16 +579,29 @@
   table[data-stack] > tbody > tr > :is(td, th):empty {
     display: none;
   }
+  /* Two columns: the column name on the left, the value on the right, so a row stays short. */
+  table[data-stack] > tbody > tr > [data-label],
+  table[data-stack] > tfoot > tr > [data-label] {
+    position: relative;
+    padding-top: 0.3125rem;
+    padding-bottom: 0.3125rem;
+    padding-left: calc(min(38%, 9rem) + 1.75rem);
+  }
   table[data-stack] > tbody > tr > [data-label]::before,
   table[data-stack] > tfoot > tr > [data-label]::before {
     content: attr(data-label);
-    display: block;
-    margin-bottom: 0.125rem;
+    position: absolute;
+    left: 1rem;
+    top: 0.3125rem;
+    width: min(38%, 9rem);
+    padding-top: 0.125rem;
     font-size: 0.6875rem;
     font-weight: 600;
+    line-height: 1.25rem;
     letter-spacing: 0.04em;
     text-transform: uppercase;
     color: var(--color-slate-600, #475569);
+    overflow-wrap: anywhere;
   }
 }
 
