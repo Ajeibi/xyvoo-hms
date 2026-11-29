@@ -6,8 +6,9 @@
  * It does four things:
  *   1. Push alerts: shows them and opens the right hotel page when one is tapped (unchanged).
  *   2. Keeps versioned build files and department icons on the device (stale-while-revalidate).
- *   3. Navigations go to the network first. If there is no answer within a few seconds, it shows the
- *      department's data-free offline shell, which fills itself from the device's own store.
+ *   3. Navigations go to the network first. Only when the network fails (or hangs for 30s on a real
+ *      connection) does it show the department's data-free offline shell, which fills itself from the
+ *      device's own store. A slow page is waited for, never swapped for the shell.
  *   4. Wakes open pages to send queued actions when Background Sync fires.
  * Its fetch handler also keeps the department apps installable.
  *
@@ -20,8 +21,10 @@ const SHELL_CACHE = "xyvoo-hms-shell-" + CACHE_VERSION;
 const MAX_STATIC = 200;
 const SHELL_SCRIPT = "/hms-offline-shell.js?v=" + CACHE_VERSION;
 const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(self.location.hostname);
-// Long on a developer machine (the first compile of a page can be slow), short on a real hotel connection.
-const NAV_TIMEOUT_MS = LOCAL ? 30000 : 5000;
+// A slow answer is not "offline": navigations fall back to the shell only when the network actually fails.
+// On a real connection a page that has sent nothing after this long is treated as a dead link (a hotel
+// Wi-Fi that hangs instead of failing). A developer machine never gives up: the first compile can be slow.
+const NAV_GIVE_UP_MS = LOCAL ? 0 : 30000;
 
 // A new worker waits until the page says it is safe to switch (no unsent items, no half-filled form):
 // the page sends SKIP_WAITING. The very first install has nothing to wait for and activates at once.
@@ -199,7 +202,9 @@ const plainOffline = () =>
     { status: 503, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } },
   );
 
-function withTimeout(request, ms) {
+// Fails at once when the network fails; otherwise waits, giving up only after ms (0 = never).
+function fetchUnlessDead(request, ms) {
+  if (!ms) return fetch(request);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), ms);
   return fetch(request, { signal: controller.signal }).finally(() => clearTimeout(timer));
@@ -207,7 +212,7 @@ function withTimeout(request, ms) {
 
 async function navigation(event) {
   try {
-    return await withTimeout(event.request, NAV_TIMEOUT_MS);
+    return await fetchUnlessDead(event.request, NAV_GIVE_UP_MS);
   } catch (e) {
     const shell = await shellFor(new URL(event.request.url));
     return shell || plainOffline();
