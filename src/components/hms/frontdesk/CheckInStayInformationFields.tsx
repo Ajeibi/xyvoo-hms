@@ -34,6 +34,7 @@ export function StayInformationFieldset({
   roomUnits,
   assignedRoom,
   setAssignedRoom,
+  roomRequired = false,
   requestedRoom,
   setRequestedRoom,
   adultsInput,
@@ -66,6 +67,8 @@ export function StayInformationFieldset({
   roomUnits: CheckInRoomUnit[];
   assignedRoom: string;
   setAssignedRoom: (v: string) => void;
+  /** Checking in now: a room must be picked. A booking saved for later may leave it blank. */
+  roomRequired?: boolean;
   requestedRoom: string;
   setRequestedRoom: (v: string) => void;
   adultsInput: string;
@@ -203,10 +206,15 @@ export function StayInformationFieldset({
         <div className="space-y-2 sm:col-span-2">
           <CheckInFieldLabelRow
             htmlFor="roomCode"
-            helpTitle="Assign room (optional)"
-            helpText="Physical room key from inventory. If set, status becomes occupied and pricing follows this room’s configured type. Leave blank to assign later."
+            required={roomRequired}
+            helpTitle={roomRequired ? "Assign room" : "Assign room (optional)"}
+            helpText={
+              roomRequired
+                ? "Physical room key from inventory. A guest can't be checked in without one. The room becomes occupied and pricing follows its configured type."
+                : "Physical room key from inventory. If set, status becomes occupied and pricing follows this room’s configured type. Leave blank to assign later."
+            }
           >
-            Assign room (optional)
+            {roomRequired ? "Assign room" : "Assign room (optional)"}
           </CheckInFieldLabelRow>
           <FrontDeskRoomAssignmentPicker
             id="roomCode"

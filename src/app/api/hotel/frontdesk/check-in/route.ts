@@ -247,6 +247,11 @@ export async function POST(req: Request) {
       }
     }
 
+    // A guest can't be checked in without a room. A booking saved for later may leave it blank.
+    if (parsed.checkInNow && !parsed.roomCode?.trim()) {
+      return NextResponse.json({ error: "Assign a room before check-in." }, { status: 400 });
+    }
+
     let roomUnitId: string | null = null;
     let roomTypeCode = parsed.roomTypeCode;
 

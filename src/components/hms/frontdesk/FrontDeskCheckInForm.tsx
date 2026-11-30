@@ -458,6 +458,11 @@ export function FrontDeskCheckInForm({
 
     const form = new FormData(event.currentTarget);
 
+    if (mode === "check_in" && !String(form.get("roomCode") ?? "").trim()) {
+      setError("Assign a room before check-in.");
+      return;
+    }
+
     let checkedInByUserId: string | undefined;
     if (mode === "check_in") {
       checkedInByUserId = checkedInByUserIdField.trim();
@@ -728,6 +733,7 @@ export function FrontDeskCheckInForm({
             roomUnits={roomUnits}
             assignedRoom={assignedRoom}
             setAssignedRoom={setAssignedRoom}
+            roomRequired={mode === "check_in"}
             requestedRoom={requestedRoom}
             setRequestedRoom={setRequestedRoom}
             adultsInput={adultsInput}
