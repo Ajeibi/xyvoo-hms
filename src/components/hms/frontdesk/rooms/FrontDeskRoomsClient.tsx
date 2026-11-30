@@ -85,11 +85,12 @@ export function FrontDeskRoomsClient({
   const [opsOpen, setOpsOpen] = useState(false);
 
   const roomTypes = useMemo(() => {
-    const codes = new Set<string>();
+    // The filter shows each type's name ("Super Standard Room"), not its code ("super-standard").
+    const names = new Map<string, string>();
     for (const rooms of Object.values(data.board.roomsByFloor)) {
-      for (const r of rooms) codes.add(r.roomTypeCode);
+      for (const r of rooms) if (!names.has(r.roomTypeCode)) names.set(r.roomTypeCode, r.roomTypeName || r.roomTypeCode);
     }
-    return [...codes].sort();
+    return [...names].map(([code, name]) => ({ code, name })).sort((a, b) => a.name.localeCompare(b.name));
   }, [data.board.roomsByFloor]);
 
   const refresh = useCallback(async () => {
@@ -254,8 +255,8 @@ export function FrontDeskRoomsClient({
             >
               <option value="">All types</option>
               {roomTypes.map((t) => (
-                <option key={t} value={t}>
-                  {t}
+                <option key={t.code} value={t.code}>
+                  {t.name}
                 </option>
               ))}
             </select>
