@@ -179,7 +179,7 @@ export const getHmsAccessContext = cache(async (slug: string): Promise<HmsAccess
       logoUrl: tenant.logo_url || null,
       homePath: `/hms/${slug}/dashboard`,
       settingsPath: `/hms/${slug}/settings`,
-      navItems: getAdminNavItems(slug),
+      navItems: getAdminNavItems(slug, outletInfos(await loadOutlets(tenant.id))),
       allowedSections: getAdminAllowedSections(),
     };
   }

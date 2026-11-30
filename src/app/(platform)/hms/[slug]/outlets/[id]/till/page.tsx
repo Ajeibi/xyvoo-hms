@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import HMSLayout from "@/components/hms/HMSLayout";
+import { OutletSubNav } from "@/components/hms/outlets/OutletSubNav";
 import { HmsAlert, HmsPage, HmsPageHeader } from "@/components/hms/hms-ui";
 import { OutletTillClient } from "@/components/hms/outlets/OutletTillClient";
 import { loadRetailOutletPage } from "@/lib/hms/outlet-page-data";
@@ -12,7 +13,7 @@ export const metadata: Metadata = { title: "Till" };
 /** The till of a point of sale (outlets plan, Phase 4). */
 export default async function OutletTillPage({ params }: { params: Promise<{ slug: string; id: string }> }) {
   const { slug, id } = await params;
-  const { tenant, outlet, canManage, paused, currency } = await loadRetailOutletPage(slug, id);
+  const { access, tenant, outlet, canManage, paused, currency } = await loadRetailOutletPage(slug, id);
   const service = createServerSupabaseClient();
   const available = await tillAvailable(service);
   const [products, catalog, shift] = available
@@ -24,6 +25,7 @@ export default async function OutletTillPage({ params }: { params: Promise<{ slu
     <HMSLayout slug={slug} requiredSection="outlet">
       <HmsPage wide>
         <HmsPageHeader eyebrow={outlet.name} meaning="money" title="Till" description="Scan or tap to sell. Cash, POS, transfer or charge to a guest's room." />
+        <OutletSubNav slug={slug} outletId={outlet.id} template={outlet.template} show={access.canAccessAllDepartments} />
         {available ? (
           <OutletTillClient
             slug={slug}

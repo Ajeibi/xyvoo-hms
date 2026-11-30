@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import HMSLayout from "@/components/hms/HMSLayout";
 import { HmsAlert, HmsPage, HmsPageHeader } from "@/components/hms/hms-ui";
 import { OutletProductsClient } from "@/components/hms/outlets/OutletProductsClient";
+import { OutletSubNav } from "@/components/hms/outlets/OutletSubNav";
 import { getHmsAccessContext } from "@/lib/hms/access";
 import { getHotelTenantBySlug } from "@/lib/hms/data";
 import { canManageOutlet, outletForPage } from "@/lib/hms/outlet-access";
@@ -34,6 +35,7 @@ export default async function OutletProductsPage({ params }: { params: Promise<{
           title="Products"
           description="What this point of sale sells and uses, with barcodes and prices. Separate from the hotel store."
         />
+        <OutletSubNav slug={slug} outletId={outlet.id} template={outlet.template} show={access.canAccessAllDepartments} />
         {available ? (
           <OutletProductsClient
             slug={slug}

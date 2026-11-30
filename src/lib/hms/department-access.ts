@@ -565,7 +565,21 @@ export const DEPARTMENT_ROLE_SCOPES: Record<string, DepartmentScopeDefinition> =
   },
 };
 
-export function getAdminNavItems(slug: string): HmsNavItem[] {
+/**
+ * The admin / GM menu. Each point of sale the hotel created shows as a department of its own, by name, in place of
+ * the one "Points of sale" entry; with none yet, that entry stays so the admin can find where to set one up.
+ */
+export function getAdminNavItems(slug: string, outlets: readonly OutletInfo[] = []): HmsNavItem[] {
+  const items = adminNavItems(slug);
+  if (outlets.length === 0) return items;
+  return items.flatMap((item) =>
+    item.key === "outlets"
+      ? outlets.map((o) => ({ key: `outlet-${o.id}`, icon: "store" as const, label: o.name, path: outletHomePath(slug, o.id) }))
+      : [item],
+  );
+}
+
+function adminNavItems(slug: string): HmsNavItem[] {
   return [
     {
       key: "dashboard",
