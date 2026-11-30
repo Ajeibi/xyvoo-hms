@@ -94,6 +94,28 @@ export function replaceSampleContent(html: string, info: HotelPublicInfo, file: 
   out = dropSections(out, (s) => /id="table-title"/.test(s));
   out = out.replace(/<a class="link-arrow" href="dining\.html#table-title">[\s\S]*?<\/a>/g, "");
 
+  // Reply times and wellness facilities are the sample hotel's.
+  out = out.replace(/reply within (?:\d+ hours \([^)]*\)|one working day)/g, "reply as soon as we can");
+  out = out.replace(/<option>(?:Gym|Hot tubs) and wellbeing<\/option>\s*/g, "");
+
+  // Rooms page: the sample's promises about every room (rain showers, gym access and so on).
+  if (file === "rooms.html") {
+    const priced = info.rooms.map((r) => r.baseRate).filter((n) => n > 0);
+    const from = priced.length > 0 ? `, from ${money(Math.min(...priced), info.currency)} a night` : "";
+    out = out.replace(/(<section\b[^>]*>(?:(?!<\/section>)[\s\S])*?<p class="lead">)[^<]*(<\/p>)/, `$1${esc(`${info.rooms.length} room ${info.rooms.length === 1 ? "type" : "types"}${from}. Book direct and pay at the hotel.`)}$2`);
+    out = out.replace(/(<h2>Need a hand choosing\?<\/h2>\s*<p>)[\s\S]*?(<\/p>)/, `$1Not sure which room suits you? <a href="contact.html">Ask our team</a> and we'll help you choose.$2`);
+  }
+
+  // Booking form: the hotel's own check-in and check-out times.
+  if (file === "book.html") {
+    if (info.checkInTime) out = out.replace(/(<p class="hint" id="bk-in-hint">)[^<]*(<\/p>)/, `$1From ${clock(info.checkInTime)}$2`);
+    if (info.checkOutTime) out = out.replace(/(<p class="hint" id="bk-out-hint">)[^<]*(<\/p>)/, `$1By ${clock(info.checkOutTime)}$2`);
+  }
+
+  if (file === "booking-confirmation.html" && info.checkInTime && info.checkOutTime) {
+    out = out.replace(/<p>Check-in from [^<]*<br>Check-out by [^<]*<\/p>/, `<p>Check-in from ${clock(info.checkInTime)}<br>Check-out by ${clock(info.checkOutTime)}</p>`);
+  }
+
   // The home page's "why stay" strip.
   const place = shortPlace(info);
   out = out.replace(/<li class="trust__item">[\s\S]*?<\/li>/g, (item) => {

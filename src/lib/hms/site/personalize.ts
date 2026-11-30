@@ -199,6 +199,46 @@ function personalizeRoomPage(html: string, info: HotelPublicInfo, roomId: string
   return out.replace(/<li>\s*<article class="room-card-h">[\s\S]*?<\/article>\s*<\/li>/g, () => (done ? "" : ((done = true), cards)));
 }
 
+/**
+ * The availability page lists the template's sample rooms at sample prices. This puts the hotel's
+ * room types in their place, each with its "from" price; the live script then swaps in the rate
+ * plans and totals for the dates the guest chose (see LIVE_RATES_SCRIPT).
+ */
+function availabilityList(html: string, info: HotelPublicInfo) {
+  const start = html.indexOf('<ul class="avail-list">');
+  if (start < 0) return html;
+  const sectionEnd = html.indexOf("</section>", start);
+  const end = html.lastIndexOf("</ul>", sectionEnd);
+  if (sectionEnd < 0 || end < start) return html;
+  const cards = info.rooms
+    .map((r, i) => {
+      const id = encodeURIComponent(r.id);
+      const name = esc(r.name);
+      const photo = info.photos.rooms[r.id]?.[0];
+      const media = photo
+        ? `<div class="media tone-${(i % 4) + 2} avail-card__media" aria-hidden="true"><img src="${esc(photo)}" alt="" loading="lazy" decoding="async"></div>`
+        : `<div class="media tone-${(i % 4) + 2} avail-card__media" aria-hidden="true"><span class="media__label">${name}</span></div>`;
+      return `<li class="avail-card" data-room-id="${esc(r.id)}">
+            ${media}
+            <div class="avail-card__body">
+              <h2 class="h-card"><a class="plain-link" href="room.html?room=${id}">${name}</a></h2>
+              <ul class="room-facts"><li><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#users"></use></svg>Sleeps ${r.maxOccupancy}</li></ul>
+              <ul class="rate-list" aria-label="Rates for ${name}">
+                <li class="rate-row">
+                  <div><p class="rate-row__name">${esc(r.boardBasis)}</p><p class="rate-row__desc">Choose your dates to see the price for your stay</p></div>
+                  <p class="rate-row__price"><strong>From ${esc(money(r.baseRate, info.currency))}</strong> <span>/ night</span></p>
+                  <a class="btn btn--primary btn--sm" href="book.html?room=${id}" data-carry-stay>Select<span class="visually-hidden"> ${name}</span></a>
+                </li>
+              </ul>
+            </div>
+          </li>`;
+    })
+    .join("\n          ");
+  let out = `${html.slice(0, start)}<ul class="avail-list">\n          ${cards}\n        ${html.slice(end)}`;
+  out = out.replace(/(<p class="availability-note">[\s\S]*?<\/svg>)[^<]*(<\/p>)/, "$1Choose your dates to see which rooms are free and the price for your stay.$2");
+  return out;
+}
+
 export function personalizeHotelPage(html: string, templateId: string, info: HotelPublicInfo, file: string, roomId: string | null = null): string {
   let out = file === "room.html" ? personalizeRoomPage(html, info, roomId) : html;
 
@@ -275,6 +315,18 @@ export function personalizeHotelPage(html: string, templateId: string, info: Hot
         .join("\n          ");
       return `${open}${tiles}${close}`;
     });
+  }
+
+  if (file === "availability.html" && info.rooms.length > 0) out = availabilityList(out, info);
+
+  // The booking form's room list: the hotel's room types. With the sample rooms left in, a link
+  // that names one of the hotel's rooms (book.html?room=standard) picks no option at all, and the
+  // template's script stops before the live prices load.
+  if (file === "book.html" && info.rooms.length > 0) {
+    const options = info.rooms
+      .map((r) => `<option value="${esc(r.id)}" data-rate="${r.baseRate}" data-name="${esc(r.name)}">${esc(r.name)} (from ${esc(money(r.baseRate, info.currency))} a night)</option>`)
+      .join("\n                  ");
+    out = out.replace(/(<select class="select" id="bk-room" name="room">)[\s\S]*?(<\/select>)/, `$1\n                  ${options}\n              $2`);
   }
 
   out = replaceSampleContent(out, info, file);

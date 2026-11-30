@@ -68,7 +68,7 @@ export const LIVE_RATES_SCRIPT = String.raw`
     var extrasFs = firstExtra ? firstExtra.closest("fieldset") : null;
     var policyPanel = submit && submit.closest("section") ? submit.closest("section").querySelector(".panel") : null;
 
-    var data = null, money = moneyFor("NGN"), timer = null, seq = 0, wantPlan = "", wantAddons = {}, pendingKey = null, busy = false;
+    var data = null, money = moneyFor("NGN"), timer = null, seq = 0, wantPlan = new URLSearchParams(window.location.search).get("rate") || "", wantAddons = {}, pendingKey = null, busy = false, firstPlans = true;
     window.__xyvooRequestMode = false;
 
     function field(name) { var el = form.querySelector('[name="' + name + '"]'); return el ? el.value : ""; }
@@ -154,7 +154,9 @@ export const LIVE_RATES_SCRIPT = String.raw`
     function renderPlans() {
       var r = room();
       var chosen = form.querySelector('input[name="rate"]:checked');
-      if (chosen) wantPlan = chosen.value;
+      // The first time, the rate picked on the availability page wins over the template's sample choice.
+      if (chosen && !(firstPlans && wantPlan)) wantPlan = chosen.value;
+      firstPlans = false;
       cards.innerHTML = "";
       cards.setAttribute("aria-busy", "false");
       if (!r) return;
@@ -191,6 +193,14 @@ export const LIVE_RATES_SCRIPT = String.raw`
         extrasFs.appendChild(label);
       });
       void heading;
+      // No add-ons: the whole "extras" step goes, and the steps after it are numbered on.
+      var step = extrasFs.closest(".checkout-step");
+      if (step) step.hidden = list.length === 0;
+      var n = 0;
+      document.querySelectorAll(".checkout-step").forEach(function (s) {
+        var num = s.querySelector(".step-num");
+        if (num && !s.hidden) { n += 1; num.textContent = String(n); }
+      });
     }
 
     function renderPolicy() {
@@ -222,6 +232,15 @@ export const LIVE_RATES_SCRIPT = String.raw`
           if (el.children.length === 0 && /^Estimated total/i.test(el.textContent)) el.textContent = "Total";
         });
       }
+      var alertP = document.querySelector("main .alert p");
+      if (alertP && /booking request|confirmed straight away/i.test(alertP.textContent)) {
+        alertP.innerHTML = instant
+          ? "<strong>Your booking is confirmed straight away.</strong> Nothing is charged online. Your confirmation comes by email."
+          : "<strong>This is a booking request, not a payment.</strong> Nothing is charged now. The hotel will check availability and email you to confirm.";
+      }
+      Array.prototype.forEach.call(document.querySelectorAll("main li"), function (li) {
+        if (li.children.length === 0 && /^(Request sent|Booked)$/.test(li.textContent.trim())) li.textContent = instant ? "Booked" : "Request sent";
+      });
       var intro = document.querySelector("main .lead");
       if (intro && /request/i.test(intro.textContent) && instant) intro.textContent = "Choose your room and confirm. You will get your booking confirmation by email straight away.";
     }
@@ -320,6 +339,60 @@ export const LIVE_RATES_SCRIPT = String.raw`
       return true;
     };
     load();
+  })();
+
+  /* ------------------------------------------------------------------ availability page */
+  var availList = document.querySelector("[data-availability] .avail-list");
+  if (availList) (function () {
+    var q = new URLSearchParams(window.location.search);
+    var ci = q.get("checkin") || "", co = q.get("checkout") || "";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(ci) || !/^\d{4}-\d{2}-\d{2}$/.test(co) || co <= ci) return;
+    var adults = q.get("adults") || "2", children = q.get("children") || "0", rooms = q.get("rooms") || "1";
+    var stay = "&checkin=" + ci + "&checkout=" + co + "&adults=" + encodeURIComponent(adults) + "&children=" + encodeURIComponent(children) + "&rooms=" + encodeURIComponent(rooms);
+    var noteEl = document.querySelector("[data-availability] .availability-note");
+    function setNote(text) {
+      if (!noteEl) return;
+      var icon = noteEl.querySelector("svg");
+      noteEl.textContent = "";
+      if (icon) noteEl.appendChild(icon);
+      noteEl.appendChild(document.createTextNode(text));
+    }
+    setNote("Checking rooms and prices for your dates…");
+    send("GET", "/api/public/rates?checkin=" + ci + "&checkout=" + co + "&adults=" + encodeURIComponent(adults) + "&children=" + encodeURIComponent(children) + "&rooms=" + encodeURIComponent(rooms) + "&visit=" + encodeURIComponent(visit)).then(function (r) {
+      if (!r.ok || !r.body || !r.body.roomTypes) { setNote((r.body && r.body.error) || "We couldn't load the prices. Please try again."); return; }
+      var d = r.body, m = moneyFor(d.currency || "NGN");
+      var nightsText = d.nights + (d.nights === 1 ? " night" : " nights");
+      var anyOpen = false;
+      d.roomTypes.forEach(function (t) {
+        var card = null;
+        availList.querySelectorAll("[data-room-id]").forEach(function (c) { if (c.getAttribute("data-room-id") === t.id) card = c; });
+        var list = card ? card.querySelector(".rate-list") : null;
+        if (!list) return;
+        if (!t.open || t.fitsProblem) {
+          var why = t.fitsProblem ? t.fitsProblem : "Sold out for these dates.";
+          var alts = (t.alternatives || []).map(function (a) {
+            return '<a class="btn btn--outline btn--sm" href="availability.html?checkin=' + a.checkIn + "&checkout=" + a.checkOut + "&adults=" + encodeURIComponent(adults) + "&children=" + encodeURIComponent(children) + "&rooms=" + encodeURIComponent(rooms) + '">' + esc(pretty(a.checkIn)) + " to " + esc(pretty(a.checkOut)) + "</a>";
+          }).join(" ");
+          list.innerHTML = '<li class="rate-row"><div><p class="rate-row__name">' + esc(why) + "</p>" + (alts ? '<p class="rate-row__desc">Free on: ' + alts + "</p>" : "") + "</div></li>";
+          return;
+        }
+        var html = "";
+        t.plans.forEach(function (p) {
+          var terms = p.bookable ? [p.boardBasis, p.refundable ? "Free cancellation (see terms)" : "Non-refundable", p.prepayRequired ? "Pay when you book" : "Pay at the hotel"].filter(Boolean).join(" · ") : p.reasons.join(" ");
+          if (p.bookable) anyOpen = true;
+          html += '<li class="rate-row"><div><p class="rate-row__name">' + esc(p.name) + '</p><p class="rate-row__desc">' + esc(terms) + "</p></div>"
+            + '<p class="rate-row__price"><strong>' + esc(m.format(p.grandTotal / (d.nights || 1))) + "</strong> <span>/ night</span><br><span class=\"rate-row__total\">" + esc(m.format(p.totalAllRooms)) + " for " + nightsText + "</span></p>"
+            + (p.bookable
+              ? '<a class="btn btn--primary btn--sm" href="book.html?room=' + encodeURIComponent(t.id) + "&rate=" + encodeURIComponent(p.code) + stay + '">Select<span class="visually-hidden"> ' + esc(t.name + ", " + p.name) + "</span></a>"
+              : '<span class="rate-row__desc">Not available</span>')
+            + "</li>";
+        });
+        if (t.left > 0 && t.left <= 3) html += '<li class="rate-row"><p class="rate-row__desc xy-low">Only ' + t.left + " left for these dates</p></li>";
+        list.innerHTML = html || '<li class="rate-row"><p class="rate-row__name">Not available for these dates.</p></li>';
+      });
+      setNote(anyOpen ? "Prices for " + nightsText + ", with taxes and service charge, as the hotel charges them." : "Nothing is available for these dates. Try different dates.");
+      announce(anyOpen ? "Prices updated for your dates." : "Nothing is available for these dates.");
+    }).catch(function () { setNote("We couldn't reach the hotel. Please try again."); });
   })();
 
   /* ------------------------------------------------------------------ confirmation page */
