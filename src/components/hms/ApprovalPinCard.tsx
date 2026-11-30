@@ -6,7 +6,8 @@ import { HmsAlert, HmsCard, HmsField, hmsButton, hmsInput } from "@/components/h
 import { toastError, toastSuccess } from "@/lib/app-toast";
 
 /** Where an owner, admin or head of department sets their own PIN for approving staff actions. */
-export default function ApprovalPinCard({ slug }: { slug: string }) {
+/** `compact` stacks the fields for a narrow side column. */
+export default function ApprovalPinCard({ slug, compact = false }: { slug: string; compact?: boolean }) {
   const [pin, setPin] = useState("");
   const [confirm, setConfirm] = useState("");
   const [saving, setSaving] = useState(false);
@@ -39,12 +40,16 @@ export default function ApprovalPinCard({ slug }: { slug: string }) {
       <HmsCard
         id="approval-pin"
         title="My approval PIN"
-        description="When your staff need approval (a void, a refund, a big discount), you key in this PIN and your name goes on the record. Use 4 to 6 digits that nobody else uses."
+        description={
+          compact
+            ? "Key it in to approve a void, a refund or a big discount. Your name goes on the record."
+            : "When your staff need approval (a void, a refund, a big discount), you key in this PIN and your name goes on the record. Use 4 to 6 digits that nobody else uses."
+        }
         icon={KeyRound}
         meaning="team"
       >
         <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className={`grid gap-4 ${compact ? "grid-cols-2" : "grid-cols-1 md:grid-cols-2"}`}>
             <HmsField id="approval-pin-new" label="New PIN" hint="4 to 6 digits.">
               <input id="approval-pin-new" type="password" inputMode="numeric" pattern="\d{4,6}" maxLength={6} autoComplete="off" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} className={hmsInput} required />
             </HmsField>
@@ -53,7 +58,7 @@ export default function ApprovalPinCard({ slug }: { slug: string }) {
             </HmsField>
           </div>
           <HmsAlert message={error} />
-          <button type="submit" disabled={saving} className={hmsButton.primary}>
+          <button type="submit" disabled={saving} className={`${compact ? hmsButton.secondary : hmsButton.primary} ${compact ? "w-full" : ""}`}>
             {saving ? "Saving…" : "Save PIN"}
           </button>
         </div>

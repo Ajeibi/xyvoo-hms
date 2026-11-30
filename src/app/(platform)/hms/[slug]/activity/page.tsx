@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { ClipboardList } from "lucide-react";
+import { CalendarDays, ClipboardList, Filter, ShieldCheck, Users } from "lucide-react";
 import HMSLayout from "@/components/hms/HMSLayout";
-import { HmsCard, HmsEmptyState, HmsPage, HmsPageHeader, hmsButton, hmsInput } from "@/components/hms/hms-ui";
+import { HmsCard, HmsEmptyState, HmsPage, HmsPageHeader, HmsStatStrip, HmsStatTile, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { getHmsAccessContext } from "@/lib/hms/access";
 import { getHotelTenantBySlug } from "@/lib/hms/data";
 import { getDepartmentLoginsForTenant } from "@/lib/hms/department-logins";
@@ -93,6 +93,21 @@ export default async function ActivityPage({
     actions = [...new Set((recent.data ?? []).map((r) => r.action as string))].sort();
   }
   const nameOf = new Map(people.map((p) => [p.userId, p.fullName]));
+  const who = (r: Row) =>
+    r.actor_name || (r.actor_user_id ? nameOf.get(r.actor_user_id) : null) || (r.after_state?._actor_name as string | undefined) || "";
+  const approver = (r: Row) => r.approver_name || (r.after_state?._approver_name as string | undefined) || "";
+  const today = new Date().toDateString();
+  const todayCount = rows.filter((r) => new Date(r.created_at).toDateString() === today).length;
+  const peopleCount = new Set(rows.map(who).filter(Boolean)).size;
+  const approvals = rows.filter((r) => approver(r)).length;
+  const filtered = Boolean(person || action || from || to || (isAdmin && department));
+  const initials = (name: string) =>
+    name
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((w) => w[0]!.toUpperCase())
+      .join("");
 
   return (
     <HMSLayout slug={slug} requiredSection="activity">
@@ -103,7 +118,14 @@ export default async function ActivityPage({
           title="Activity"
           description="Who did what, when, and who approved it."
         />
-        <form method="get" className="mb-4 grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-6">
+        <HmsStatStrip label="Activity at a glance">
+          <HmsStatTile label="Actions shown" value={rows.length} hint={rows.length === 200 ? "The latest 200. Filter to see older ones." : filtered ? "Matching your filters" : "Newest first"} icon={ClipboardList} meaning="team" />
+          <HmsStatTile label="Today" value={todayCount} hint="Actions taken since midnight" icon={CalendarDays} meaning="guests" />
+          <HmsStatTile label="People" value={peopleCount} hint="Different people in this list" icon={Users} meaning="care" />
+          <HmsStatTile label="Approved by a manager" value={approvals} hint="Voids, refunds and discounts signed off" icon={ShieldCheck} meaning="money" />
+        </HmsStatStrip>
+        <HmsCard title="Filter" icon={Filter} meaning="team">
+        <form method="get" className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
           <label className="text-sm">
             <span className="mb-1 block font-medium text-slate-700">Person</span>
             <select name="person" defaultValue={person} className={hmsInput}>
@@ -156,11 +178,12 @@ export default async function ActivityPage({
             </a>
           </div>
         </form>
+        </HmsCard>
 
         {rows.length === 0 ? (
           <HmsEmptyState icon={ClipboardList} meaning="team" title="Nothing logged yet" description="Actions your team takes will appear here as they happen." />
         ) : (
-          <HmsCard flush>
+          <HmsCard flush title="Log" description={`${rows.length} ${rows.length === 1 ? "action" : "actions"}, newest first.`} icon={ClipboardList} meaning="team">
             <div className="overflow-x-auto">
               <table data-stack className="w-full min-w-[720px] text-sm">
                 <caption className="sr-only">Recent activity, newest first</caption>
@@ -180,18 +203,24 @@ export default async function ActivityPage({
                         {new Date(r.created_at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
                       </td>
                       <td data-label="Who" className="px-4 py-2.5 font-medium text-slate-900">
-                        {r.actor_name ||
-                          (r.actor_user_id ? nameOf.get(r.actor_user_id) : null) ||
-                          (r.after_state?._actor_name as string | undefined) ||
-                          "—"}
+                        {who(r) ? (
+                          <span className="inline-flex items-center gap-2">
+                            <span aria-hidden className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-xs font-semibold text-indigo-700 ring-1 ring-indigo-100">
+                              {initials(who(r))}
+                            </span>
+                            {who(r)}
+                          </span>
+                        ) : (
+                          "—"
+                        )}
                       </td>
                       <td data-label="Department" className="px-4 py-2.5 text-slate-700">{r.department ? departmentLabel(r.department, outlets) : "—"}</td>
                       <td data-label="What" className="px-4 py-2.5 text-slate-900">
-                        {label(r.action)}
-                        <span className="ml-2 text-xs text-slate-500">{label(r.entity_type)}</span>
+                        <span className="font-medium">{label(r.action)}</span>
+                        <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{label(r.entity_type)}</span>
                       </td>
                       <td data-label="Approved by" className="px-4 py-2.5 text-slate-700">
-                        {r.approver_name || (r.after_state?._approver_name as string | undefined) || "—"}
+                        {approver(r) || "—"}
                       </td>
                     </tr>
                   ))}

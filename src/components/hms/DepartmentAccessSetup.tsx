@@ -1,10 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Copy, KeyRound, ShieldCheck, UserPlus, UserX, UserCheck } from "lucide-react";
 import { HmsAlert, HmsCard, HmsField, HmsPill, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { CREATABLE_DEPARTMENT_ROLES } from "@/lib/hms/role-sections";
 import type { DepartmentLoginSummary } from "@/lib/hms/department-logins";
+import type { PersonWorkload } from "@/lib/hms/my-work";
 import { departmentLabel, outletKey, type OutletInfo } from "@/lib/hms/outlet-keys";
 import { toastError, toastSuccess } from "@/lib/app-toast";
 import { staffSignInName } from "@/lib/hms/staff-identity";
@@ -27,6 +28,17 @@ function makeTemporaryPassword() {
   return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
 }
 
+const initials = (name: string) =>
+  name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]!.toUpperCase())
+    .join("") || "?";
+
+const when = (iso: string | null) =>
+  iso ? new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "No activity yet";
+
 /**
  * The hotel's logins: a HOD and staff for each department. An owner/admin sees and manages every
  * department and creates HODs; a head of department (`department` set, `isAdmin` false) sees and manages
@@ -41,6 +53,8 @@ export default function DepartmentAccessSetup({
   handledBy = {},
   managedDepartments,
   outlets = [],
+  workload,
+  aside,
 }: {
   slug: string;
   initialDepartmentLogins: DepartmentLoginSummary[];
@@ -54,7 +68,12 @@ export default function DepartmentAccessSetup({
   managedDepartments?: string[];
   /** The hotel's points of sale: an admin can create their logins too (paused ones are not offered). */
   outlets?: OutletInfo[];
+  /** Open work and recent actions per person (a head of department's own team page). */
+  workload?: Record<string, PersonWorkload>;
+  /** Given: the list takes the wide column and the add form, then this, sit in a narrow column beside it. */
+  aside?: ReactNode;
 }) {
+  const split = aside !== undefined;
   const departments = [...CREATABLE_DEPARTMENT_ROLES, ...outlets.filter((o) => o.status === "active").map((o) => outletKey(o.id))];
   const label = (d: string) => departmentLabel(d, outlets);
   const [logins, setLogins] = useState(initialDepartmentLogins);
@@ -178,10 +197,11 @@ export default function DepartmentAccessSetup({
   };
 
   return (
-    <div id="department-access-setup" className="scroll-mt-24 space-y-4">
+    <div id="department-access-setup" className={`scroll-mt-24 ${split ? "grid items-start gap-6 lg:grid-cols-5" : "space-y-4"}`}>
       <HmsCard
+        className={split ? "lg:col-span-3" : ""}
         id="department-access"
-        title={isAdmin ? "Logins by department" : `${department ?? "Your department"} team`}
+        title={isAdmin ? "Logins by department" : `${department ? label(department) : "Your department"} team`}
         description={
           isAdmin
             ? "Every department has a head of department (HOD) and staff, each with their own login."
@@ -198,7 +218,7 @@ export default function DepartmentAccessSetup({
         }
       >
         {grouped.length === 0 ? (
-          <p className="px-5 py-6 text-sm text-slate-600">No logins yet. Create the first one below.</p>
+          <p className="px-5 py-6 text-sm text-slate-600">No logins yet. {split ? "Add the first one with the form." : "Create the first one below."}</p>
         ) : (
           <div className="divide-y divide-slate-200">
             {grouped.map(([dept, members]) => (
@@ -211,10 +231,17 @@ export default function DepartmentAccessSetup({
                     return (
                       <li
                         key={m.userId}
-                        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 px-3 py-2.5"
+                        className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3 py-3 ${suspended ? "border-slate-200 bg-slate-50/60" : "border-slate-200 bg-white"}`}
                       >
+                        <div className="flex min-w-0 items-center gap-3">
+                        <span
+                          aria-hidden
+                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${suspended ? "bg-slate-100 text-slate-500" : "bg-indigo-50 text-indigo-700 ring-1 ring-indigo-100"}`}
+                        >
+                          {initials(m.fullName)}
+                        </span>
                         <div className="min-w-0">
-                          <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-slate-900">
+                          <p className="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-900">
                             {m.fullName}
                             <HmsPill tone={m.staffLevel === "hod" ? "blue" : "slate"}>{m.staffLevel === "hod" ? "HOD" : "Staff"}</HmsPill>
                             {suspended ? <HmsPill tone="amber">Suspended</HmsPill> : null}
@@ -232,6 +259,16 @@ export default function DepartmentAccessSetup({
                               <Copy className="h-3.5 w-3.5" aria-hidden />
                             </button>
                           </p>
+                          {workload && !suspended ? (
+                            <p className="mt-0.5 text-xs text-slate-500">
+                              {(() => {
+                                const w = workload[m.userId];
+                                const open = (w?.housekeeping ?? 0) + (w?.guestRequests ?? 0);
+                                return `${open} open ${open === 1 ? "task" : "tasks"} · ${w?.actionsLast7Days ?? 0} actions this week · Last: ${when(w?.lastActionAt ?? null)}`;
+                              })()}
+                            </p>
+                          ) : null}
+                        </div>
                         </div>
                         {manageable ? (
                           <div className="flex flex-wrap gap-2">
@@ -271,6 +308,7 @@ export default function DepartmentAccessSetup({
         )}
       </HmsCard>
 
+      <div className={split ? "space-y-6 lg:col-span-2" : "contents"}>
       <form onSubmit={handleCreate} className="scroll-mt-24">
         <HmsCard
           id="create-login"
@@ -280,7 +318,7 @@ export default function DepartmentAccessSetup({
           meaning="team"
         >
           <div className="space-y-4">
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div className={`grid grid-cols-1 gap-4 ${split ? "" : "md:grid-cols-2"}`}>
               <HmsField id="login-name" label="Full name">
                 <input id="login-name" value={fullName} onChange={(e) => setFullName(e.target.value)} className={hmsInput} placeholder="e.g. Amaka Obi" autoComplete="off" required />
               </HmsField>
@@ -368,12 +406,14 @@ export default function DepartmentAccessSetup({
                 </p>
               </div>
             ) : null}
-            <button type="submit" disabled={creating} className={hmsButton.primary}>
+            <button type="submit" disabled={creating} className={`${hmsButton.primary} ${split ? "w-full" : ""}`}>
               {creating ? "Creating…" : "Create login"}
             </button>
           </div>
         </HmsCard>
       </form>
+      {aside}
+      </div>
 
       <Dialog open={resetFor != null} onOpenChange={(open) => !open && setResetFor(null)}>
         <DialogContent className="max-w-md rounded-2xl">
