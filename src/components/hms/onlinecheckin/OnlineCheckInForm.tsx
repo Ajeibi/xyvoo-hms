@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Loader2, Camera } from "lucide-react";
 import { SignaturePad } from "@/components/hms/SignaturePad";
 import { ALL_COUNTRIES } from "@/lib/store/countries";
-import { ARRIVAL_TIMES, idRequired, type IdPolicy } from "@/lib/hms/online-checkin-shared";
+import { ARRIVAL_TIMES, idRequired, MINOR_ONLINE_CHECKIN_MESSAGE, type IdPolicy } from "@/lib/hms/online-checkin-shared";
+import { isMinorOn } from "@/lib/hms/guest-age";
 import { cn } from "@/lib/utils";
 
 type Stay = {
@@ -16,7 +17,8 @@ type Stay = {
   nights: number;
   adults: number;
   roomTypeName: string;
-  guest: { name: string; email: string | null; phone: string | null; nationality: string | null };
+  guest: { name: string; email: string | null; phone: string | null; nationality: string | null; dateOfBirth: string | null };
+  minor: boolean;
   depositDue: number;
   idRequired: boolean;
   idPolicy: IdPolicy;
@@ -36,6 +38,7 @@ export function OnlineCheckInForm({ token }: { token: string }) {
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [nationality, setNationality] = useState("NG");
+  const [dateOfBirth, setDateOfBirth] = useState("");
   const [arrivalTime, setArrivalTime] = useState("");
   const [requests, setRequests] = useState("");
   const [signature, setSignature] = useState<string | null>(null);
@@ -61,6 +64,7 @@ export function OnlineCheckInForm({ token }: { token: string }) {
         setPhone(s.guest.phone ?? "");
         setEmail(s.guest.email ?? "");
         setNationality(s.guest.nationality ?? "NG");
+        setDateOfBirth(s.guest.dateOfBirth ?? "");
         setPhotos(s.idPhotos);
       })
       .catch(() => setProblem("Could not open this page. Check your connection and try again."));
@@ -94,6 +98,7 @@ export function OnlineCheckInForm({ token }: { token: string }) {
           phone,
           email: email.trim() || null,
           nationality,
+          dateOfBirth,
           arrivalTime: arrivalTime || null,
           requests: requests.trim() || null,
           agreed,
@@ -133,8 +138,13 @@ export function OnlineCheckInForm({ token }: { token: string }) {
     return <p className="rounded-2xl border border-slate-200 bg-white p-3 sm:p-6 text-slate-800">This booking can no longer be checked in online. Please see the front desk.</p>;
   }
 
+  const arrivalDay = stay.arrivalAt.slice(0, 10);
+  // A guest under 18 can't check themselves in; the desk takes a parent or guardian's details.
+  const minor = stay.minor || isMinorOn(dateOfBirth, arrivalDay);
+  if (stay.minor) return <MinorNotice hotel={stay.hotel} />;
+
   const needId = idRequired(stay.idPolicy, nationality, stay.hotelCountry);
-  const ready = phone.trim().length >= 6 && agreed && signature && (!needId || photos > 0);
+  const ready = phone.trim().length >= 6 && /^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth) && !minor && agreed && signature && (!needId || photos > 0);
 
   return (
     <form
@@ -180,6 +190,19 @@ export function OnlineCheckInForm({ token }: { token: string }) {
           </select>
         </label>
         <label className="space-y-1 text-sm font-medium text-slate-900">
+          Date of birth
+          <input
+            className={fieldClass}
+            type="date"
+            autoComplete="bday"
+            required
+            max={new Date().toISOString().slice(0, 10)}
+            value={dateOfBirth}
+            onChange={(e) => setDateOfBirth(e.target.value)}
+            aria-describedby={minor ? "minor-notice" : undefined}
+          />
+        </label>
+        <label className="space-y-1 text-sm font-medium text-slate-900">
           About what time will you arrive?
           <select className={cn(fieldClass, "cursor-pointer")} value={arrivalTime} onChange={(e) => setArrivalTime(e.target.value)}>
             <option value="">Not sure</option>
@@ -189,6 +212,12 @@ export function OnlineCheckInForm({ token }: { token: string }) {
           </select>
         </label>
       </div>
+
+      {minor ? (
+        <p id="minor-notice" role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          {MINOR_ONLINE_CHECKIN_MESSAGE}
+        </p>
+      ) : null}
 
       <label className="block space-y-1 text-sm font-medium text-slate-900">
         Anything we should know? (optional)
@@ -267,5 +296,16 @@ export function OnlineCheckInForm({ token }: { token: string }) {
         Check in
       </button>
     </form>
+  );
+}
+
+/** A guest the hotel already knows is under 18: no form, just where to go. */
+function MinorNotice({ hotel }: { hotel: string }) {
+  return (
+    <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-3 sm:p-6">
+      <h1 className="font-heading text-xl font-bold text-slate-900">Please check in at the desk</h1>
+      <p className="text-slate-700">{MINOR_ONLINE_CHECKIN_MESSAGE}</p>
+      <p className="text-sm text-slate-600">{hotel} looks forward to welcoming you.</p>
+    </div>
   );
 }

@@ -6,6 +6,7 @@ import { emitNotification, writeAuditLog } from "@/lib/hms/front-desk-ops";
 import { createRegistrationCard } from "@/lib/hms/registration-card";
 import { CONSENT_CHANNELS } from "@/lib/hms/guest-consent-shared";
 import { setGuestConsent } from "@/lib/hms/guest-consent";
+import { isMinorOn } from "@/lib/hms/guest-age";
 import {
   ARRIVAL_TIMES,
   decodeSignature,
@@ -45,6 +46,10 @@ const AnswerSchema = z.object({
     .trim()
     .length(2, "Choose your country.")
     .transform((v) => v.toUpperCase()),
+  dateOfBirth: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Enter your date of birth.")
+    .refine((v) => v > "1900-01-01" && v <= new Date().toISOString().slice(0, 10), "Enter your date of birth."),
   arrivalTime: z.enum(ARRIVAL_TIMES).nullable().optional().default(null),
   requests: z.string().trim().max(500).nullable().optional().default(null),
   /** Optional, and never ticked for them: which kinds of offers the guest agreed to. */
@@ -77,6 +82,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
       adults: stay.adults,
       roomTypeName: stay.roomTypeName,
       guest: stay.guest,
+      // Already known to be under 18 from the booking: the page sends them to the desk straight away.
+      minor: isMinorOn(stay.guest.dateOfBirth, stay.arrivalAt.slice(0, 10)),
       depositDue: stay.depositDue,
       idRequired: stay.idRequired,
       idPolicy: settings.idPolicy,
@@ -105,6 +112,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
         phone: body.phone,
         email: body.email || null,
         nationality: body.nationality,
+        dateOfBirth: body.dateOfBirth,
         arrivalTime: body.arrivalTime,
         requests: body.requests || null,
         signature,

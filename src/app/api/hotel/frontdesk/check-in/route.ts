@@ -21,6 +21,7 @@ import { notifyReservationCreated, notifyVipArrival, notifyWalkInCheckIn } from 
 import { normalizePricingSetup, normalizeRoomTypes } from "@/lib/hms/room-pricing";
 import { rateBookFor } from "@/lib/hms/rates/book";
 import { stayRates } from "@/lib/hms/rates/stay-rates";
+import { isMinorOn } from "@/lib/hms/guest-age";
 import { guestTitleFromPayload, NATIONAL_ID_ID_EXPIRY_PLACEHOLDER, resolveGuestIdExpiry, walkInCheckInPayloadSchema } from "@/lib/hms/walk-in-check-in-payload";
 import type { AccompanyingAdultGuest, MinorGuest, WalkInCheckInPayload } from "@/lib/hms/walk-in-check-in-payload";
 import {
@@ -779,6 +780,27 @@ export async function POST(req: Request) {
       });
     }
 
+    // A main guest under 18 is checked in with their parent or guardian's details kept on the stay.
+    // The schema has already refused a minor without one; a guardian sent for an adult is not saved.
+    const guardian = isMinorOn(parsed.dateOfBirth, parsed.arrivalDate) ? parsed.guardian : null;
+    if (guardian) {
+      const { guest: guardianGuest, error: guardianErr } = await insertGuestProfile(
+        service,
+        tenant.id,
+        accompanyingAdultFields(guardian, primaryContact),
+      );
+      if (guardianErr || !guardianGuest) {
+        console.error("[check-in] guardian guest:", guardianErr);
+        return NextResponse.json({ error: "Could not save the parent or guardian's details." }, { status: 500 });
+      }
+      extraLinks.push({
+        reservation_id: reservation.id,
+        guest_id: guardianGuest.id,
+        is_primary: false,
+        relationship: guardian.relationship,
+      });
+    }
+
     if (extraLinks.length > 0) {
       const { error: bulkLinkErr } = await service.schema("hotel").from("reservation_guests").insert(extraLinks);
       if (bulkLinkErr) {
@@ -811,7 +833,10 @@ export async function POST(req: Request) {
       action: parsed.checkInNow ? "check_in" : "reservation_created",
       entityType: "reservation",
       entityId: reservation.id,
-      after: { confirmation_code: reservation.confirmation_code },
+      after: {
+        confirmation_code: reservation.confirmation_code,
+        ...(guardian ? { minor: true, guardian: `${guardian.firstName} ${guardian.lastName}`, guardianRelationship: guardian.relationship } : {}),
+      },
     });
 
     if (newDiscountApproval) {

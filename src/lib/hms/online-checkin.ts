@@ -5,6 +5,7 @@ import { phoneCountry } from "@/lib/hms/folio-invoice-link";
 import { whatsappLink } from "@/lib/store/whatsapp";
 import { loadStayRecipient } from "@/lib/hms/guest-messages";
 import { signCheckInToken } from "@/lib/hms/online-checkin-link";
+import { isMinorOn, knownBirthDate } from "@/lib/hms/guest-age";
 import {
   DEFAULT_DAYS_BEFORE,
   DEFAULT_ID_POLICY,
@@ -12,6 +13,7 @@ import {
   daysUntil,
   depositDue,
   idRequired,
+  MINOR_ONLINE_CHECKIN_MESSAGE,
   onlineCheckInDue,
   onlineCheckInMessage,
   type IdPolicy,
@@ -70,7 +72,7 @@ async function hotelInfo(db: SupabaseClient, tenantId: string) {
   };
 }
 
-type GuestEmbed = { id: string; first_name: string; last_name: string; email: string | null; phone: string | null; nationality: string | null };
+type GuestEmbed = { id: string; first_name: string; last_name: string; email: string | null; phone: string | null; nationality: string | null; date_of_birth: string | null };
 type StayRow = {
   id: string;
   status: string;
@@ -94,7 +96,7 @@ export type GuestStayView = {
   adults: number;
   roomTypeCode: string;
   roomTypeName: string;
-  guest: { id: string | null; name: string; email: string | null; phone: string | null; nationality: string | null };
+  guest: { id: string | null; name: string; email: string | null; phone: string | null; nationality: string | null; dateOfBirth: string | null };
   hotel: string;
   depositDue: number;
   idRequired: boolean;
@@ -106,7 +108,7 @@ export async function loadGuestStayView(db: SupabaseClient, tenantId: string, re
   const { data } = await db
     .schema("hotel")
     .from("reservations")
-    .select("id,status,confirmation_code,arrival_at,departure_at,nights,adults,room_type_code,preauth_amount,reservation_guests(is_primary,guests(id,first_name,last_name,email,phone,nationality))")
+    .select("id,status,confirmation_code,arrival_at,departure_at,nights,adults,room_type_code,preauth_amount,reservation_guests(is_primary,guests(id,first_name,last_name,email,phone,nationality,date_of_birth))")
     .eq("tenant_id", tenantId)
     .eq("id", reservationId)
     .maybeSingle();
@@ -140,6 +142,7 @@ export async function loadGuestStayView(db: SupabaseClient, tenantId: string, re
       email: g?.email ?? null,
       phone: g?.phone ?? null,
       nationality,
+      dateOfBirth: knownBirthDate(g?.date_of_birth),
     },
     hotel: hotel.name,
     depositDue: depositDue(r.preauth_amount != null ? Number(r.preauth_amount) : null, paidTotal),
@@ -260,6 +263,7 @@ export type CheckInAnswers = {
   phone: string;
   email: string | null;
   nationality: string;
+  dateOfBirth: string;
   arrivalTime: string | null;
   requests: string | null;
   signature: Uint8Array;
@@ -283,6 +287,12 @@ export async function submitOnlineCheckIn(db: SupabaseClient, params: { tenantId
   if (existing?.submitted_at) return { ok: false as const, error: "You have already checked in online. Thank you." };
 
   const a = params.answers;
+  // A guest under 18 can't check themselves in: they come to the desk, where a parent or guardian's details are taken.
+  // The birth date the hotel already holds counts too, so a different one typed here can't get round it.
+  const arrivalDay = stay.arrivalAt.slice(0, 10);
+  if (isMinorOn(a.dateOfBirth, arrivalDay) || isMinorOn(stay.guest.dateOfBirth, arrivalDay)) {
+    return { ok: false as const, error: MINOR_ONLINE_CHECKIN_MESSAGE };
+  }
   // Whether ID is needed depends on where they say they are from.
   const settings = await loadCheckInSettings(db, params.tenantId);
   const hotel = await hotelInfo(db, params.tenantId);
@@ -327,6 +337,7 @@ export async function submitOnlineCheckIn(db: SupabaseClient, params: { tenantId
     const fill: Record<string, string> = {};
     if (!stay.guest.phone && a.phone) fill.phone = a.phone;
     if (!stay.guest.email && a.email) fill.email = a.email;
+    if (!stay.guest.dateOfBirth && a.dateOfBirth) fill.date_of_birth = a.dateOfBirth;
     if (Object.keys(fill).length > 0) await db.schema("hotel").from("guests").update(fill).eq("tenant_id", params.tenantId).eq("id", stay.guest.id);
   }
   if (a.requests) {

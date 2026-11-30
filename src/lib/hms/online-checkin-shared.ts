@@ -23,6 +23,10 @@ export function idRequired(policy: IdPolicy, guestCountry: string | null, hotelC
   return guestCountry.trim().toUpperCase() !== hotelCountry.trim().toUpperCase();
 }
 
+/** Told to a guest under 18 who tries to check in online. */
+export const MINOR_ONLINE_CHECKIN_MESSAGE =
+  "Guests under 18 can't check in online. Please check in at the front desk with your parent or guardian, who will be asked for their details and ID.";
+
 /** Whole days from today to the arrival date (negative once it has passed). */
 export function daysUntil(arrivalAt: string, now: Date = new Date()): number {
   const a = new Date(arrivalAt);

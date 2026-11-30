@@ -17,6 +17,9 @@ import {
 import type { BookingSource, MarketSegment } from "@/lib/hms/reservation-create-shared";
 import { normaliseGuestTitle } from "@/lib/hms/guest-title";
 import { CheckInPrimaryGuestFieldset } from "@/components/hms/frontdesk/CheckInPrimaryGuestFieldset";
+import { CheckInGuardianFieldset, emptyGuardian, validateGuardian } from "@/components/hms/frontdesk/CheckInGuardianFieldset";
+import { isMinorOn } from "@/lib/hms/guest-age";
+import type { GuardianDetails } from "@/lib/hms/walk-in-check-in-payload";
 import { CheckInRateSummaryCard } from "@/components/hms/frontdesk/CheckInRateSummaryCard";
 import { CheckInRegistrationComplianceFieldset } from "@/components/hms/frontdesk/CheckInRegistrationComplianceFieldset";
 import { AdditionalGuestsFieldset, StayInformationFieldset } from "@/components/hms/frontdesk/CheckInStayInformationFields";
@@ -214,6 +217,10 @@ export function FrontDeskCheckInForm({
   );
   const [childGuests, setChildGuests] = useState<MinorGuest[]>(initialData?.childGuests ?? []);
   const [infantGuests, setInfantGuests] = useState<MinorGuest[]>(initialData?.infantGuests ?? []);
+  const [primaryDob, setPrimaryDob] = useState(initialData?.dateOfBirth ?? "");
+  const [guardian, setGuardian] = useState<GuardianDetails>(() => initialData?.guardian ?? emptyGuardian());
+  // A main guest under 18 on the arrival day can't check in on their own.
+  const primaryIsMinor = isMinorOn(primaryDob, arrivalDate);
 
   const selectedType = useMemo(() => roomTypes.find((t) => t.id === roomTypeCode), [roomTypes, roomTypeCode]);
 
@@ -494,6 +501,13 @@ export function FrontDeskCheckInForm({
         return;
       }
     }
+    if (primaryIsMinor) {
+      const msg = validateGuardian(guardian, arrivalDate);
+      if (msg) {
+        setError(msg);
+        return;
+      }
+    }
 
     const payload = {
       slug,
@@ -520,6 +534,7 @@ export function FrontDeskCheckInForm({
       additionalAdults,
       childGuests,
       infantGuests,
+      guardian: primaryIsMinor ? { ...guardian, phone: guardian.phone.trim() } : null,
       purposeOfVisit,
       roomTypeCode,
       roomCode: String(form.get("roomCode") ?? "").trim() || undefined,
@@ -679,7 +694,9 @@ export function FrontDeskCheckInForm({
             idNumber={initialData?.idNumber}
             idExpiryDate={initialData?.idExpiryDate}
             dateOfBirth={initialData?.dateOfBirth}
+            onDateOfBirthChange={setPrimaryDob}
           />
+          {primaryIsMinor ? <CheckInGuardianFieldset value={guardian} onChange={setGuardian} /> : null}
           </Group>
 
           <Group

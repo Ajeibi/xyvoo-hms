@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import PhoneInput, { isValidPhoneNumber } from "react-phone-number-input";
 import { CheckInFieldLabelRow } from "@/components/hms/frontdesk/CheckInFieldInfo";
 import { FrontDeskPopoverSelect } from "@/components/hms/frontdesk/FrontDeskPopoverSelect";
@@ -38,37 +39,54 @@ export function WalkInAccompanyingAdultCard({
   onChange,
   primaryPhone,
   primaryEmail,
+  heading,
+  idPrefix,
+  phoneRequired = false,
+  children,
 }: {
   guestNumber: number;
   value: AccompanyingAdultGuest;
   onChange: (next: AccompanyingAdultGuest) => void;
   primaryPhone: string;
   primaryEmail: string;
+  /** Replaces the "Guest N (adult)" heading. */
+  heading?: ReactNode;
+  /** Prefix for field ids, when the card is not one of the numbered adults. */
+  idPrefix?: string;
+  phoneRequired?: boolean;
+  /** Extra fields shown before the name. */
+  children?: ReactNode;
 }) {
   const patch = (partial: Partial<AccompanyingAdultGuest>) => onChange({ ...value, ...partial });
+  const p = idPrefix ?? `adult-${guestNumber}`;
 
   return (
     <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
       <p className="mb-3 text-sm font-semibold text-slate-900">
-        Guest {guestNumber} <span className="font-normal text-slate-500">(adult)</span>
+        {heading ?? (
+          <>
+            Guest {guestNumber} <span className="font-normal text-slate-500">(adult)</span>
+          </>
+        )}
       </p>
+      {children}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div className="space-y-2">
-          <CheckInFieldLabelRow htmlFor={`adult-${guestNumber}-title`} helpTitle="Title" helpText="Optional salutation.">
+          <CheckInFieldLabelRow htmlFor={`${p}-title`} helpTitle="Title" helpText="Optional salutation.">
             Title
           </CheckInFieldLabelRow>
           <GuestTitleField
-            id={`adult-${guestNumber}-title`}
+            id={`${p}-title`}
             value={value.title}
             onChange={(title) => patch({ title })}
           />
         </div>
         <div className="space-y-2">
-          <label htmlFor={`adult-${guestNumber}-firstName`} className="text-sm font-medium text-slate-700">
+          <label htmlFor={`${p}-firstName`} className="text-sm font-medium text-slate-700">
             First name <span className="text-rose-600">*</span>
           </label>
           <Input
-            id={`adult-${guestNumber}-firstName`}
+            id={`${p}-firstName`}
             value={value.firstName}
             onChange={(e) => patch({ firstName: e.target.value })}
             required
@@ -76,11 +94,11 @@ export function WalkInAccompanyingAdultCard({
           />
         </div>
         <div className="space-y-2">
-          <label htmlFor={`adult-${guestNumber}-lastName`} className="text-sm font-medium text-slate-700">
+          <label htmlFor={`${p}-lastName`} className="text-sm font-medium text-slate-700">
             Last name <span className="text-rose-600">*</span>
           </label>
           <Input
-            id={`adult-${guestNumber}-lastName`}
+            id={`${p}-lastName`}
             value={value.lastName}
             onChange={(e) => patch({ lastName: e.target.value })}
             required
@@ -89,32 +107,34 @@ export function WalkInAccompanyingAdultCard({
         </div>
         <div className="space-y-2">
           <CheckInFieldLabelRow
-            htmlFor={`adult-${guestNumber}-phone`}
+            htmlFor={`${p}-phone`}
+            required={phoneRequired}
             helpTitle="Phone"
-            helpText="Optional — uses primary guest phone if blank."
+            helpText={phoneRequired ? "A number the hotel can reach them on during the stay." : "Optional — uses primary guest phone if blank."}
           >
             Phone
           </CheckInFieldLabelRow>
           <PhoneInput
-            id={`adult-${guestNumber}-phone`}
+            id={`${p}-phone`}
             international
             defaultCountry="NG"
             value={value.phone ?? undefined}
             onChange={(v) => patch({ phone: v ?? null })}
-            placeholder={primaryPhone || "Phone number"}
+            placeholder={phoneRequired ? "Phone number" : primaryPhone || "Phone number"}
             className="phone-input-wrapper !rounded-xl"
+            aria-required={phoneRequired || undefined}
           />
         </div>
         <div className="space-y-2">
           <CheckInFieldLabelRow
-            htmlFor={`adult-${guestNumber}-email`}
+            htmlFor={`${p}-email`}
             helpTitle="Email"
             helpText="Optional — uses primary guest email if blank."
           >
             Email
           </CheckInFieldLabelRow>
           <Input
-            id={`adult-${guestNumber}-email`}
+            id={`${p}-email`}
             type="email"
             value={value.email ?? ""}
             onChange={(e) => patch({ email: e.target.value || null })}
@@ -123,21 +143,21 @@ export function WalkInAccompanyingAdultCard({
           />
         </div>
         <div className="space-y-2">
-          <CheckInFieldLabelRow htmlFor={`adult-${guestNumber}-nationality`} helpTitle="Nationality" helpText="Guest's country. Search by name.">
+          <CheckInFieldLabelRow htmlFor={`${p}-nationality`} helpTitle="Nationality" helpText="Guest's country. Search by name.">
             Nationality
           </CheckInFieldLabelRow>
           <NationalitySelect
-            id={`adult-${guestNumber}-nationality`}
+            id={`${p}-nationality`}
             value={value.nationality || "NG"}
             onChange={(nationality) => patch({ nationality })}
           />
         </div>
         <div className="space-y-2">
-          <CheckInFieldLabelRow htmlFor={`adult-${guestNumber}-idType`} helpTitle="ID type" helpText="Official ID presented.">
+          <CheckInFieldLabelRow htmlFor={`${p}-idType`} helpTitle="ID type" helpText="Official ID presented.">
             ID type
           </CheckInFieldLabelRow>
           <FrontDeskPopoverSelect
-            id={`adult-${guestNumber}-idType`}
+            id={`${p}-idType`}
             value={value.idType}
             onChange={(v) =>
               patch({
@@ -153,11 +173,11 @@ export function WalkInAccompanyingAdultCard({
           />
         </div>
         <div className="space-y-2">
-          <label htmlFor={`adult-${guestNumber}-idNumber`} className="text-sm font-medium text-slate-700">
+          <label htmlFor={`${p}-idNumber`} className="text-sm font-medium text-slate-700">
             ID number <span className="text-rose-600">*</span>
           </label>
           <Input
-            id={`adult-${guestNumber}-idNumber`}
+            id={`${p}-idNumber`}
             value={value.idNumber}
             onChange={(e) => patch({ idNumber: e.target.value })}
             required
@@ -166,11 +186,11 @@ export function WalkInAccompanyingAdultCard({
         </div>
         {value.idType !== "national_id" ? (
           <div className="space-y-2">
-            <label htmlFor={`adult-${guestNumber}-idExpiry`} className="text-sm font-medium text-slate-700">
+            <label htmlFor={`${p}-idExpiry`} className="text-sm font-medium text-slate-700">
               ID expiry <span className="text-rose-600">*</span>
             </label>
             <Input
-              id={`adult-${guestNumber}-idExpiry`}
+              id={`${p}-idExpiry`}
               type="date"
               value={value.idExpiryDate ?? ""}
               onChange={(e) => patch({ idExpiryDate: e.target.value })}
@@ -180,11 +200,11 @@ export function WalkInAccompanyingAdultCard({
           </div>
         ) : null}
         <div className="space-y-2 sm:col-span-2">
-          <label htmlFor={`adult-${guestNumber}-dob`} className="text-sm font-medium text-slate-700">
+          <label htmlFor={`${p}-dob`} className="text-sm font-medium text-slate-700">
             Date of birth <span className="text-rose-600">*</span>
           </label>
           <Input
-            id={`adult-${guestNumber}-dob`}
+            id={`${p}-dob`}
             type="date"
             value={value.dateOfBirth}
             onChange={(e) => patch({ dateOfBirth: e.target.value })}

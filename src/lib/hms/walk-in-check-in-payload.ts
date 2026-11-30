@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { GUEST_TITLE_MAX_LENGTH, normaliseGuestTitle } from "@/lib/hms/guest-title";
+import { ADULT_AGE, GUARDIAN_RELATIONSHIPS, isMinorOn } from "@/lib/hms/guest-age";
 
 /** Stored on the guest profile when ID type is national ID (no expiry on document; column is NOT NULL). */
 export const NATIONAL_ID_ID_EXPIRY_PLACEHOLDER = "9999-12-31";
@@ -27,6 +28,12 @@ export const accompanyingAdultGuestSchema = z.object({
   idNumber: z.string().min(2).max(60),
   idExpiryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
   dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+});
+
+/** The parent or guardian of a main guest under 18. They must be an adult and reachable by phone. */
+export const guardianSchema = accompanyingAdultGuestSchema.extend({
+  relationship: z.enum(GUARDIAN_RELATIONSHIPS),
+  phone: z.string().trim().min(5, "Enter the parent or guardian's phone number.").max(40),
 });
 
 /** Children and infants — name, DOB, nationality. */
@@ -72,6 +79,8 @@ export const walkInCheckInPayloadSchema = z
     additionalAdults: z.array(accompanyingAdultGuestSchema).optional().default([]),
     childGuests: z.array(minorGuestSchema).optional().default([]),
     infantGuests: z.array(minorGuestSchema).optional().default([]),
+    /** Required when the main guest is under 18 on the arrival day. */
+    guardian: guardianSchema.optional().nullable(),
 
     purposeOfVisit: z.enum(["leisure", "business", "transit"]).default("leisure"),
 
@@ -176,6 +185,32 @@ export const walkInCheckInPayloadSchema = z
       });
     }
 
+    // A guest under 18 can't check in on their own: the stay holds their parent or guardian's details.
+    if (isMinorOn(data.dateOfBirth, data.arrivalDate)) {
+      if (!data.guardian) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `The main guest is under ${ADULT_AGE}. Enter the details of their parent or guardian.`,
+          path: ["guardian"],
+        });
+      } else {
+        if (isMinorOn(data.guardian.dateOfBirth, data.arrivalDate)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: `The parent or guardian must be ${ADULT_AGE} or older.`,
+            path: ["guardian", "dateOfBirth"],
+          });
+        }
+        if (data.guardian.idType !== "national_id" && !data.guardian.idExpiryDate) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: "Enter the expiry date of the parent or guardian's ID.",
+            path: ["guardian", "idExpiryDate"],
+          });
+        }
+      }
+    }
+
     for (const [i, g] of (data.additionalAdults ?? []).entries()) {
       if (g.idType !== "national_id" && !g.idExpiryDate) {
         ctx.addIssue({
@@ -190,6 +225,7 @@ export const walkInCheckInPayloadSchema = z
 export type WalkInCheckInPayload = z.infer<typeof walkInCheckInPayloadSchema>;
 export type AccompanyingAdultGuest = z.infer<typeof accompanyingAdultGuestSchema>;
 export type MinorGuest = z.infer<typeof minorGuestSchema>;
+export type GuardianDetails = z.infer<typeof guardianSchema>;
 
 export function guestTitleFromPayload(title: WalkInCheckInPayload["title"]): string | null {
   return normaliseGuestTitle(title);

@@ -29,6 +29,7 @@ export function CheckInPrimaryGuestFieldset({
   idNumber,
   idExpiryDate,
   dateOfBirth,
+  onDateOfBirthChange,
 }: {
   guestTitle: string;
   setGuestTitle: (v: string) => void;
@@ -46,6 +47,8 @@ export function CheckInPrimaryGuestFieldset({
   idNumber?: string;
   idExpiryDate?: string;
   dateOfBirth?: string;
+  /** Told whenever the date of birth changes, so the form can ask for a guardian for a minor. */
+  onDateOfBirthChange?: (v: string) => void;
 }) {
   return (
     <fieldset className="space-y-4">
@@ -211,7 +214,15 @@ export function CheckInPrimaryGuestFieldset({
           >
             Date of birth
           </CheckInFieldLabelRow>
-          <Input id="dateOfBirth" name="dateOfBirth" type="date" required defaultValue={dateOfBirth} className="h-10 rounded-xl" />
+          <Input
+            id="dateOfBirth"
+            name="dateOfBirth"
+            type="date"
+            required
+            defaultValue={dateOfBirth}
+            onChange={(e) => onDateOfBirthChange?.(e.target.value)}
+            className="h-10 rounded-xl"
+          />
         </div>
       </div>
     </fieldset>

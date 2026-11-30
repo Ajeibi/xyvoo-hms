@@ -3,7 +3,8 @@ import type { BookingSource, MarketSegment } from "@/lib/hms/reservation-create-
 import { guestHasVipTag } from "@/lib/hms/front-desk-board";
 import { normaliseGuestTitle } from "@/lib/hms/guest-title";
 import type { DiscountScope } from "@/lib/hms/walk-in-pricing";
-import type { AccompanyingAdultGuest, MinorGuest } from "@/lib/hms/walk-in-check-in-payload";
+import type { AccompanyingAdultGuest, GuardianDetails, MinorGuest } from "@/lib/hms/walk-in-check-in-payload";
+import { GUARDIAN_RELATIONSHIPS } from "@/lib/hms/guest-age";
 
 export type CheckInFormInitialData = {
   title: string | null;
@@ -26,6 +27,8 @@ export type CheckInFormInitialData = {
   additionalAdults: AccompanyingAdultGuest[];
   childGuests: MinorGuest[];
   infantGuests: MinorGuest[];
+  /** The parent or guardian on file when the main guest is under 18. */
+  guardian: GuardianDetails | null;
   purposeOfVisit: "leisure" | "business" | "transit";
   roomTypeCode: string;
   roomCode: string | null;
@@ -187,6 +190,24 @@ export async function getCheckInFormInitialData(
       dateOfBirth: ymd(g.date_of_birth),
     }));
 
+  const guardianLink = links.find((l) => l !== primaryLink && (GUARDIAN_RELATIONSHIPS as readonly string[]).includes(l.relationship ?? ""));
+  const guardianRow = guardianLink ? guestOf(guardianLink) : null;
+  const guardian: GuardianDetails | null = guardianRow
+    ? {
+        relationship: guardianLink!.relationship as GuardianDetails["relationship"],
+        title: guestTitleToPayload(guardianRow.title),
+        firstName: guardianRow.first_name,
+        lastName: guardianRow.last_name,
+        phone: guardianRow.phone,
+        email: guardianRow.email,
+        nationality: guardianRow.nationality,
+        idType: guardianRow.id_type,
+        idNumber: guardianRow.id_number,
+        idExpiryDate: guardianRow.id_type === "national_id" ? null : ymd(guardianRow.id_expiry_date),
+        dateOfBirth: ymd(guardianRow.date_of_birth),
+      }
+    : null;
+
   const minorGuestsOf = (relationship: "child" | "infant"): MinorGuest[] =>
     links
       .filter((l) => l !== primaryLink && l.relationship === relationship)
@@ -225,6 +246,7 @@ export async function getCheckInFormInitialData(
     additionalAdults,
     childGuests: minorGuestsOf("child"),
     infantGuests: minorGuestsOf("infant"),
+    guardian,
     purposeOfVisit: reservation.purpose_of_visit as CheckInFormInitialData["purposeOfVisit"],
     roomTypeCode: reservation.room_type_code as string,
     roomCode,
