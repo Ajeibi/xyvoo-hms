@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { sendRegistrationOtpEmail } from "@/lib/mail/mailtrap";
+import { ensureInventoryDefaults } from "@/lib/hms/inventory-defaults";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { storefrontHost } from "@/lib/store/subdomain";
 import { HotelSendOtpSchema, apiError, createMaskedEmail, generateOtpCode, hashOtp, requireOnboardingStaff, validationError } from "../_lib";
@@ -61,6 +62,10 @@ export async function POST(req: Request) {
       }
 
       tenantId = insertedTenant.id;
+      // Units, item types and store types for Inventory. A failure here must not stop the sign-up:
+      // the hotel can still add them in Inventory > Settings.
+      const defaultsError = await ensureInventoryDefaults(supabase, insertedTenant.id);
+      if (defaultsError) console.error("Inventory defaults for new hotel:", defaultsError);
     }
 
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
