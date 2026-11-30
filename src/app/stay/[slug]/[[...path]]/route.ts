@@ -9,6 +9,7 @@ import { HOTEL_PREVIEW_COOKIE, HOTEL_SITE_HOST_HEADER, isHotelTemplateId } from 
 import { LIVE_RATES_SCRIPT, withHotelBooking, withHotelCurrency } from "@/lib/hms/site/live-rates";
 import { normalizePricingSetup } from "@/lib/hms/room-pricing";
 import { loadHotelPublicInfo, personalizeHotelPage } from "@/lib/hms/site/personalize";
+import { SAMPLE_ONLY_PAGES } from "@/lib/hms/site/sample-content";
 import { renderHotelPage, robotsTxt, sitemapXml } from "@/lib/hms/site/render";
 import { getHotelSite } from "@/lib/hms/site/site";
 import { storefrontUrl } from "@/lib/store/subdomain";
@@ -52,7 +53,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
   const onOwnAddress = (await headers()).get(HOTEL_SITE_HOST_HEADER) === slug.toLowerCase();
   const baseUrl = storefrontUrl(site.address);
   const cacheControl = live ? "public, max-age=0, s-maxage=60, stale-while-revalidate=300" : "private, no-store";
-  const pageFiles = template.pages.map((p) => p.file);
+  // Pages that are only the template's sample copy (offers, a spa…) aren't part of a hotel's site.
+  const pageFiles = template.pages.map((p) => p.file).filter((f) => !(SAMPLE_ONLY_PAGES as readonly string[]).includes(f));
 
   const rest = segments.join("/");
   if (rest === "robots.txt") return new NextResponse(robotsTxt(baseUrl, live), { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": cacheControl } });

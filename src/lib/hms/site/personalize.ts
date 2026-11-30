@@ -1,6 +1,7 @@
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { normalizePricingSetup, normalizeRoomTypes } from "@/lib/hms/room-pricing";
 import { listSitePhotos } from "./photos";
+import { replaceSampleContent } from "./sample-content";
 
 /**
  * The templates are static HTML full of sample text (a demo hotel's name, phone number, rooms and
@@ -19,6 +20,10 @@ export type HotelPublicInfo = {
   country: string | null;
   currency: string;
   rooms: { id: string; name: string; maxOccupancy: number; baseRate: number; boardBasis: string; count: number }[];
+  checkInTime: string | null;
+  checkOutTime: string | null;
+  /** The hotel's food and drink outlets with their menus (F&B setup), active ones only. */
+  dining: { name: string; type: string; categories: { name: string; items: { name: string; price: number }[] }[] }[];
   /** Photo URLs the hotel uploaded (Website photos in settings). */
   photos: { hero: string | null; gallery: string[]; rooms: Record<string, string[]> };
 };
@@ -51,7 +56,12 @@ export async function loadHotelPublicInfo(
   const clean = (v: string | null | undefined) => (v && v.trim() ? v.trim() : null);
   const roomTypes = normalizeRoomTypes(tenant.room_types);
   const sitePhotos = await listSitePhotos(tenant.id, roomTypes.map((r) => r.id)).catch(() => null);
+  const pricing = normalizePricingSetup(tenant.pricing_setup);
+  const dining = await loadDining(tenant.id).catch(() => []);
   return {
+    checkInTime: /^\d{1,2}:\d{2}$/.test(pricing.checkInTime) ? pricing.checkInTime : null,
+    checkOutTime: pricing.checkOutTime || null,
+    dining,
     photos: {
       hero: sitePhotos?.hero[0]?.url ?? null,
       gallery: (sitePhotos?.gallery ?? []).map((p) => p.url),
@@ -67,6 +77,30 @@ export async function loadHotelPublicInfo(
     currency: normalizePricingSetup(tenant.pricing_setup).currency,
     rooms: roomTypes.map((r) => ({ id: r.id, name: r.name, maxOccupancy: r.maxOccupancy, baseRate: r.baseRate, boardBasis: r.boardBasis, count: r.rooms })),
   };
+}
+
+/** Active outlets, their active categories and the items on sale, in the order set up in F&B. */
+async function loadDining(tenantId: string): Promise<HotelPublicInfo["dining"]> {
+  const hotel = createServerSupabaseClient().schema("hotel");
+  const [outlets, categories, items] = await Promise.all([
+    hotel.from("fb_outlets").select("id,name,outlet_type,code").eq("tenant_id", tenantId).eq("is_active", true).order("code"),
+    hotel.from("fb_menu_categories").select("id,outlet_id,name,sort_order").eq("tenant_id", tenantId).eq("is_active", true).order("sort_order"),
+    hotel.from("fb_menu_items").select("outlet_id,category_id,name,price,sort_order,eighty_sixed_at").eq("tenant_id", tenantId).eq("is_available", true).order("sort_order").limit(2000),
+  ]);
+  const order: Record<string, number> = { restaurant: 0, bar: 1, room_service: 2 };
+  return (outlets.data ?? [])
+    .sort((a, b) => (order[a.outlet_type] ?? 9) - (order[b.outlet_type] ?? 9))
+    .map((o) => ({
+      name: String(o.name),
+      type: String(o.outlet_type),
+      categories: (categories.data ?? [])
+        .filter((c) => c.outlet_id === o.id)
+        .map((c) => ({
+          name: String(c.name),
+          items: (items.data ?? []).filter((i) => i.category_id === c.id && !i.eighty_sixed_at).map((i) => ({ name: String(i.name), price: Number(i.price) || 0 })),
+        }))
+        .filter((c) => c.items.length > 0),
+    }));
 }
 
 function money(amount: number, currency: string) {
@@ -242,6 +276,8 @@ export function personalizeHotelPage(html: string, templateId: string, info: Hot
       return `${open}${tiles}${close}`;
     });
   }
+
+  out = replaceSampleContent(out, info, file);
 
   // The main photo, then the gallery photos in the other picture spots (restaurant, lobby and so on).
   let hero = info.photos.hero;
