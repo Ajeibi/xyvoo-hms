@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getAccountIdByCode } from "@/lib/hms/chart-of-accounts";
 import { postStockMovement } from "@/lib/hms/inventory-stock";
-import { postJournalEntry } from "@/lib/hms/journal-entries";
+import { postJournalEntry, reverseJournalEntry } from "@/lib/hms/journal-entries";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
 import { addEvent, type Actor } from "@/lib/hms/maintenance-orders";
 
@@ -118,10 +118,130 @@ export async function issuePart(
   return { error: null };
 }
 
-/** Puts an unused part back in the store and reverses its cost. */
+export type BoughtPartInput = {
+  description: string;
+  qty: number;
+  unitCost: number;
+  supplierName?: string | null;
+  /** "cash" = paid out of the till/petty cash; "payable" = bought on credit, still owed. */
+  paidFrom: "cash" | "payable";
+};
+
+/**
+ * Adds a part bought on the spot (not from stock) to a work order. Stock is not touched.
+ * The cost is booked to Repairs & Maintenance (5300) against Cash on Hand (1000) when it was
+ * paid in cash, or Accounts Payable (2000) when it is still owed. The HMS only records the
+ * payment; it never takes one. Nothing is saved if an account is missing.
+ */
+export async function addBoughtPart(
+  service: SupabaseClient,
+  tenantId: string,
+  workOrderId: string,
+  input: BoughtPartInput,
+  actor: Actor,
+): Promise<{ error: string | null }> {
+  const description = (input.description ?? "").trim();
+  if (!description) return { error: "Describe the part that was bought." };
+  if (description.length > 200) return { error: "Keep the description under 200 characters." };
+  if (!Number.isFinite(input.qty) || input.qty <= 0) return { error: "Enter how many were bought." };
+  if (!Number.isFinite(input.unitCost) || input.unitCost < 0) return { error: "Enter what one cost." };
+  if (input.paidFrom !== "cash" && input.paidFrom !== "payable") return { error: "Say whether it was paid in cash or is still owed." };
+  const supplierName = (input.supplierName ?? "").trim().slice(0, 200) || null;
+
+  const { data: wo } = await service.schema("hotel").from("maintenance_work_orders").select("id, wo_number, title, status").eq("tenant_id", tenantId).eq("id", workOrderId).maybeSingle();
+  if (!wo) return { error: "Work order not found." };
+  if (wo.status === "cancelled") return { error: "This order was cancelled." };
+
+  const creditCode = input.paidFrom === "cash" ? "1000" : "2000";
+  const creditName = input.paidFrom === "cash" ? "Cash on Hand (1000)" : "Accounts Payable (2000)";
+  const [expenseId, creditId] = await Promise.all([getAccountIdByCode(service, tenantId, "5300"), getAccountIdByCode(service, tenantId, creditCode)]);
+  if (!expenseId || !creditId) return { error: `Repairs & Maintenance (5300) and ${creditName} must be in your chart of accounts first.` };
+
+  const qty = Math.abs(input.qty);
+  const unitCost = round2(input.unitCost);
+  const value = round2(qty * unitCost);
+  let journalId: string | null = null;
+  if (value > 0) {
+    const je = await postJournalEntry(service, {
+      tenantId,
+      entryDate: new Date().toISOString().slice(0, 10),
+      memo: `Maintenance part bought: ${wo.wo_number}${supplierName ? ` from ${supplierName}` : ""}`,
+      reference: workOrderId,
+      createdBy: actor.userId ?? "system",
+      lines: [
+        { accountId: expenseId, department: "Engineering", description, debit: value, credit: 0 },
+        { accountId: creditId, department: "Engineering", description, debit: 0, credit: value },
+      ],
+    });
+    if (!je.ok) return { error: `Could not book the cost: ${je.error}` };
+    journalId = je.id;
+  }
+
+  const { error: insertError } = await service.schema("hotel").from("maintenance_work_order_parts").insert({
+    tenant_id: tenantId,
+    work_order_id: workOrderId,
+    item_id: null,
+    location_id: null,
+    description,
+    qty,
+    unit_cost: unitCost,
+    movement_id: null,
+    journal_entry_id: journalId,
+    issued_by: actor.userId,
+    bought: true,
+    supplier_name: supplierName,
+    paid_from: input.paidFrom,
+  });
+  if (insertError) {
+    // Undo the booking so the books don't show a part the order doesn't have.
+    if (journalId) await reverseJournalEntry(service, { tenantId, journalEntryId: journalId, actorUserId: actor.userId ?? "system", memo: "Undo: could not save the bought part" });
+    return { error: insertError.message };
+  }
+  await refreshPartsCost(service, tenantId, workOrderId);
+  const paidText = input.paidFrom === "cash" ? "paid cash" : "unpaid";
+  await addEvent(service, tenantId, workOrderId, "part", `Bought ${qty} × ${description}${supplierName ? ` from ${supplierName}` : ""}, ${paidText} (${value.toFixed(2)})`, actor);
+  await writeAuditLog({
+    tenantId,
+    actorUserId: actor.userId,
+    action: "work_order_part_bought",
+    entityType: "maintenance_work_order",
+    entityId: workOrderId,
+    after: { description, qty, unitCost, value, supplierName, paidFrom: input.paidFrom, journalEntryId: journalId },
+  });
+  return { error: null };
+}
+
+/** Removes a bought part from a work order by reversing its own journal entry. Stock is not touched. */
+async function removeBoughtPart(service: SupabaseClient, tenantId: string, part: any, actor: Actor): Promise<{ error: string | null }> {
+  const value = round2(num(part.qty) * num(part.unit_cost));
+  if (part.journal_entry_id) {
+    const rev = await reverseJournalEntry(service, {
+      tenantId,
+      journalEntryId: part.journal_entry_id as string,
+      actorUserId: actor.userId ?? "system",
+      memo: `Maintenance part removed: ${part.description}`,
+    });
+    if (!rev.ok) return { error: `Could not reverse the cost: ${rev.error}` };
+  }
+  await service.schema("hotel").from("maintenance_work_order_parts").delete().eq("tenant_id", tenantId).eq("id", part.id);
+  await refreshPartsCost(service, tenantId, part.work_order_id as string);
+  await addEvent(service, tenantId, part.work_order_id as string, "part", `Removed bought part ${num(part.qty)} × ${part.description}`, actor);
+  await writeAuditLog({
+    tenantId,
+    actorUserId: actor.userId,
+    action: "work_order_part_removed",
+    entityType: "maintenance_work_order",
+    entityId: part.work_order_id as string,
+    after: { partId: part.id, value, bought: true },
+  });
+  return { error: null };
+}
+
+/** Puts an unused part back in the store and reverses its cost. A bought part has its own entry reversed instead. */
 export async function returnPart(service: SupabaseClient, tenantId: string, partId: string, actor: Actor): Promise<{ error: string | null }> {
   const { data: part } = await service.schema("hotel").from("maintenance_work_order_parts").select("*").eq("tenant_id", tenantId).eq("id", partId).maybeSingle();
   if (!part) return { error: "Part not found." };
+  if (part.bought) return removeBoughtPart(service, tenantId, part, actor);
   const [expenseId, inventoryId] = await Promise.all([getAccountIdByCode(service, tenantId, "5300"), getAccountIdByCode(service, tenantId, "1400")]);
   if (!expenseId || !inventoryId) return { error: "Repairs & Maintenance (5300) and Inventory (1400) must be in your chart of accounts first." };
 

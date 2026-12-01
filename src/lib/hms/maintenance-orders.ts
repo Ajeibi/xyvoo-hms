@@ -333,6 +333,9 @@ export async function getWorkOrder(
       qty: n(p.qty),
       unitCost: n(p.unit_cost),
       createdAt: p.created_at,
+      bought: p.bought === true,
+      supplierName: p.supplier_name ?? null,
+      paidFrom: p.paid_from === "cash" || p.paid_from === "payable" ? p.paid_from : null,
     })),
   };
 }

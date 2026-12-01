@@ -70,6 +70,12 @@ export function WorkOrderDetailClient({
   const [partItem, setPartItem] = useState("");
   const [partStore, setPartStore] = useState(stores[0]?.id ?? "");
   const [partQty, setPartQty] = useState("1");
+  const [showBought, setShowBought] = useState(false);
+  const [boughtDesc, setBoughtDesc] = useState("");
+  const [boughtQty, setBoughtQty] = useState("1");
+  const [boughtCost, setBoughtCost] = useState("");
+  const [boughtSupplier, setBoughtSupplier] = useState("");
+  const [boughtPaidFrom, setBoughtPaidFrom] = useState<"cash" | "payable">("cash");
   const [finishPhotos, setFinishPhotos] = useState<string[]>([]);
   const [notePhotos, setNotePhotos] = useState<string[]>([]);
   const { state: offline } = useOffline();
@@ -182,13 +188,45 @@ export function WorkOrderDetailClient({
     router.refresh();
   }
 
-  async function returnPart(partId: string) {
+  // MX-9: a part bought on the spot. The HMS records how it was paid; it never takes the payment.
+  async function addBoughtPart(e: React.FormEvent) {
+    e.preventDefault();
     setError("");
+    setNotice("");
+    const qty = Number(boughtQty);
+    const unitCost = Number(boughtCost);
+    if (!boughtDesc.trim()) return setError("Describe the part that was bought.");
+    if (!Number.isFinite(qty) || qty <= 0) return setError("Enter how many were bought.");
+    if (boughtCost.trim() === "" || !Number.isFinite(unitCost) || unitCost < 0) return setError("Enter what one cost.");
+    setBusy(true);
+    const { error: err } = await callApi(`${api}/parts`, "POST", {
+      slug,
+      bought: true,
+      description: boughtDesc.trim(),
+      qty,
+      unitCost,
+      supplierName: boughtSupplier.trim() || null,
+      paidFrom: boughtPaidFrom,
+    });
+    setBusy(false);
+    if (err) return setError(err);
+    setBoughtDesc("");
+    setBoughtQty("1");
+    setBoughtCost("");
+    setBoughtSupplier("");
+    setShowBought(false);
+    setNotice(boughtPaidFrom === "cash" ? "Bought part added and the cash paid out recorded." : "Bought part added and recorded as owed to the supplier.");
+    router.refresh();
+  }
+
+  async function returnPart(partId: string, bought: boolean) {
+    setError("");
+    setNotice("");
     setBusy(true);
     const { error: err } = await callApi(`${api}/parts`, "DELETE", { slug, partId });
     setBusy(false);
     if (err) return setError(err);
-    setNotice("Part put back in the store.");
+    setNotice(bought ? "Bought part removed and its cost reversed." : "Part put back in the store.");
     router.refresh();
   }
 
@@ -448,21 +486,36 @@ export function WorkOrderDetailClient({
         </HmsCard>
       ) : null}
 
-      <HmsCard id="wo-parts" title="Parts used" description="Parts come out of stock and the cost goes to Repairs & Maintenance in the books.">
+      <HmsCard
+        id="wo-parts"
+        title="Parts used"
+        description="Parts come out of stock, or were bought on the spot. Either way the cost goes to Repairs & Maintenance in the books."
+      >
         {parts.length === 0 ? (
           <p className="text-sm text-slate-600">No parts used yet.</p>
         ) : (
           <ul className="divide-y divide-slate-100">
             {parts.map((p) => (
               <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-                <span className="text-slate-900">
-                  {p.qty} × {p.description}
+                <span className="flex flex-wrap items-center gap-2 text-slate-900">
+                  <span>
+                    {p.qty} × {p.description}
+                  </span>
+                  {p.bought ? (
+                    <>
+                      <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800 ring-1 ring-amber-200">Bought</span>
+                      <span className="text-xs text-slate-500">
+                        {p.supplierName ? `${p.supplierName} · ` : ""}
+                        {p.paidFrom === "payable" ? "Unpaid (owed)" : "Paid cash"}
+                      </span>
+                    </>
+                  ) : null}
                 </span>
                 <span className="flex items-center gap-3">
                   <span className="tabular-nums text-slate-700">{money(p.qty * p.unitCost, currency)}</span>
                   {canWork ? (
-                    <button type="button" disabled={busy || !online} className={hmsButton.quiet} onClick={() => returnPart(p.id)}>
-                      Put back
+                    <button type="button" disabled={busy || !online} className={hmsButton.quiet} onClick={() => returnPart(p.id, p.bought)}>
+                      {p.bought ? "Remove" : "Put back"}
                     </button>
                   ) : null}
                 </span>
@@ -498,6 +551,50 @@ export function WorkOrderDetailClient({
               Use part
             </button>
           </form>
+        ) : null}
+        {canWork && wo.status !== "cancelled" ? (
+          showBought ? (
+            <form onSubmit={addBoughtPart} className="mt-4 space-y-3 rounded-lg border border-slate-200 p-3">
+              <p className="text-sm font-medium text-slate-900">Add a bought part</p>
+              <div className="grid items-end gap-3 sm:grid-cols-[2fr_1fr_1fr]">
+                <HmsField id="b-desc" label="What was bought">
+                  <input id="b-desc" className={hmsInput} value={boughtDesc} onChange={(e) => setBoughtDesc(e.target.value)} maxLength={200} placeholder="e.g. 13A socket, PVC elbow" />
+                </HmsField>
+                <HmsField id="b-qty" label="How many">
+                  <input id="b-qty" inputMode="decimal" className={hmsInput} value={boughtQty} onChange={(e) => setBoughtQty(e.target.value)} />
+                </HmsField>
+                <HmsField id="b-cost" label={`Cost of one (${currency})`}>
+                  <input id="b-cost" inputMode="decimal" className={hmsInput} value={boughtCost} onChange={(e) => setBoughtCost(e.target.value)} />
+                </HmsField>
+              </div>
+              <div className="grid items-end gap-3 sm:grid-cols-[2fr_2fr_auto]">
+                <HmsField id="b-supplier" label="Bought from (optional)">
+                  <input id="b-supplier" className={hmsInput} value={boughtSupplier} onChange={(e) => setBoughtSupplier(e.target.value)} maxLength={200} />
+                </HmsField>
+                <HmsField id="b-paid" label="Paid">
+                  <select id="b-paid" className={hmsInput} value={boughtPaidFrom} onChange={(e) => setBoughtPaidFrom(e.target.value === "payable" ? "payable" : "cash")}>
+                    <option value="cash">Paid in cash</option>
+                    <option value="payable">Unpaid (owed to the supplier)</option>
+                  </select>
+                </HmsField>
+                <span className="flex gap-2">
+                  <button type="submit" disabled={busy || !online} className={hmsButton.primary}>
+                    Add part
+                  </button>
+                  <button type="button" disabled={busy} className={hmsButton.quiet} onClick={() => setShowBought(false)}>
+                    Cancel
+                  </button>
+                </span>
+              </div>
+              {Number(boughtQty) > 0 && Number(boughtCost) >= 0 && boughtCost.trim() !== "" ? (
+                <p className="text-xs text-slate-500">Total {money(Number(boughtQty) * Number(boughtCost), currency)}. This only records the purchase; no payment is taken.</p>
+              ) : null}
+            </form>
+          ) : (
+            <button type="button" disabled={busy || !online} className={`${hmsButton.quiet} mt-3`} onClick={() => setShowBought(true)}>
+              Add a bought part
+            </button>
+          )
         ) : null}
       </HmsCard>
 

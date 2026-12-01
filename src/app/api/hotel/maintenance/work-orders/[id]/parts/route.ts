@@ -1,17 +1,29 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { authMaintenance, fail, isFailure, requireOrderWork } from "@/lib/hms/maintenance-api";
-import { issuePart, returnPart } from "@/lib/hms/maintenance-parts";
+import { addBoughtPart, issuePart, returnPart } from "@/lib/hms/maintenance-parts";
 
-const Post = z.object({
+const FromStock = z.object({
   slug: z.string().min(1),
+  bought: z.literal(false).optional(),
   itemId: z.string().uuid(),
   locationId: z.string().uuid(),
   qty: z.number().positive().max(100000),
 });
+// MX-9: a part bought on the spot. The HMS only records how it was paid; it never takes a payment.
+const Bought = z.object({
+  slug: z.string().min(1),
+  bought: z.literal(true),
+  description: z.string().trim().min(1, "Describe the part that was bought.").max(200),
+  qty: z.number().positive().max(100000),
+  unitCost: z.number().min(0).max(100000000),
+  supplierName: z.string().trim().max(200).optional().nullable(),
+  paidFrom: z.enum(["cash", "payable"]),
+});
+const Post = z.union([Bought, FromStock]);
 const Delete = z.object({ slug: z.string().min(1), partId: z.string().uuid() });
 
-/** POST: take a part out of stock for this work order. DELETE: put an unused part back. */
+/** POST: take a part out of stock, or add one bought on the spot, for this work order. DELETE: put an unused part back / remove a bought one. */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
@@ -21,12 +33,21 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (isFailure(a)) return a;
     const refused = await requireOrderWork(a, id);
     if (refused) return refused;
-    const r = await issuePart(a.auth.service, a.auth.tenant.id, id, body, a.actor);
+    const r =
+      body.bought === true
+        ? await addBoughtPart(
+            a.auth.service,
+            a.auth.tenant.id,
+            id,
+            { description: body.description, qty: body.qty, unitCost: body.unitCost, supplierName: body.supplierName ?? null, paidFrom: body.paidFrom },
+            a.actor,
+          )
+        : await issuePart(a.auth.service, a.auth.tenant.id, id, body, a.actor);
     if (r.error) return fail(r.error);
     return NextResponse.json({ ok: true });
   } catch (e) {
     if (e instanceof z.ZodError) return fail(e.issues[0]?.message ?? "Check the details and try again.");
-    return fail("Could not issue the part.", 500);
+    return fail("Could not add the part.", 500);
   }
 }
 

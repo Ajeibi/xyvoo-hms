@@ -158,6 +158,10 @@ export type WorkOrderPart = {
   qty: number;
   unitCost: number;
   createdAt: string;
+  /** MX-9: bought on the spot, not taken from stock. */
+  bought: boolean;
+  supplierName: string | null;
+  paidFrom: "cash" | "payable" | null;
 };
 
 export type Technician = {
