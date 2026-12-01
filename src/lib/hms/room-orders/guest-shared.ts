@@ -6,6 +6,18 @@
 export const ROOM_ORDERS_ENDPOINT = "/api/public/room-orders";
 export const ROOM_ORDERS_SESSION_ENDPOINT = "/api/public/room-orders/session";
 
+/**
+ * Where a guest's way in points, on the hotel's own address (e.g. https://grand.getxyvoo.com):
+ * the room's QR card (`ensureRoomKey` → publicCode) and the "My stay" link (`issueStayPin` → linkToken).
+ * The pages are src/app/order/[slug]/r/[code] and src/app/order/[slug]/stay/[token].
+ */
+export function roomQrUrl(siteUrl: string, publicCode: string): string {
+  return `${siteUrl.replace(/\/$/, "")}/order/r/${encodeURIComponent(publicCode)}`;
+}
+export function myStayUrl(siteUrl: string, linkToken: string): string {
+  return `${siteUrl.replace(/\/$/, "")}/order/stay/${encodeURIComponent(linkToken)}`;
+}
+
 /** "My orders" checks for news this often while the page is open. */
 export const GUEST_ORDERS_POLL_MS = 20_000;
 
