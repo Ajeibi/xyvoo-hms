@@ -29,6 +29,15 @@ export type AlertInput = {
   dedupeHours?: number;
   /** The person this alert is for (the one a task was given to). Their head of department gets it too; other staff don't. */
   assigneeUserId?: string | null;
+  /**
+   * One more person to tell, on top of everyone the alert reaches anyway (the technician a work order is
+   * assigned to). Unlike `assigneeUserId` it doesn't narrow the audience. It is saved as the alert's assignee
+   * so that person's own staff login lists it, and their email, push and WhatsApp choices come from the
+   * "Assigned to me" group. Someone who would get the alert anyway still gets it once.
+   */
+  toUserId?: string | null;
+  /** With `toUserId`: only that person is told outside the app (an alert about them, not the department's). */
+  onlyToUser?: boolean;
 };
 
 /*
@@ -80,7 +89,8 @@ export async function sendAlert(input: AlertInput): Promise<AlertResult> {
       department: input.department ?? null,
     };
     const table = () => supabase.schema("hotel").from("notifications");
-    const assigned = input.assigneeUserId ? { assignee_user_id: input.assigneeUserId } : {};
+    const assigneeColumn = input.assigneeUserId ?? input.toUserId ?? null;
+    const assigned = assigneeColumn ? { assignee_user_id: assigneeColumn } : {};
     let { data, error } = await table().insert({ ...row, ...assigned, category: alertGroupForType(input.type) }).select("id").single();
     // The category and assignee columns arrive with migrations; until they have run, save what can be saved.
     if (missingColumn(error)) ({ data, error } = await table().insert({ ...row, category: alertGroupForType(input.type) }).select("id").single());
@@ -100,6 +110,8 @@ export async function sendAlert(input: AlertInput): Promise<AlertResult> {
       severity: input.severity ?? "info",
       department: input.department ?? null,
       assigneeUserId: input.assigneeUserId ?? null,
+      toUserId: input.toUserId ?? null,
+      onlyToUser: Boolean(input.toUserId && input.onlyToUser),
       entityId: input.entityId ?? null,
     });
     return { id: data.id as string };

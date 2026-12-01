@@ -29,6 +29,10 @@ export type SavedAlert = {
   department: string | null;
   /** Set when the alert is for one person: it then goes to them and their head of department only. */
   assigneeUserId?: string | null;
+  /** One more person to tell on top of the usual audience, by their "Assigned to me" choices (see `AlertInput.toUserId`). */
+  toUserId?: string | null;
+  /** Tell only `toUserId` outside the app. */
+  onlyToUser?: boolean;
   /** The record the alert is about, so a tap can open it. */
   entityId?: string | null;
 };
@@ -210,19 +214,31 @@ export async function deliverAlert(service: SupabaseClient, alert: SavedAlert, n
   try {
     const group: AlertGroup = alertGroupForType(alert.type);
     const roles = await membersWithRole(service, alert.tenantId);
-    const routed = new Set(routeMembers(await routingMembers(service, alert.tenantId), alert.assigneeUserId));
+    const audience = new Set(alert.onlyToUser ? [] : routeMembers(await routingMembers(service, alert.tenantId), alert.assigneeUserId));
+    // The one extra person (a technician given the order). A set, so someone already in the audience is told once.
+    const target = alert.toUserId && roles.has(alert.toUserId) ? alert.toUserId : null;
+    const routed = new Set(audience);
+    if (target) routed.add(target);
     const suspended = await suspendedMemberIds(service, alert.tenantId);
     const ids = [...roles.keys()].filter((id) => routed.has(id) && !suspended.has(id));
     if (ids.length === 0) return;
     // Most alerts reach nobody outside the app, so find that out before looking anyone up.
     const choices = await choicesByUser(service, alert.tenantId, ids);
-    const interested = ids.filter((id) => OUTSIDE_CHANNELS.some((c) => choices.get(id)?.[group][c]));
+    // The extra person goes by "Assigned to me", or by the alert's own group if they would get it anyway.
+    const wants = (id: string, c: OutsideChannel) =>
+      (audience.has(id) && Boolean(choices.get(id)?.[group][c])) || (id === target && Boolean(choices.get(id)?.assigned[c]));
+    const interested = ids.filter((id) => OUTSIDE_CHANNELS.some((c) => wants(id, c)));
     if (interested.length === 0) return;
-    const people = (await loadRecipients(service, alert.tenantId, interested)).filter((p) => visibleToScope(alert.department, p.departmentScopes))
-      // A role only gets the alert groups that concern it: no kitchen alerts on the front desk's phone.
-      .filter((p) => roleSeesGroup(roles.get(p.userId) ?? null, p.departmentRoles, group));
+    const people = (await loadRecipients(service, alert.tenantId, interested)).filter(
+      (p) =>
+        // The alert is addressed to the extra person, so it isn't held back by their department or role.
+        p.userId === target ||
+        (visibleToScope(alert.department, p.departmentScopes) &&
+          // A role only gets the alert groups that concern it: no kitchen alerts on the front desk's phone.
+          roleSeesGroup(roles.get(p.userId) ?? null, p.departmentRoles, group)),
+    );
     const wanted = people
-      .map((p) => ({ person: p, channels: OUTSIDE_CHANNELS.filter((c) => choices.get(p.userId)?.[group][c]) }))
+      .map((p) => ({ person: p, channels: OUTSIDE_CHANNELS.filter((c) => wants(p.userId, c)) }))
       .filter((w) => w.channels.length > 0);
     if (wanted.length === 0) return;
 

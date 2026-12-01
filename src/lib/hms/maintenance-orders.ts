@@ -28,6 +28,45 @@ const n = (v: unknown) => {
 
 export type Actor = { userId: string | null; name: string | null };
 
+/** The staff login each technician signs in as (MX-5), for the ones that have one. */
+async function technicianLogins(service: SupabaseClient, tenantId: string, technicianIds: (string | null | undefined)[]): Promise<Map<string, string>> {
+  const ids = [...new Set(technicianIds.filter((x): x is string => Boolean(x)))];
+  if (ids.length === 0) return new Map();
+  const { data, error } = await service.schema("hotel").from("maintenance_technicians").select("id, user_id").eq("tenant_id", tenantId).in("id", ids);
+  // Before the technician-logins migration there is no user_id: nobody to tell.
+  if (error) return new Map();
+  return new Map((data ?? []).filter((t: any) => t.user_id).map((t: any) => [t.id as string, t.user_id as string]));
+}
+
+/** Tells a technician's own login that an order is now theirs. Only them: whoever assigned it already knows. */
+async function alertAssignedTechnician(
+  service: SupabaseClient,
+  tenantId: string,
+  technicianId: string,
+  order: { id: string; woNumber: string; title: string; priority: string; roomUnitId: string | null; locationText: string | null },
+) {
+  const userId = (await technicianLogins(service, tenantId, [technicianId])).get(technicianId);
+  if (!userId) return;
+  const urgent = order.priority === "urgent";
+  let where = order.locationText;
+  if (order.roomUnitId) {
+    const { data: room } = await service.schema("hotel").from("room_units").select("room_code").eq("tenant_id", tenantId).eq("id", order.roomUnitId).maybeSingle();
+    if (room?.room_code) where = `Room ${room.room_code}`;
+  }
+  await sendAlert({
+    tenantId,
+    type: "work_order_assigned",
+    title: `${urgent ? "Urgent job" : "Assigned"}: ${order.title}`.slice(0, 80),
+    body: `${order.woNumber}${where ? ` at ${where}` : ""} (${order.priority}) has been given to you.`,
+    severity: urgent ? "critical" : "info",
+    entityType: "maintenance_work_order",
+    entityId: order.id,
+    department: "maintenance",
+    toUserId: userId,
+    onlyToUser: true,
+  });
+}
+
 /** What a queued action adds to the activity line it writes. */
 export type EventExtras = { clientRef?: string; offlineAt?: Date | null; photos?: string[] };
 
@@ -268,6 +307,16 @@ export async function createWorkOrder(
       department: "maintenance",
     });
   }
+  if (input.technicianId) {
+    await alertAssignedTechnician(service, tenantId, input.technicianId, {
+      id: row.id as string,
+      woNumber,
+      title,
+      priority,
+      roomUnitId,
+      locationText,
+    });
+  }
 
   return { error: null, workOrder: mapRow(row, await lookups(service, tenantId, [row])) };
 }
@@ -388,6 +437,16 @@ export async function assignTechnician(
     before: { technicianId: row.technician_id },
     after: { technicianId },
   });
+  if (technicianId && technicianId !== row.technician_id) {
+    await alertAssignedTechnician(service, tenantId, technicianId, {
+      id,
+      woNumber: row.wo_number,
+      title: row.title,
+      priority: row.priority,
+      roomUnitId: row.room_unit_id ?? null,
+      locationText: row.location_text ?? null,
+    });
+  }
   return { error: null };
 }
 
@@ -409,6 +468,8 @@ export async function changePriority(service: SupabaseClient, tenantId: string, 
   await addEvent(service, tenantId, id, "priority", `Priority changed from ${row.priority} to ${priority}`, actor);
   await writeAuditLog({ tenantId, actorUserId: actor.userId, action: "work_order_priority", entityType: "maintenance_work_order", entityId: id, before: { priority: row.priority }, after: { priority } });
   if (priority === "urgent") {
+    // The department as before, and the technician it is assigned to on their own login.
+    const technicianUser = row.technician_id ? (await technicianLogins(service, tenantId, [row.technician_id])).get(row.technician_id) : undefined;
     await sendAlert({
       tenantId,
       type: "work_order_urgent",
@@ -419,6 +480,7 @@ export async function changePriority(service: SupabaseClient, tenantId: string, 
       entityId: id,
       department: "maintenance",
       dedupeHours: 1,
+      toUserId: technicianUser ?? null,
     });
   }
   return { error: null };
@@ -552,10 +614,11 @@ export async function alertOverdueOrders(service: SupabaseClient, tenantId: stri
   const { data } = await service
     .schema("hotel")
     .from("maintenance_work_orders")
-    .select("id, wo_number, title, priority, sla_due_at, status")
+    .select("id, wo_number, title, priority, sla_due_at, status, technician_id")
     .eq("tenant_id", tenantId)
     .in("status", ["open", "assigned", "in_progress"])
     .lt("sla_due_at", new Date().toISOString());
+  const logins = await technicianLogins(service, tenantId, ((data ?? []) as any[]).map((r) => r.technician_id));
   let count = 0;
   for (const r of (data ?? []) as any[]) {
     const res = await sendAlert({
@@ -568,6 +631,8 @@ export async function alertOverdueOrders(service: SupabaseClient, tenantId: stri
       entityId: r.id,
       department: "maintenance",
       dedupeHours: 24,
+      // The same alert, once a day, also reaches the technician the order is with.
+      toUserId: (r.technician_id && logins.get(r.technician_id)) || null,
     });
     if (res.id) count++;
   }

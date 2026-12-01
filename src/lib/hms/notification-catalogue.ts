@@ -14,10 +14,17 @@ export const ALERT_GROUPS = [
   { key: "stock", label: "Stock", hint: "Items at or below their reorder point" },
   { key: "purchasing", label: "Purchasing", hint: "Purchase orders, deliveries, budgets and supplier bills" },
   { key: "outlets", label: "Points of sale", hint: "Low stock, shifts, counts and voids at a shop, cyber cafe or pool bar" },
+  { key: "assigned", label: "Assigned to me", hint: "Work orders given to you: when you're assigned one, when it turns urgent and when it goes overdue" },
   { key: "other", label: "Everything else", hint: "Alerts that don't fit another group" },
 ] as const;
 
 export type AlertGroup = (typeof ALERT_GROUPS)[number]["key"];
+
+/*
+ * "assigned" holds no alert types: an alert is filed under its own group (a work order under "maintenance").
+ * It is the choice used for the person an alert is addressed to (`sendAlert`'s `toUserId`), so a technician
+ * can have their own jobs buzz their phone without hearing about every other fault.
+ */
 
 const TYPE_GROUP: Record<string, AlertGroup> = {
   walk_in_check_in: "front_desk",
@@ -102,6 +109,7 @@ const GROUP_PAGE: Record<AlertGroup, string> = {
   stock: "inventory/stock",
   purchasing: "procurement",
   outlets: "outlets",
+  assigned: "notifications",
   other: "notifications",
 };
 
@@ -146,6 +154,7 @@ const GROUP_APP: Record<AlertGroup, string> = {
   purchasing: "purchasing",
   // Until the XYVOO OUTLET app exists (outlets plan, Phase 11).
   outlets: "manager",
+  assigned: "manager",
   other: "manager",
 };
 
@@ -160,7 +169,7 @@ export function alertAppId(type: string): string {
 const ROLE_GROUPS: Record<string, AlertGroup[]> = {
   "Front Desk": ["front_desk", "guest_services", "housekeeping"],
   Housekeeping: ["housekeeping", "guest_services"],
-  Maintenance: ["maintenance", "housekeeping", "guest_services"],
+  Maintenance: ["maintenance", "assigned", "housekeeping", "guest_services"],
   "F&B Staff": ["kitchen", "stock", "guest_services"],
   Kitchen: ["kitchen", "stock", "guest_services"],
   Procurement: ["purchasing", "stock"],
