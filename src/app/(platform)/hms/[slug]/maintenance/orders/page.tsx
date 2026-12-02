@@ -13,7 +13,7 @@ import { technicianIdForUser } from "@/lib/hms/maintenance-settings";
 import { WO_PRIORITIES, WO_STATUSES } from "@/lib/hms/maintenance-shared";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 
-type SP = { status?: string; priority?: string; technicianId?: string; q?: string; new?: string; roomUnitId?: string; title?: string; assetId?: string };
+type SP = { view?: string; status?: string; priority?: string; technicianId?: string; q?: string; new?: string; roomUnitId?: string; title?: string; assetId?: string };
 
 export default async function MaintenanceOrdersPage({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams: Promise<SP> }) {
   const { slug } = await params;
@@ -34,23 +34,34 @@ export default async function MaintenanceOrdersPage({ params, searchParams }: { 
   const service = createServerSupabaseClient();
   const status = sp.status && (sp.status === "open" || sp.status === "all" || (WO_STATUSES as readonly string[]).includes(sp.status)) ? sp.status : "open";
   const priority = sp.priority && (WO_PRIORITIES as readonly string[]).includes(sp.priority) ? sp.priority : "";
-  const [orders, choices, bundle, myTechnicianId] = await Promise.all([
-    listWorkOrders(service, tenant.id, {
-      status: status as never,
-      priority: priority ? (priority as never) : undefined,
-      technicianId: sp.technicianId || undefined,
-      search: sp.q || undefined,
-    }),
+  // MX-5/MX-6: the caller's own technician (a Staff login, or a HOD who also takes jobs).
+  const isStaff = caps.canWorkOwn && !caps.canManage;
+  const myTechnicianId = caps.canWorkOwn ? await technicianIdForUser(service, tenant.id, access.userId) : null;
+  // A linked Staff login always lands on My jobs; a linked HOD or manager picks it with the "My jobs" switch.
+  const view: "mine" | "all" = myTechnicianId && (isStaff || sp.view === "mine") ? "mine" : "all";
+  const [orders, choices, bundle] = await Promise.all([
+    view === "mine"
+      ? listWorkOrders(service, tenant.id, { status: "open", limit: 300 })
+      : listWorkOrders(service, tenant.id, {
+          status: status as never,
+          priority: priority ? (priority as never) : undefined,
+          technicianId: sp.technicianId || undefined,
+          search: sp.q || undefined,
+        }),
     loadChoices(service, tenant.id),
-    loadOfflineBundle(service, tenant.id, caps.canManage),
-    // MX-5: a Staff login's own technician, for Start and Done on its own orders.
-    caps.canWorkOwn && !caps.canManage ? technicianIdForUser(service, tenant.id, access.userId) : Promise.resolve(null),
+    // MX-6: a Staff login's device keeps its own orders plus the unassigned ones.
+    loadOfflineBundle(service, tenant.id, caps.canManage, isStaff ? { technicianId: myTechnicianId } : undefined),
   ]);
 
   return (
     <HMSLayout slug={slug} requiredSection="maintenance">
       <HmsPage wide>
-        <HmsPageHeader eyebrow="Maintenance" meaning="care" title="Work orders" description="Every fault, who has it, and when it is due. Overdue jobs come first." />
+        <HmsPageHeader
+          eyebrow="Maintenance"
+          meaning="care"
+          title={view === "mine" ? "My jobs" : "Work orders"}
+          description={view === "mine" ? "The jobs given to you, overdue and urgent first." : "Every fault, who has it, and when it is due. Overdue jobs come first."}
+        />
         <MaintenanceSubNav slug={slug} />
         <MaintenanceOfflineSaver slug={slug} bundle={bundle} />
         <Suspense>
@@ -62,7 +73,9 @@ export default async function MaintenanceOrdersPage({ params, searchParams }: { 
             categories={choices.categories}
             technicians={choices.technicians.filter((t) => t.active)}
             canManage={caps.canManage}
+            isStaff={isStaff}
             myTechnicianId={myTechnicianId}
+            view={view}
             filter={{ status, priority, technicianId: sp.technicianId ?? "", q: sp.q ?? "" }}
             openNew={sp.new === "1"}
             defaults={sp.new === "1" ? { roomUnitId: sp.roomUnitId, title: sp.title, assetId: sp.assetId } : undefined}

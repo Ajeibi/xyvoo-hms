@@ -188,6 +188,8 @@ export { OPEN_STATUSES };
 /** What a technician's device keeps for working without a signal: open orders with recent activity, equipment and rooms. No costs. */
 export type OfflineBundle = {
   canManage: boolean;
+  /** MX-6: the Staff login's own technician; the device offers Start, Hold and Done on its orders. */
+  myTechnicianId: string | null;
   orders: {
     id: string;
     woNumber: string;
@@ -211,12 +213,22 @@ export type OfflineBundle = {
   rooms: { id: string; code: string }[];
 };
 
-export async function loadOfflineBundle(service: SupabaseClient, tenantId: string, canManage: boolean): Promise<OfflineBundle> {
-  const [open, rooms, settings] = await Promise.all([
-    listWorkOrders(service, tenantId, { status: "open", limit: 80 }),
+/**
+ * `staff` (MX-6): a Maintenance Staff login keeps only its own technician's orders plus the unassigned ones
+ * (an unlinked Staff login: the unassigned ones). Managers and the HOD pass nothing and keep everything.
+ */
+export async function loadOfflineBundle(
+  service: SupabaseClient,
+  tenantId: string,
+  canManage: boolean,
+  staff?: { technicianId: string | null },
+): Promise<OfflineBundle> {
+  const [all, rooms, settings] = await Promise.all([
+    listWorkOrders(service, tenantId, { status: "open", limit: staff ? 300 : 80 }),
     listRoomUnitsForTenant(tenantId),
     getMaintenanceSettings(service, tenantId),
   ]);
+  const open = (staff ? all.filter((o) => !o.technicianId || o.technicianId === staff.technicianId) : all).slice(0, 80);
   const assets = await listAssets(service, tenantId, { repeatThreshold: settings.repeatFaultThreshold });
   const ids = open.map((o) => o.id);
   const { data: events } = ids.length
@@ -241,6 +253,7 @@ export async function loadOfflineBundle(service: SupabaseClient, tenantId: strin
   const roomStatus = new Map(((statuses ?? []) as any[]).map((r) => [r.id as string, (r.status as string | null) ?? null]));
   return {
     canManage,
+    myTechnicianId: staff?.technicianId ?? null,
     orders: open.map((o) => ({
       id: o.id,
       woNumber: o.woNumber,

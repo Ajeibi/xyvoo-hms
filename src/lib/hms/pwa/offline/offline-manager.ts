@@ -64,7 +64,11 @@ export function createOfflineManager(cfg: { slug: string; userId: string; app: s
   const cleanups: (() => void)[] = [];
   let runId = 0;
 
+  // Only tell React when something really changed. A re-render on every keystroke put controlled text boxes back to
+  // their old value before their onChange ran, so typed text vanished on any screen using useOffline.
   const set = (patch: Partial<OfflineState>) => {
+    const changed = (Object.keys(patch) as (keyof OfflineState)[]).some((k) => !Object.is(state[k], patch[k]));
+    if (!changed) return;
     state = { ...state, ...patch };
     listeners.forEach((l) => l());
   };
@@ -289,7 +293,8 @@ export function createOfflineManager(cfg: { slug: string; userId: string; app: s
       const t = e.target as HTMLElement | null;
       if (t && ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName) && !(t as HTMLInputElement).closest("[data-offline-ignore]")) {
         formDirty = true;
-        evaluateUpdate();
+        // After the keystroke is handled: a state change inside the input event would re-render before React's onChange.
+        window.setTimeout(evaluateUpdate, 0);
       }
     };
     const onSubmit = () => {

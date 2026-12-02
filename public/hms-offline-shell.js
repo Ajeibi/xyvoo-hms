@@ -238,17 +238,24 @@
 
   /* ---------- Maintenance: my work orders, equipment, log a fault ---------- */
   var MT_ORDERS = "maintenance:orders";
-  var MT_RANK = { open: 0, assigned: 0, in_progress: 1, completed: 2 };
+  var MT_TARGET = { "mt-start": "in_progress", "mt-hold": "on_hold", "mt-complete": "completed" };
 
+  // Same rule as overlayStatus in maintenance-actions.ts: waiting actions in the order they were made; closed stays closed.
   function mtStatusFor(order, queue) {
     var status = order.status;
     var unsent = false;
-    queue.forEach(function (i) {
-      if (i.recordKey !== "mt-wo:" + order.id || (i.state !== "pending" && i.state !== "sending")) return;
-      unsent = true;
-      var to = i.kind === "mt-start" ? "in_progress" : i.kind === "mt-complete" ? "completed" : null;
-      if (to && MT_RANK[to] > (MT_RANK[status] === undefined ? -1 : MT_RANK[status])) status = to;
-    });
+    queue
+      .filter(function (i) {
+        return i.recordKey === "mt-wo:" + order.id && (i.state === "pending" || i.state === "sending");
+      })
+      .sort(function (a, b) {
+        return (a.createdAt || 0) - (b.createdAt || 0);
+      })
+      .forEach(function (i) {
+        unsent = true;
+        var to = MT_TARGET[i.kind];
+        if (to && status !== "completed" && status !== "cancelled") status = to;
+      });
     return { status: status, unsent: unsent };
   }
   function mtQueue(db, queue, input, after) {
@@ -288,9 +295,11 @@
       }
     });
     var open = st.status !== "completed";
+    // MX-6: a Staff login works only the orders given to its own technician.
+    var canWork = data.canManage || (data.myTechnicianId && order.technicianId === data.myTechnicianId);
     var actions = el("div", null, "task-head");
-    if (open && data.canManage && order.technicianId && st.status !== "in_progress" && st.status !== "on_hold") {
-      var start = el("button", "Start work");
+    if (open && canWork && order.technicianId && st.status !== "in_progress") {
+      var start = el("button", st.status === "on_hold" ? "Resume" : "Start work");
       start.type = "button";
       start.onclick = function () {
         start.disabled = true;
@@ -312,6 +321,7 @@
     var mode = "";
     function openForm(m, hint) {
       mode = m;
+      send.disabled = false;
       form.hidden = false;
       input.placeholder = hint;
       minutes.hidden = m !== "complete";
@@ -330,6 +340,14 @@
           payload: { action: "complete", resolutionNotes: text, labourMinutes: m !== undefined && isFinite(m) ? m : undefined },
           label: order.woNumber + ": mark done",
         });
+      } else if (mode === "hold") {
+        mtQueue(db, queue, {
+          kind: "mt-hold",
+          recordKey: "mt-wo:" + order.id,
+          endpoint: "/api/hotel/maintenance/work-orders/" + order.id,
+          payload: { action: "hold", holdReason: text },
+          label: order.woNumber + ": on hold, " + text.slice(0, 40),
+        });
       } else {
         mtQueue(db, queue, {
           kind: "mt-note",
@@ -343,7 +361,15 @@
     form.appendChild(input);
     form.appendChild(minutes);
     form.appendChild(send);
-    if (open && data.canManage && st.status !== "on_hold") {
+    if (open && canWork && st.status === "in_progress") {
+      var hold = el("button", "Hold");
+      hold.type = "button";
+      hold.onclick = function () {
+        openForm("hold", "Why is it on hold?");
+      };
+      actions.appendChild(hold);
+    }
+    if (open && canWork && st.status !== "on_hold") {
       var done = el("button", "Mark done");
       done.type = "button";
       done.onclick = function () {

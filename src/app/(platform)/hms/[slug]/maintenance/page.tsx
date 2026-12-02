@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { AlertTriangle, CheckCircle2, Clock, DoorClosed, Gauge, Wrench } from "lucide-react";
 import HMSLayout from "@/components/hms/HMSLayout";
 import { HmsCard, HmsEmptyState, HmsPage, HmsPageHeader, HmsPill, HmsStatStrip, HmsStatTile, hmsButton } from "@/components/hms/hms-ui";
@@ -26,6 +27,11 @@ export default async function MaintenancePage({ params }: { params: Promise<{ sl
     );
   }
 
+  const access = await getHmsAccessContext(slug);
+  const caps = getMaintenanceCapabilities({ membershipRole: access.role, departmentRoles: access.departmentRoles, staffLevel: access.staffLevel });
+  // MX-6: a Maintenance Staff login lands on My jobs (the app's start page is this one).
+  if (caps.canWorkOwn && !caps.canManage) redirect(`/hms/${slug}/maintenance/orders`);
+
   const service = createServerSupabaseClient();
   // Planned jobs that have come due are raised here too, so nothing waits for the daily job.
   try {
@@ -33,9 +39,7 @@ export default async function MaintenancePage({ params }: { params: Promise<{ sl
   } catch (e) {
     console.warn("[maintenance dashboard] schedules", e);
   }
-  const [d, access] = await Promise.all([loadDashboard(service, tenant.id), getHmsAccessContext(slug)]);
-  const caps = getMaintenanceCapabilities({ membershipRole: access.role, departmentRoles: access.departmentRoles, staffLevel: access.staffLevel });
-  const bundle = await loadOfflineBundle(service, tenant.id, caps.canManage);
+  const [d, bundle] = await Promise.all([loadDashboard(service, tenant.id), loadOfflineBundle(service, tenant.id, caps.canManage)]);
   const base = `/hms/${slug}/maintenance`;
 
   return (

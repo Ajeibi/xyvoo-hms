@@ -6,7 +6,7 @@ import { addComment, assignTechnician, changePriority, changeStatus, getWorkOrde
 import { adoptBlock, releaseRoomForOrder, takeRoomOutOfOrder } from "@/lib/hms/maintenance-rooms";
 import { setLabour } from "@/lib/hms/maintenance-parts";
 import { WO_PRIORITIES, WO_STATUSES } from "@/lib/hms/maintenance-shared";
-import { MT_MAX_ACTION_AGE_HOURS, mtMetaSchema, mtPhotosSchema, storeMaintenancePhotos, workOrderConflictMessage } from "@/lib/hms/maintenance-offline";
+import { MT_MAX_ACTION_AGE_HOURS, mtMetaSchema, mtPhotosSchema, storeMaintenancePhotos, workOrderActionApplied, workOrderConflictMessage } from "@/lib/hms/maintenance-offline";
 import { runQueueableAction } from "@/lib/hms/pwa/queueable";
 
 const Body = z.discriminatedUnion("action", [
@@ -115,8 +115,9 @@ const QueuedBody = z
   .object({
     slug: z.string().min(1),
     clientRef: z.string().min(8),
-    action: z.enum(["comment", "start", "complete"]),
+    action: z.enum(["comment", "start", "hold", "complete"]),
     text: z.string().max(2000).optional(),
+    holdReason: z.string().max(500).optional(),
     resolutionNotes: z.string().max(2000).optional(),
     labourMinutes: z.number().min(0).max(100000).optional(),
     photos: mtPhotosSchema,
@@ -127,7 +128,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   try {
     const { id } = await params;
     const body = QueuedBody.parse(await req.json());
-    // Start and complete: the order's own technician (MX-5) or the HOD / a manager. Notes: anyone.
+    // Start, hold and complete: the order's own technician (MX-5) or the HOD / a manager. Notes: anyone.
     const a = await authMaintenance(body.slug, body.action === "comment" ? "canReport" : "canWorkOwn");
     if (isFailure(a)) return a;
     if (body.action !== "comment") {
@@ -145,6 +146,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       meta: { clientRef: body.clientRef, offlineAt: body.offlineAt, clockSkewMs: body.clockSkewMs },
       maxAgeHours: MT_MAX_ACTION_AGE_HOURS,
       handler: async (ctx) => {
+        if (await workOrderActionApplied(db, tenantId, body.clientRef)) return { duplicate: true, result: { id } };
         const conflict = await workOrderConflictMessage(db, tenantId, id, body.action === "comment" ? "note" : body.action);
         if (conflict) return { conflict };
         const extras = { clientRef: body.clientRef, offlineAt: ctx.offlineAt ?? undefined };
@@ -161,9 +163,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         }
 
         if (body.action === "complete" && !body.resolutionNotes?.trim()) return { error: "Say what was done to fix it." };
+        if (body.action === "hold" && !body.holdReason?.trim()) return { error: "Say why it is on hold (for example, waiting for a part)." };
         const stored = await storeMaintenancePhotos(db, tenantId, id, body.photos);
         if ("error" in stored) return { error: stored.error };
-        const r = await changeStatus(db, tenantId, id, body.action === "start" ? "in_progress" : "completed", actor, {
+        const to = body.action === "start" ? "in_progress" : body.action === "hold" ? "on_hold" : "completed";
+        const r = await changeStatus(db, tenantId, id, to, actor, {
+          holdReason: body.holdReason,
           resolutionNotes: body.resolutionNotes,
           labourMinutes: body.labourMinutes,
           extras,

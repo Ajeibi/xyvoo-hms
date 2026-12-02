@@ -6,7 +6,8 @@ import { queueableMetaSchema } from "@/lib/hms/pwa/queueable";
 
 /*
  * Server helpers for the maintenance actions that can be queued on a device (plan section 7).
- * Queueable: start work, complete (with notes and labour time), add a note, add photos, log a new fault.
+ * Queueable: start (or resume) work, hold (with a reason, MX-6), complete (with notes and labour time), add a note,
+ * add photos, log a new fault.
  * Never queued: assigning to others, changing priority, taking a room out of order, and parts (they take
  * stock out and book a cost). Those routes do not use the queueable contract.
  */
@@ -28,7 +29,7 @@ type Row = { status: string; wo_number: string; technician_id: string | null } |
  * Returns a plain sentence for the review list, or null when it can go ahead.
  * `who` is the person who last changed the status (when known).
  */
-export function conflictFor(row: Row, action: "start" | "complete" | "note", who: string | null): string | null {
+export function conflictFor(row: Row, action: "start" | "hold" | "complete" | "note", who: string | null): string | null {
   if (!row) return "This work order is no longer there, so your update was not applied. Check the job list.";
   const by = who ? ` by ${who}` : " by someone else";
   if (row.status === "completed") {
@@ -39,10 +40,30 @@ export function conflictFor(row: Row, action: "start" | "complete" | "note", who
   if (row.status === "cancelled") {
     return action === "note" ? null : `${row.wo_number} was cancelled${by}, so your update was not applied.`;
   }
+  if (action === "hold" && row.status !== "in_progress") {
+    return row.status === "on_hold" ? null : `${row.wo_number} is not being worked on, so it could not be put on hold.`;
+  }
   if (action === "start" && row.status !== "in_progress" && !row.technician_id) {
     return `${row.wo_number} has nobody assigned. Assigning needs a connection and a manager, so it could not be started.`;
   }
   return null;
+}
+
+/**
+ * Has this queued action already been applied? Its event row carries the clientRef. The shared dedupe looks at the
+ * audit line, which is written only after the action finishes, so a resend that overlaps a slow first send would
+ * otherwise see its own "completed" and call it a conflict.
+ */
+export async function workOrderActionApplied(service: SupabaseClient, tenantId: string, clientRef: string): Promise<boolean> {
+  const { data } = await service
+    .schema("hotel")
+    .from("maintenance_work_order_events")
+    .select("id")
+    .eq("tenant_id", tenantId)
+    .eq("client_ref", clientRef)
+    .limit(1)
+    .maybeSingle();
+  return Boolean(data);
 }
 
 /** Looks the order up and applies conflictFor. Notes and photos are harmless on a closed order, so they go through. */
@@ -50,7 +71,7 @@ export async function workOrderConflictMessage(
   service: SupabaseClient,
   tenantId: string,
   id: string,
-  action: "start" | "complete" | "note",
+  action: "start" | "hold" | "complete" | "note",
 ): Promise<string | null> {
   const { data: row } = await service
     .schema("hotel")

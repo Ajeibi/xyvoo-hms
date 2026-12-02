@@ -15,6 +15,8 @@ export const MT_MAX_AGE_HOURS = 24;
 
 export const MT_KINDS = {
   start: "mt-start",
+  /** MX-6: put an order being worked on hold, with a reason. */
+  hold: "mt-hold",
   complete: "mt-complete",
   note: "mt-note",
   fault: "mt-new-fault",
@@ -28,6 +30,18 @@ const endpoint = (id: string) => `/api/hotel/maintenance/work-orders/${id}`;
 
 export function startAction(id: string, woNumber: string, clientRef = newClientRef()): MtBuilt {
   return { ...base, clientRef, kind: MT_KINDS.start, recordKey: mtOrderKey(id), endpoint: endpoint(id), payload: { action: "start" }, label: `${woNumber}: start work` };
+}
+
+export function holdAction(id: string, woNumber: string, holdReason: string, clientRef = newClientRef()): MtBuilt {
+  return {
+    ...base,
+    clientRef,
+    kind: MT_KINDS.hold,
+    recordKey: mtOrderKey(id),
+    endpoint: endpoint(id),
+    payload: { action: "hold", holdReason },
+    label: `${woNumber}: on hold, ${holdReason.slice(0, 40)}`,
+  };
 }
 
 export function completeAction(
@@ -73,25 +87,28 @@ export function faultAction(payload: Record<string, unknown>, where: string, cli
   };
 }
 
-const RANK: Record<string, number> = { open: 0, assigned: 0, in_progress: 1, completed: 2 };
+const TARGET: Record<string, string> = { [MT_KINDS.start]: "in_progress", [MT_KINDS.hold]: "on_hold", [MT_KINDS.complete]: "completed" };
+const FINAL = new Set(["completed", "cancelled"]);
 
 /**
- * The status an order should show now: the server's status, moved forward by actions still waiting to be sent.
+ * The status an order should show now: the server's status, moved on by actions still waiting to be sent, in the
+ * order they were made (start, hold, start again, done). A closed order stays closed: the server will refuse the rest.
  * Items that need review or failed are ignored (the server's answer is the truth for those).
  */
 export function overlayStatus(
   id: string,
   serverStatus: string,
-  items: Pick<OutboxItem, "recordKey" | "state" | "payload" | "kind">[],
+  items: (Pick<OutboxItem, "recordKey" | "state" | "payload" | "kind"> & { createdAt?: number })[],
 ): { status: string; notSent: boolean } {
   let status = serverStatus;
   let notSent = false;
-  for (const item of items) {
-    if (item.recordKey !== mtOrderKey(id)) continue;
-    if (item.state !== "pending" && item.state !== "sending") continue;
+  const waiting = items
+    .filter((i) => i.recordKey === mtOrderKey(id) && (i.state === "pending" || i.state === "sending"))
+    .sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0));
+  for (const item of waiting) {
     notSent = true;
-    const to = item.kind === MT_KINDS.start ? "in_progress" : item.kind === MT_KINDS.complete ? "completed" : null;
-    if (to && (RANK[to] ?? -1) > (RANK[status] ?? -1)) status = to;
+    const to = TARGET[item.kind];
+    if (to && !FINAL.has(status)) status = to;
   }
   return { status, notSent };
 }
