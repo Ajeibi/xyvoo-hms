@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { Suspense } from "react";
 import HMSLayout from "@/components/hms/HMSLayout";
 import { HmsPage, HmsPageHeader } from "@/components/hms/hms-ui";
@@ -14,6 +15,17 @@ import { WO_PRIORITIES, WO_STATUSES } from "@/lib/hms/maintenance-shared";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 
 type SP = { view?: string; status?: string; priority?: string; technicianId?: string; q?: string; new?: string; roomUnitId?: string; title?: string; assetId?: string };
+
+// The tab title follows the page heading: "My jobs" whenever the list is the caller's own jobs (same rule as below).
+export async function generateMetadata({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams: Promise<SP> }): Promise<Metadata> {
+  const { slug } = await params;
+  const sp = await searchParams;
+  const [tenant, access] = await Promise.all([getHotelTenantBySlug(slug), getHmsAccessContext(slug)]);
+  const caps = getMaintenanceCapabilities({ membershipRole: access.role, departmentRoles: access.departmentRoles, staffLevel: access.staffLevel });
+  if (!tenant || !caps.canWorkOwn || (caps.canManage && sp.view !== "mine")) return { title: "Work orders" };
+  const mine = await technicianIdForUser(createServerSupabaseClient(), tenant.id, access.userId);
+  return { title: mine ? "My jobs" : "Work orders" };
+}
 
 export default async function MaintenanceOrdersPage({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams: Promise<SP> }) {
   const { slug } = await params;

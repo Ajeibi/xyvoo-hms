@@ -56,7 +56,7 @@ button:focus-visible,a.btn:focus-visible{outline:3px solid var(--ink);outline-of
 <a id="shell-open" class="btn" href="/hms/${esc(slug)}" hidden>Open the app</a>
 </div>
 </main>
-<script src="/hms-offline-shell.js?v=v2"></script>
+<script src="/hms-offline-shell.js?v=v3"></script>
 </body>
 </html>`;
 

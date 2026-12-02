@@ -19,7 +19,8 @@ const CACHE_VERSION = "v1";
 const STATIC_CACHE = "xyvoo-hms-static-" + CACHE_VERSION;
 const SHELL_CACHE = "xyvoo-hms-shell-" + CACHE_VERSION;
 const MAX_STATIC = 200;
-const SHELL_SCRIPT = "/hms-offline-shell.js?v=" + CACHE_VERSION;
+// Keep in step with the ?v= in src/app/(platform)/hms/[slug]/offline/[dept]/route.ts: bump both when the shell changes.
+const SHELL_SCRIPT = "/hms-offline-shell.js?v=v3";
 const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(self.location.hostname);
 // A slow answer is not "offline": navigations fall back to the shell only when the network actually fails.
 // On a real connection a page that has sent nothing after this long is treated as a dead link (a hotel
