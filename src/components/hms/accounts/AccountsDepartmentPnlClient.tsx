@@ -60,6 +60,7 @@ export function AccountsDepartmentPnlClient({
       for (const r of d.revenueRows) rows.push([d.label, `${r.code} ${r.name}`, r.amount, "", ""]);
       for (const r of d.costRows) rows.push([d.label, `${r.code} ${r.name}`, "", r.amount, ""]);
       rows.push([d.label, "Total", d.revenue, d.costs, d.profit]);
+      for (const o of d.outlets ?? []) rows.push([`${d.label}: ${o.name}`, "Point of sale", o.revenue, o.costs, o.profit]);
     }
     rows.push(["All departments", "Net income", result.totalRevenue, result.totalCosts, result.netIncome]);
     downloadCsv(`department-pnl-${dateFrom}-to-${dateTo}.csv`, rows);
@@ -97,6 +98,27 @@ export function AccountsDepartmentPnlClient({
                   <span>{d.department === "undistributed" ? "Net" : "Departmental profit"}{d.margin !== null ? ` (${d.margin}%)` : ""}</span>
                   <span className={cn("tabular-nums", d.profit < 0 ? "text-red-700" : "text-emerald-700")}>{fmt(d.profit)}</span>
                 </div>
+                {d.outlets && d.outlets.length > 0 ? (
+                  <div className="mt-4 space-y-3 border-t border-slate-200 pt-3">
+                    <p className="text-sm font-semibold text-slate-800">Points of sale</p>
+                    {d.outlets.map((o) => (
+                      <div key={o.outletId} className="rounded-xl bg-slate-50 px-3 py-2 text-sm">
+                        <div className="flex justify-between gap-3 font-medium text-slate-900">
+                          <span>{o.name}</span>
+                          <span className={cn("tabular-nums", o.profit < 0 ? "text-red-700" : "text-emerald-700")}>{fmt(o.profit)}</span>
+                        </div>
+                        <div className="mt-1 flex justify-between gap-3 text-slate-600">
+                          <span>Revenue</span>
+                          <span className="tabular-nums">{fmt(o.revenue)}</span>
+                        </div>
+                        <div className="flex justify-between gap-3 text-slate-600">
+                          <span>Direct costs</span>
+                          <span className="tabular-nums">{fmt(o.costs)}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
               </>
             )}
           </HmsCard>

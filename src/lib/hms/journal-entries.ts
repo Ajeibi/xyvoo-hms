@@ -12,6 +12,8 @@ export type JournalEntryLineInput = {
   description?: string | null;
   debit: number;
   credit: number;
+  /** The point of sale (outlet) the line belongs to; department P&L shows each outlet as its own row. */
+  outletId?: string | null;
 };
 
 export type JournalEntryRow = {
@@ -129,6 +131,8 @@ export async function postJournalEntry(
         description: line.description ?? null,
         debit: Number(line.debit) || 0,
         credit: Number(line.credit) || 0,
+        // Only sent when set, so hotels whose database hasn't had the outlet accounting update keep working.
+        ...(line.outletId ? { outlet_id: line.outletId } : {}),
       })),
     );
 
@@ -158,6 +162,10 @@ export async function reverseJournalEntry(
   if (closing?.closing_year) return { ok: false, error: "This is a year-end closing entry. Use Undo year-end close on the Period close page." };
   if (original.reversedBy) return { ok: false, error: "This entry has already been reversed." };
 
+  // A point of sale's lines keep their outlet tag in the reversal (ignored where the column doesn't exist yet).
+  const { data: tagged } = await service.schema("hotel").from("journal_entry_lines").select("id,outlet_id").eq("tenant_id", params.tenantId).eq("journal_entry_id", original.id);
+  const outletByLine = new Map((tagged ?? []).map((t) => [t.id as string, (t.outlet_id as string | null) ?? null]));
+
   const result = await postJournalEntry(service, {
     tenantId: params.tenantId,
     entryDate: new Date().toISOString().slice(0, 10),
@@ -170,6 +178,7 @@ export async function reverseJournalEntry(
       description: l.description,
       debit: l.credit,
       credit: l.debit,
+      outletId: outletByLine.get(l.id) ?? null,
     })),
   });
 

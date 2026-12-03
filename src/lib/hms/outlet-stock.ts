@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { postingDate } from "@/lib/hms/business-date";
+import { bookOutletEventsSoon } from "@/lib/hms/outlet-accounting";
 import {
   stockErrorMessage,
   type CountLine,
@@ -116,6 +117,7 @@ async function move(
     p_allow_negative: opts.allowNegative ?? false,
   });
   if (error) return fail(error, /SHORT|EXISTS/.test(error.message) ? 409 : 400);
+  if (type === "opening" || type === "waste") await bookOutletEventsSoon(service, tenantId, outletId, actor);
   return { ok: true, value: Number(data ?? 0) };
 }
 
@@ -290,6 +292,7 @@ export async function receivePurchase(
     p_business_date: await postingDate(service, tenantId),
   });
   if (error) return fail(error, /NOT_OPEN/.test(error.message) ? 409 : 400);
+  await bookOutletEventsSoon(service, tenantId, outletId, actor);
   return { ok: true, value: null };
 }
 
@@ -429,6 +432,7 @@ export async function approveCount(service: SupabaseClient, tenantId: string, ou
     p_business_date: await postingDate(service, tenantId),
   });
   if (error) return fail(error, /NOT_SUBMITTED/.test(error.message) ? 409 : 400);
+  await bookOutletEventsSoon(service, tenantId, outletId, actor);
   return { ok: true, value: { varianceValue: num((data as { variance_value?: unknown } | null)?.variance_value) } };
 }
 

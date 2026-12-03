@@ -88,6 +88,7 @@ export const OUTLET_PAGES: { section: string; label: string; templates: OutletTe
   { section: "purchases", label: "Deliveries", templates: ["retail", "service"], phase: 3, built: true },
   { section: "counts", label: "Stock counts", templates: ["retail", "service"], phase: 3, built: true },
   { section: "shifts", label: "Shifts", templates: ["retail", "service"], phase: 4, built: true },
+  { section: "books", label: "Books", templates: ["retail", "service"], phase: 5, built: true },
   { section: "reports", label: "Reports", templates: ["retail", "service", "fnb"], phase: 10 },
   { section: "log", label: "Daily log", templates: ["retail", "service", "fnb"], phase: 10 },
 ];

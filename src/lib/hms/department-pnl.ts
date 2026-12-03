@@ -40,19 +40,20 @@ export type PnlLine = {
   department: string | null;
   debit: number;
   credit: number;
+  /** Set on a point of sale's lines: they all belong to "Other operated departments", on the outlet's own row. */
+  outletId?: string | null;
 };
 
-/** Revenue follows its account; an expense follows the department tag on its line, then its account. */
-export function departmentFor(line: Pick<PnlLine, "accountCode" | "type" | "department">): PnlDepartment {
+/** Revenue follows its account; an expense follows the department tag on its line, then its account. A point of sale's lines follow the outlet. */
+export function departmentFor(line: Pick<PnlLine, "accountCode" | "type" | "department"> & { outletId?: string | null }): PnlDepartment {
+  if (line.outletId) return "other";
   if (line.type === "revenue") return REVENUE_ACCOUNT_DEPARTMENT[line.accountCode] ?? "undistributed";
   const tag = (line.department ?? "").trim().toLowerCase();
   return EXPENSE_TAG_DEPARTMENT[tag] ?? EXPENSE_ACCOUNT_DEPARTMENT[line.accountCode] ?? "undistributed";
 }
 
 export type PnlAccountRow = { code: string; name: string; amount: number };
-export type PnlDepartmentResult = {
-  department: PnlDepartment;
-  label: string;
+type PnlFigures = {
   revenue: number;
   costs: number;
   profit: number;
@@ -61,6 +62,13 @@ export type PnlDepartmentResult = {
   revenueRows: PnlAccountRow[];
   costRows: PnlAccountRow[];
 };
+export type PnlOutletResult = PnlFigures & { outletId: string; name: string };
+export type PnlDepartmentResult = PnlFigures & {
+  department: PnlDepartment;
+  label: string;
+  /** "Other operated departments" only: each point of sale on its own row (its figures are also in the totals above). */
+  outlets?: PnlOutletResult[];
+};
 export type DepartmentPnl = {
   departments: PnlDepartmentResult[];
   totalRevenue: number;
@@ -68,38 +76,50 @@ export type DepartmentPnl = {
   netIncome: number;
 };
 
-export function buildDepartmentPnl(lines: PnlLine[]): DepartmentPnl {
-  const buckets = new Map<PnlDepartment, { revenue: Map<string, PnlAccountRow>; cost: Map<string, PnlAccountRow> }>();
-  for (const d of PNL_DEPARTMENTS) buckets.set(d, { revenue: new Map(), cost: new Map() });
+type Bucket = { revenue: Map<string, PnlAccountRow>; cost: Map<string, PnlAccountRow> };
+const newBucket = (): Bucket => ({ revenue: new Map(), cost: new Map() });
+
+function addLine(b: Bucket, l: PnlLine) {
+  const side = l.type === "revenue" ? b.revenue : b.cost;
+  const amount = l.type === "revenue" ? l.credit - l.debit : l.debit - l.credit;
+  const row = side.get(l.accountCode) ?? { code: l.accountCode, name: l.accountName, amount: 0 };
+  row.amount += amount;
+  side.set(l.accountCode, row);
+}
+
+function figures(b: Bucket): PnlFigures {
+  const rows = (m: Map<string, PnlAccountRow>) =>
+    [...m.values()].map((r) => ({ ...r, amount: round2(r.amount) })).filter((r) => r.amount !== 0).sort((a, b) => a.code.localeCompare(b.code));
+  const revenueRows = rows(b.revenue);
+  const costRows = rows(b.cost);
+  const revenue = round2(revenueRows.reduce((s, r) => s + r.amount, 0));
+  const costs = round2(costRows.reduce((s, r) => s + r.amount, 0));
+  return { revenue, costs, profit: round2(revenue - costs), margin: revenue > 0 ? Math.round(((revenue - costs) / revenue) * 1000) / 10 : null, revenueRows, costRows };
+}
+
+/** `outletNames` gives each point of sale its label; an outlet with lines but no name shows as "Point of sale". */
+export function buildDepartmentPnl(lines: PnlLine[], outletNames: ReadonlyMap<string, string> = new Map()): DepartmentPnl {
+  const buckets = new Map<PnlDepartment, Bucket>();
+  for (const d of PNL_DEPARTMENTS) buckets.set(d, newBucket());
+  const byOutlet = new Map<string, Bucket>();
 
   for (const l of lines) {
     if (l.type !== "revenue" && l.type !== "expense") continue;
-    const dept = buckets.get(departmentFor(l))!;
-    const side = l.type === "revenue" ? dept.revenue : dept.cost;
-    const amount = l.type === "revenue" ? l.credit - l.debit : l.debit - l.credit;
-    const row = side.get(l.accountCode) ?? { code: l.accountCode, name: l.accountName, amount: 0 };
-    row.amount += amount;
-    side.set(l.accountCode, row);
+    addLine(buckets.get(departmentFor(l))!, l);
+    if (l.outletId) {
+      if (!byOutlet.has(l.outletId)) byOutlet.set(l.outletId, newBucket());
+      addLine(byOutlet.get(l.outletId)!, l);
+    }
   }
 
-  const departments = PNL_DEPARTMENTS.map((d) => {
-    const b = buckets.get(d)!;
-    const rows = (m: Map<string, PnlAccountRow>) =>
-      [...m.values()].map((r) => ({ ...r, amount: round2(r.amount) })).filter((r) => r.amount !== 0).sort((a, b) => a.code.localeCompare(b.code));
-    const revenueRows = rows(b.revenue);
-    const costRows = rows(b.cost);
-    const revenue = round2(revenueRows.reduce((s, r) => s + r.amount, 0));
-    const costs = round2(costRows.reduce((s, r) => s + r.amount, 0));
-    return {
-      department: d,
-      label: PNL_DEPARTMENT_LABELS[d],
-      revenue,
-      costs,
-      profit: round2(revenue - costs),
-      margin: revenue > 0 ? Math.round(((revenue - costs) / revenue) * 1000) / 10 : null,
-      revenueRows,
-      costRows,
-    };
+  const departments: PnlDepartmentResult[] = PNL_DEPARTMENTS.map((d) => {
+    const base: PnlDepartmentResult = { department: d, label: PNL_DEPARTMENT_LABELS[d], ...figures(buckets.get(d)!) };
+    if (d === "other" && byOutlet.size > 0) {
+      base.outlets = [...byOutlet.entries()]
+        .map(([outletId, b]) => ({ outletId, name: outletNames.get(outletId) ?? "Point of sale", ...figures(b) }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+    }
+    return base;
   });
 
   const totalRevenue = round2(departments.reduce((s, d) => s + d.revenue, 0));
@@ -111,6 +131,7 @@ type Raw = {
   debit: number;
   credit: number;
   department: string | null;
+  outlet_id?: string | null;
   chart_of_accounts: { code: string; name: string; type: AccountType } | { code: string; name: string; type: AccountType }[] | null;
 };
 
@@ -120,25 +141,39 @@ export async function getDepartmentPnl(
   params: { dateFrom: string; dateTo: string },
 ): Promise<DepartmentPnl> {
   const lines: PnlLine[] = [];
+  // outlet_id exists once the outlet accounting update has run; before that, read without it.
+  let withOutlet = true;
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await service
-      .schema("hotel")
-      .from("journal_entry_lines")
-      .select("debit,credit,department,chart_of_accounts!inner(code,name,type),journal_entries!inner(entry_date,closing_year)")
-      .eq("tenant_id", tenantId)
-      .in("chart_of_accounts.type", ["revenue", "expense"])
-      .is("journal_entries.closing_year", null)
-      .gte("journal_entries.entry_date", params.dateFrom)
-      .lte("journal_entries.entry_date", params.dateTo)
-      .order("id", { ascending: true })
-      .range(from, from + 999);
-    if (error) throw new Error(error.message);
+    const page = (cols: string) =>
+      service
+        .schema("hotel")
+        .from("journal_entry_lines")
+        .select(`${cols},chart_of_accounts!inner(code,name,type),journal_entries!inner(entry_date,closing_year)`)
+        .eq("tenant_id", tenantId)
+        .in("chart_of_accounts.type", ["revenue", "expense"])
+        .is("journal_entries.closing_year", null)
+        .gte("journal_entries.entry_date", params.dateFrom)
+        .lte("journal_entries.entry_date", params.dateTo)
+        .order("id", { ascending: true })
+        .range(from, from + 999);
+    let res = await page(withOutlet ? "debit,credit,department,outlet_id" : "debit,credit,department");
+    if (res.error && withOutlet) {
+      withOutlet = false;
+      res = await page("debit,credit,department");
+    }
+    if (res.error) throw new Error(res.error.message);
+    const data = res.data;
     for (const r of (data ?? []) as unknown as Raw[]) {
       const a = Array.isArray(r.chart_of_accounts) ? r.chart_of_accounts[0] : r.chart_of_accounts;
       if (!a) continue;
-      lines.push({ accountCode: a.code, accountName: a.name, type: a.type, department: r.department, debit: Number(r.debit) || 0, credit: Number(r.credit) || 0 });
+      lines.push({ accountCode: a.code, accountName: a.name, type: a.type, department: r.department, debit: Number(r.debit) || 0, credit: Number(r.credit) || 0, outletId: r.outlet_id ?? null });
     }
     if (!data || data.length < 1000) break;
   }
-  return buildDepartmentPnl(lines);
+  const names = new Map<string, string>();
+  if (lines.some((l) => l.outletId)) {
+    const { data } = await service.schema("hotel").from("outlets").select("id,name").eq("tenant_id", tenantId);
+    for (const o of data ?? []) names.set(String(o.id), String(o.name));
+  }
+  return buildDepartmentPnl(lines, names);
 }

@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { postingDate } from "@/lib/hms/business-date";
+import { bookOutletEventsSoon } from "@/lib/hms/outlet-accounting";
 import { tillErrorMessage, type GuestHit, type PaymentMethod, type Sale, type SaleInput, type Shift, type ShiftSummary, type TillProduct } from "@/lib/hms/outlet-till-rules";
 import type { Actor } from "@/lib/hms/outlet-stock";
 
@@ -112,6 +113,7 @@ export async function closeShift(
     p_actor_name: actor.name,
   });
   if (error || !data) return fail(error, 409);
+  await bookOutletEventsSoon(service, tenantId, outletId, actor);
   return { ok: true, value: toShift(data as Record<string, unknown>) };
 }
 
@@ -176,6 +178,7 @@ export async function recordSale(service: SupabaseClient, tenantId: string, outl
     p_business_date: await postingDate(service, tenantId),
   });
   if (error || !data) return fail(error, /SHORT|SHIFT/.test(error?.message ?? "") ? 409 : 400);
+  await bookOutletEventsSoon(service, tenantId, outletId, actor);
   return { ok: true, value: String(data) };
 }
 
@@ -190,6 +193,7 @@ export async function voidSale(service: SupabaseClient, tenantId: string, outlet
     p_business_date: await postingDate(service, tenantId),
   });
   if (error || !data) return fail(error, 409);
+  await bookOutletEventsSoon(service, tenantId, outletId, actor);
   return { ok: true, value: String(data) };
 }
 

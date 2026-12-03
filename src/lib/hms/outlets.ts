@@ -152,11 +152,23 @@ export async function updateOutlet(
     receipt_footer: input.receiptFooter?.trim() || null,
     updated_at: new Date().toISOString(),
   };
+  let switched = false;
   if (input.booksMode !== outlet.booksMode) {
     patch.books_mode = input.booksMode;
     patch.books_mode_from = await nextBusinessDay(service, tenantId);
+    // Today's events stay in the books that apply today; the new books count from the next business day (accounting, Phase 5).
+    const today = await postingDate(service, tenantId);
+    const { data: before } = await service.schema("hotel").from("outlets").select("books_mode_before").eq("tenant_id", tenantId).eq("id", outlet.id).maybeSingle();
+    const prior = before?.books_mode_before === "hotel" || before?.books_mode_before === "separate" ? before.books_mode_before : null;
+    patch.books_mode_before = outlet.booksModeFrom && prior && today < outlet.booksModeFrom ? prior : outlet.booksMode;
+    switched = true;
   }
-  const { data, error } = await service.schema("hotel").from("outlets").update(patch).eq("tenant_id", tenantId).eq("id", outlet.id).select(COLUMNS).single();
+  let { data, error } = await service.schema("hotel").from("outlets").update(patch).eq("tenant_id", tenantId).eq("id", outlet.id).select(COLUMNS).single();
+  // Before the outlet accounting update has run there is no books_mode_before column: save the switch without it.
+  if (error && switched && /books_mode_before/.test(error.message ?? "")) {
+    delete patch.books_mode_before;
+    ({ data, error } = await service.schema("hotel").from("outlets").update(patch).eq("tenant_id", tenantId).eq("id", outlet.id).select(COLUMNS).single());
+  }
   if (error || !data) return { ok: false, error: friendly(error ?? {}) };
   return { ok: true, value: toRow(data as Record<string, unknown>) };
 }
