@@ -29,6 +29,7 @@ export function OutletPurchasesClient({
   products,
   initialSuppliers,
   initialPurchases,
+  initialDraft,
 }: {
   slug: string;
   outletId: string;
@@ -39,14 +40,18 @@ export function OutletPurchasesClient({
   products: ProductOption[];
   initialSuppliers: Supplier[];
   initialPurchases: Purchase[];
+  /** A suggested order from the Reorder page (outlets plan, Phase 7), filled in for checking. */
+  initialDraft?: { supplierId: string | null; lines: { productId: string; qty: number; unitCost: number }[] } | null;
 }) {
   const api = `/api/hotel/outlets/${outletId}`;
   const [suppliers, setSuppliers] = useState(initialSuppliers);
   const [purchases, setPurchases] = useState(initialPurchases);
-  const [supplierId, setSupplierId] = useState("");
+  const [supplierId, setSupplierId] = useState(initialDraft?.supplierId ?? "");
   const [reference, setReference] = useState("");
-  const [note, setNote] = useState("");
-  const [lines, setLines] = useState<DraftLine[]>([]);
+  const [note, setNote] = useState(initialDraft ? "Suggested order" : "");
+  const [lines, setLines] = useState<DraftLine[]>(() =>
+    (initialDraft?.lines ?? []).map((l) => ({ productId: l.productId, qty: String(l.qty), unitCost: l.unitCost ? String(l.unitCost) : "" })),
+  );
   const [scan, setScan] = useState("");
   const [pick, setPick] = useState("");
   const [busy, setBusy] = useState<string | null>(null);

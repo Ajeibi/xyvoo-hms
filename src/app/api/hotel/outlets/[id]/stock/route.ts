@@ -3,6 +3,7 @@ import { z } from "zod";
 import { recordAudit } from "@/lib/hms/audit";
 import { requireOutletApi, requireOutletManager } from "@/lib/hms/outlet-access";
 import { loadMovements, loadStock, recordOpeningStock, recordWaste } from "@/lib/hms/outlet-stock";
+import { effectiveReorderPoints } from "@/lib/hms/outlet-cover";
 import { OpeningSchema, WasteSchema } from "@/lib/hms/outlet-stock-rules";
 
 /*
@@ -54,7 +55,8 @@ export async function POST(req: Request, { params }: Ctx) {
           ? { outlet: auth.outlet.name, lines: body.lines.length }
           : { outlet: auth.outlet.name, product_id: body.productId, qty: body.qty, reason: body.reason },
     });
-    return NextResponse.json({ ok: true, stock: await loadStock(auth.service, auth.tenant.id, auth.outlet.id) });
+    const [stock, points] = await Promise.all([loadStock(auth.service, auth.tenant.id, auth.outlet.id), effectiveReorderPoints(auth.service, auth.tenant.id, auth.outlet.id)]);
+    return NextResponse.json({ ok: true, stock: stock.map((s) => ({ ...s, reorderPoint: s.reorderPoint ?? points.get(s.productId) ?? null })) });
   } catch (error) {
     if (error instanceof z.ZodError) return NextResponse.json({ error: error.issues[0]?.message || "Invalid input." }, { status: 400 });
     console.error("[outlet stock]", error);

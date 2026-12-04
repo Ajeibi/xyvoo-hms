@@ -3,7 +3,7 @@ import { z } from "zod";
 import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { notificationVisibilityFilter } from "@/lib/hms/front-desk-ops";
 import { markNotificationsRead } from "@/lib/hms/notification-reads";
-import { groupsForRole, roleGroupFilter } from "@/lib/hms/notification-catalogue";
+import { groupsForRole, outletAlertFilter, roleGroupFilter } from "@/lib/hms/notification-catalogue";
 
 const BodySchema = z.object({ slug: z.string().min(1) });
 
@@ -22,6 +22,8 @@ export async function POST(req: Request) {
     if (scopeFilter) query = query.or(scopeFilter);
     const roleFilter = roleGroupFilter(groupsForRole(auth.role, auth.departmentRoles));
     if (roleFilter) query = query.or(roleFilter);
+    const outletFilter = outletAlertFilter(auth.role, auth.departmentRoles);
+    if (outletFilter) query = query.or(outletFilter);
 
     const { data, error } = await query;
     if (error) return NextResponse.json({ error: "Update failed." }, { status: 500 });

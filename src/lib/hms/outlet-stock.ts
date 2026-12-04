@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { postingDate } from "@/lib/hms/business-date";
 import { bookOutletEventsSoon } from "@/lib/hms/outlet-accounting";
+import { checkOutletLowStockSoon } from "@/lib/hms/outlet-cover";
 import {
   stockErrorMessage,
   type CountLine,
@@ -118,6 +119,7 @@ async function move(
   });
   if (error) return fail(error, /SHORT|EXISTS/.test(error.message) ? 409 : 400);
   if (type === "opening" || type === "waste") await bookOutletEventsSoon(service, tenantId, outletId, actor);
+  if (type === "waste") checkOutletLowStockSoon(service, tenantId, outletId);
   return { ok: true, value: Number(data ?? 0) };
 }
 
@@ -433,6 +435,7 @@ export async function approveCount(service: SupabaseClient, tenantId: string, ou
   });
   if (error) return fail(error, /NOT_SUBMITTED/.test(error.message) ? 409 : 400);
   await bookOutletEventsSoon(service, tenantId, outletId, actor);
+  checkOutletLowStockSoon(service, tenantId, outletId);
   return { ok: true, value: { varianceValue: num((data as { variance_value?: unknown } | null)?.variance_value) } };
 }
 

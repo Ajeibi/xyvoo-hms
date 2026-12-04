@@ -5,6 +5,7 @@ import { HmsAlert, HmsPage, HmsPageHeader } from "@/components/hms/hms-ui";
 import { OutletStockClient } from "@/components/hms/outlets/OutletStockClient";
 import { loadRetailOutletPage } from "@/lib/hms/outlet-page-data";
 import { loadStock, stockAvailable } from "@/lib/hms/outlet-stock";
+import { effectiveReorderPoints } from "@/lib/hms/outlet-cover";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "Stock" };
@@ -15,7 +16,11 @@ export default async function OutletStockPage({ params }: { params: Promise<{ sl
   const { access, tenant, outlet, canManage, paused, currency } = await loadRetailOutletPage(slug, id);
   const service = createServerSupabaseClient();
   const available = await stockAvailable(service);
-  const stock = available ? await loadStock(service, tenant.id, outlet.id) : [];
+  const [rawStock, reorderPoints] = available
+    ? await Promise.all([loadStock(service, tenant.id, outlet.id), effectiveReorderPoints(service, tenant.id, outlet.id)])
+    : [[], new Map<string, number | null>()];
+  // "Running low" uses the worked-out reorder point (Phase 7) when the product has no fixed one.
+  const stock = rawStock.map((s) => ({ ...s, reorderPoint: s.reorderPoint ?? reorderPoints.get(s.productId) ?? null }));
 
   return (
     <HMSLayout slug={slug} requiredSection="outlet">

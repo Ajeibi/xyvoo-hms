@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { departmentScopesForRoles } from "@/lib/hms/guest-services-rbac";
 import { effectiveDepartments } from "@/lib/hms/department-merges";
 import { loadDepartmentMerges } from "@/lib/hms/department-merges-store";
-import { alertGroupForType, roleSeesGroup, type AlertGroup } from "@/lib/hms/notification-catalogue";
+import { alertGroupForType, roleSeesGroup, seesOutletAlert, type AlertGroup } from "@/lib/hms/notification-catalogue";
 import { DEFAULT_FB_TIME_ZONE, isValidTimeZone } from "@/lib/hms/fb-price-rules";
 import { applyChoices, getHotelDefaults, type AlertChannel, type AlertChoices } from "@/lib/hms/notification-preferences";
 import { getUserSettingsFor, shouldHoldAlert, type NotificationUserSettings } from "@/lib/hms/notification-settings";
@@ -235,7 +235,9 @@ export async function deliverAlert(service: SupabaseClient, alert: SavedAlert, n
         p.userId === target ||
         (visibleToScope(alert.department, p.departmentScopes) &&
           // A role only gets the alert groups that concern it: no kitchen alerts on the front desk's phone.
-          roleSeesGroup(roles.get(p.userId) ?? null, p.departmentRoles, group)),
+          roleSeesGroup(roles.get(p.userId) ?? null, p.departmentRoles, group) &&
+          // A point of sale's alert only reaches people who hold that outlet (or see every alert).
+          seesOutletAlert(roles.get(p.userId) ?? null, p.departmentRoles, alert.department)),
     );
     const wanted = people
       .map((p) => ({ person: p, channels: OUTSIDE_CHANNELS.filter((c) => wants(p.userId, c)) }))

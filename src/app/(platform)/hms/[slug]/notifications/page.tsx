@@ -5,7 +5,7 @@ import { NotificationsPageClient } from "@/components/hms/notifications/Notifica
 import { getHmsAccessContext } from "@/lib/hms/access";
 import { getHotelTenantBySlug } from "@/lib/hms/data";
 import { notificationVisibilityFilter } from "@/lib/hms/front-desk-ops";
-import { alertPath, groupsForRole, roleGroupFilter } from "@/lib/hms/notification-catalogue";
+import { alertPath, groupsForRole, outletAlertFilter, roleGroupFilter } from "@/lib/hms/notification-catalogue";
 import { getReadNotificationIds } from "@/lib/hms/notification-reads";
 import { hideMutedFilter, mutedInAppGroups } from "@/lib/hms/notification-preferences";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
@@ -32,13 +32,15 @@ export default async function NotificationsPage({
     let query = supabase
       .schema("hotel")
       .from("notifications")
-      .select("id,type,title,body,severity,created_at")
+      .select("id,type,title,body,severity,created_at,entity_id")
       .eq("tenant_id", tenant.id);
 
     const scopeFilter = notificationVisibilityFilter(access.departmentRole);
     if (scopeFilter) query = query.or(scopeFilter);
     const roleFilter = roleGroupFilter(groupsForRole(access.role, access.departmentRoles));
     if (roleFilter) query = query.or(roleFilter);
+    const outletFilter = outletAlertFilter(access.role, access.departmentRoles);
+    if (outletFilter) query = query.or(outletFilter);
     const mutedFilter = access.userId
       ? hideMutedFilter(await mutedInAppGroups(supabase, tenant.id, access.userId))
       : null;
@@ -60,7 +62,7 @@ export default async function NotificationsPage({
         severity: n.severity,
         createdAt: n.created_at,
         read: readIds.has(n.id),
-        href: alertPath(slug, n.type),
+        href: alertPath(slug, n.type, n.entity_id as string | null),
       });
     }
   }

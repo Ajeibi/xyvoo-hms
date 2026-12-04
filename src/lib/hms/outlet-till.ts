@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { postingDate } from "@/lib/hms/business-date";
 import { bookOutletEventsSoon } from "@/lib/hms/outlet-accounting";
+import { checkOutletLowStockSoon } from "@/lib/hms/outlet-cover";
 import { tillErrorMessage, type GuestHit, type PaymentMethod, type Sale, type SaleInput, type Shift, type ShiftSummary, type TillProduct } from "@/lib/hms/outlet-till-rules";
 import type { Actor } from "@/lib/hms/outlet-stock";
 
@@ -179,6 +180,7 @@ export async function recordSale(service: SupabaseClient, tenantId: string, outl
   });
   if (error || !data) return fail(error, /SHORT|SHIFT/.test(error?.message ?? "") ? 409 : 400);
   await bookOutletEventsSoon(service, tenantId, outletId, actor);
+  checkOutletLowStockSoon(service, tenantId, outletId);
   return { ok: true, value: String(data) };
 }
 

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { notificationVisibilityFilter } from "@/lib/hms/front-desk-ops";
 import { getReadNotificationIds, markNotificationRead } from "@/lib/hms/notification-reads";
-import { alertPath, groupsForRole, roleGroupFilter } from "@/lib/hms/notification-catalogue";
+import { alertPath, groupsForRole, outletAlertFilter, roleGroupFilter } from "@/lib/hms/notification-catalogue";
 import { hideMutedFilter, mutedInAppGroups } from "@/lib/hms/notification-preferences";
 
 export async function GET(req: Request) {
@@ -16,13 +16,15 @@ export async function GET(req: Request) {
   let query = auth.service
     .schema("hotel")
     .from("notifications")
-    .select("id,type,title,body,severity,created_at")
+    .select("id,type,title,body,severity,created_at,entity_id")
     .eq("tenant_id", auth.tenant.id);
 
   const scopeFilter = notificationVisibilityFilter(auth.departmentRole);
   if (scopeFilter) query = query.or(scopeFilter);
   const roleFilter = roleGroupFilter(groupsForRole(auth.role, auth.departmentRoles));
   if (roleFilter) query = query.or(roleFilter);
+  const outletFilter = outletAlertFilter(auth.role, auth.departmentRoles);
+  if (outletFilter) query = query.or(outletFilter);
   const mutedFilter = hideMutedFilter(await mutedInAppGroups(auth.service, auth.tenant.id, auth.user.id));
   if (mutedFilter) query = query.or(mutedFilter);
   // A staff login hears only about what was given to them; their head of department hears about the team.
@@ -48,7 +50,7 @@ export async function GET(req: Request) {
     severity: n.severity,
     createdAt: n.created_at,
     read: readIds.has(n.id),
-    href: alertPath(slug, n.type),
+    href: alertPath(slug, n.type, n.entity_id as string | null),
   }));
   const unreadCount = notifications.filter((n) => !n.read).length;
 

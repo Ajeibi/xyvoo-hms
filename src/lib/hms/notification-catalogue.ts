@@ -85,6 +85,8 @@ const TYPE_GROUP: Record<string, AlertGroup> = {
 
   low_stock: "stock",
 
+  outlet_low_stock: "outlets",
+
   po_approval_needed: "purchasing",
   po_approved: "purchasing",
   po_rejected: "purchasing",
@@ -128,6 +130,7 @@ const TYPE_RECORD_PAGE: Record<string, (id: string) => string> = {
   work_order_urgent: (id) => `maintenance/orders/${id}`,
   work_order_overdue: (id) => `maintenance/orders/${id}`,
   work_order_assigned: (id) => `maintenance/orders/${id}`,
+  outlet_low_stock: (id) => `outlets/${id}/reorder`,
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -202,6 +205,26 @@ export function groupsForRole(membershipRole: string | null, departmentRoles: re
 export function roleSeesGroup(membershipRole: string | null, departmentRoles: readonly string[], group: AlertGroup): boolean {
   const groups = groupsForRole(membershipRole, departmentRoles);
   return !groups || groups.includes(group);
+}
+
+/*
+ * Point-of-sale alerts carry the outlet key as their department. Someone who sees every group (owner, admin, a
+ * role with no list) sees every outlet's; anyone else sees only the outlets they hold (own or absorbed), so the
+ * kiosk never hears about the book shop.
+ */
+export function seesOutletAlert(membershipRole: string | null, departmentRoles: readonly string[], alertDepartment: string | null): boolean {
+  if (!isOutletKey(alertDepartment)) return true;
+  if (groupsForRole(membershipRole, departmentRoles) === null) return true;
+  return departmentRoles.includes(alertDepartment);
+}
+
+/** A Postgrest `.or()` filter for the same rule, or null when the person sees every outlet's alerts. */
+export function outletAlertFilter(membershipRole: string | null, departmentRoles: readonly string[]): string | null {
+  if (groupsForRole(membershipRole, departmentRoles) === null) return null;
+  const held = departmentRoles.filter((d) => isOutletKey(d));
+  const parts = ["department.is.null", "department.not.like.outlet:*"];
+  if (held.length) parts.push(`department.in.(${held.map((k) => `"${k}"`).join(",")})`);
+  return parts.join(",");
 }
 
 /** A Postgrest `.or()` filter that keeps only the groups a role sees, or null when it sees all. */

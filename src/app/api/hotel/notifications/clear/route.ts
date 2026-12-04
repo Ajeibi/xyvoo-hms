@@ -3,7 +3,7 @@ import { z } from "zod";
 import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { notificationVisibilityFilter, writeAuditLog } from "@/lib/hms/front-desk-ops";
 import { getReadNotificationIds } from "@/lib/hms/notification-reads";
-import { groupsForRole, roleGroupFilter } from "@/lib/hms/notification-catalogue";
+import { groupsForRole, outletAlertFilter, roleGroupFilter } from "@/lib/hms/notification-catalogue";
 
 const BodySchema = z.object({
   slug: z.string().min(1),
@@ -20,6 +20,7 @@ export async function DELETE(req: Request) {
     // viewer couldn't see in the first place (they belong to another department).
     const scopeFilter = notificationVisibilityFilter(auth.departmentRole);
     const roleFilter = roleGroupFilter(groupsForRole(auth.role, auth.departmentRoles));
+    const outletFilter = outletAlertFilter(auth.role, auth.departmentRoles);
 
     if (body.mode === "read") {
       // Read state is per-user now (notification_reads) — "clear read" removes only what
@@ -27,6 +28,7 @@ export async function DELETE(req: Request) {
       let idsQuery = auth.service.schema("hotel").from("notifications").select("id").eq("tenant_id", auth.tenant.id);
       if (scopeFilter) idsQuery = idsQuery.or(scopeFilter);
       if (roleFilter) idsQuery = idsQuery.or(roleFilter);
+      if (outletFilter) idsQuery = idsQuery.or(outletFilter);
       const { data: visibleIdsData } = await idsQuery;
       const visibleIds = (visibleIdsData ?? []).map((n) => n.id as string);
       const readIds = await getReadNotificationIds(auth.service, auth.tenant.id, auth.user.id, visibleIds);
@@ -43,6 +45,7 @@ export async function DELETE(req: Request) {
       let query = auth.service.schema("hotel").from("notifications").delete().eq("tenant_id", auth.tenant.id);
       if (scopeFilter) query = query.or(scopeFilter);
       if (roleFilter) query = query.or(roleFilter);
+      if (outletFilter) query = query.or(outletFilter);
       const { error } = await query;
       if (error) return NextResponse.json({ error: "Could not clear notifications." }, { status: 500 });
     }
