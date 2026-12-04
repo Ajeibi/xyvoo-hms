@@ -124,13 +124,17 @@ export function FbOrdersClient({
   currency,
   initial,
   kitchenOverdueMinutes: initialOverdueMinutes = DEFAULT_KITCHEN_OVERDUE_MINUTES,
+  pointOfSale,
 }: {
   slug: string;
   tenantId: string;
   currency: string;
   initial: { orders: FbOrderWithItems[] };
   kitchenOverdueMinutes?: number;
+  /** On a Bar / food point of sale's own page: only its orders, no room orders or hotel tips (outlets Phase 9). */
+  pointOfSale?: { fbOutletId: string; name: string };
 }) {
+  const posOutletId = pointOfSale?.fbOutletId ?? null;
   const [orders, setOrders] = useState<FbOrderWithItems[]>(() => initial.orders.filter(notFromRoom));
   const [view, setView] = useState<"tables" | "rooms">("tables");
   const [roomWaiting, setRoomWaiting] = useState({ count: 0, late: 0 });
@@ -183,7 +187,8 @@ export function FbOrdersClient({
   }, [orders, stageFilter]);
 
   const load = useCallback(async () => {
-    const res = await fetch(`/api/hotel/fb/orders?slug=${encodeURIComponent(slug)}`);
+    const only = posOutletId ? `&outletId=${encodeURIComponent(posOutletId)}` : "";
+    const res = await fetch(`/api/hotel/fb/orders?slug=${encodeURIComponent(slug)}${only}`);
     const data = await res.json();
     if (res.ok) {
       setOrders(((data.orders ?? []) as FbOrderWithItems[]).filter(notFromRoom));
@@ -192,7 +197,7 @@ export function FbOrdersClient({
         setOverdueMinutes(data.kitchenOverdueMinutes);
       }
     }
-  }, [slug]);
+  }, [slug, posOutletId]);
 
   useFbRealtime(tenantId, () => void load());
 
@@ -688,15 +693,17 @@ export function FbOrdersClient({
   return (
     <div className="w-full space-y-4 px-4 py-6 sm:px-6">
       <HmsPageHeader
-        eyebrow="Restaurant & bar"
+        eyebrow={pointOfSale?.name ?? "Restaurant & bar"}
         meaning="food"
         title="Open orders"
         description="See where each order is in the kitchen, then take payment or charge it to a room."
         actions={
-          <Link href={`/hms/${slug}/restaurant-bar/tips`} className={hmsButton.secondary}>
-            <HandCoins className="h-4 w-4 text-slate-600" aria-hidden />
-            Tips
-          </Link>
+          pointOfSale ? undefined : (
+            <Link href={`/hms/${slug}/restaurant-bar/tips`} className={hmsButton.secondary}>
+              <HandCoins className="h-4 w-4 text-slate-600" aria-hidden />
+              Tips
+            </Link>
+          )
         }
       />
 
@@ -1482,7 +1489,7 @@ export function FbOrdersClient({
         </AlertDialogContent>
       </AlertDialog>
 
-      <div role="tablist" aria-label="Which orders" className="flex flex-wrap gap-2 border-b border-slate-200">
+      <div role="tablist" aria-label="Which orders" hidden={Boolean(pointOfSale)} className="flex flex-wrap gap-2 border-b border-slate-200">
         {(
           [
             ["tables", "Tables and counter", orders.length, 0],
@@ -1520,7 +1527,9 @@ export function FbOrdersClient({
       </div>
 
       <div id="fb-orders-panel-rooms" role="tabpanel" aria-labelledby="fb-orders-tab-rooms" hidden={view !== "rooms"}>
-        <FbRoomOrdersPanel slug={slug} tenantId={tenantId} currency={currency} hidden={view !== "rooms"} onWaitingCount={onRoomWaiting} />
+        {pointOfSale ? null : (
+          <FbRoomOrdersPanel slug={slug} tenantId={tenantId} currency={currency} hidden={view !== "rooms"} onWaitingCount={onRoomWaiting} />
+        )}
       </div>
 
       <div id="fb-orders-panel-tables" role="tabpanel" aria-labelledby="fb-orders-tab-tables" hidden={view !== "tables"} className="space-y-4">

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { FOLIO_SECTIONS, requireHotelApiSection } from "@/lib/hms/hotel-api-auth";
+import { FOLIO_SECTIONS, requireHotelApiMember, requireHotelApiSection } from "@/lib/hms/hotel-api-auth";
+import { fbOutletScopeFor } from "@/lib/hms/fb-outlet-scope";
 
 const QuerySchema = z.object({
   slug: z.string().min(1),
@@ -50,13 +51,22 @@ export async function GET(req: Request) {
       q: url.searchParams.get("q") ?? "",
       inHouse: url.searchParams.get("inHouse") === "1" ? "1" : "0",
     });
-    const auth = await requireHotelApiSection(query.slug, [...FOLIO_SECTIONS, "restaurant-bar"]); // the restaurant finds in-house guests to charge
+    let auth = await requireHotelApiSection(query.slug, [...FOLIO_SECTIONS, "restaurant-bar"]); // the restaurant finds in-house guests to charge
+    // A Bar / food point of sale charges to rooms too, like a shop till: checked-in guests only (outlets plan, Phase 9).
+    let pointOfSale = false;
+    if ("error" in auth && auth.status === 403) {
+      const member = await requireHotelApiMember(query.slug);
+      if (!("error" in member) && (await fbOutletScopeFor(member.service, member.tenant.id, member))?.writable.length) {
+        auth = member;
+        pointOfSale = true;
+      }
+    }
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const q = query.q.trim().replace(/%/g, "");
     const pattern = `%${q}%`;
     const nameTerms = q.toLowerCase().split(/\s+/).filter(Boolean);
-    const inHouseOnly = query.inHouse === "1";
+    const inHouseOnly = query.inHouse === "1" || pointOfSale;
     const select =
       "id,confirmation_code,folio_number,status,room_unit_id,reservation_guests(is_primary,guests(first_name,last_name))";
 

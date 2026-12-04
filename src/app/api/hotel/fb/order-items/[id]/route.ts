@@ -4,6 +4,7 @@ import { markFbOrderServed, updateOrderItemKitchenStatus } from "@/lib/hms/fb-or
 import { judgeKitchenMove, KITCHEN_MAX_ACTION_AGE_HOURS, kitchenStatusBody } from "@/lib/hms/kitchen-offline";
 import { runQueueableAction } from "@/lib/hms/pwa/queueable";
 import type { FbKitchenStatus } from "@/lib/hms/fb-types";
+import { checkFbOrderItem } from "@/lib/hms/fb-outlet-scope";
 import { fbForbidden, requireFbApi } from "../../_lib";
 
 const PatchSchema = z.object({
@@ -22,10 +23,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   try {
     const { id } = await params;
     const body = kitchenStatusBody.parse(await req.json());
-    const auth = await requireFbApi(body.slug);
+    const auth = await requireFbApi(body.slug, { outletAware: true });
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
     const denied = fbForbidden(auth.capabilities, "canUpdateKitchenStatus");
     if (denied) return NextResponse.json({ error: denied.error }, { status: denied.status });
+    const outside = await checkFbOrderItem(auth.service, auth.tenant.id, auth.outletScope, id);
+    if (outside) return NextResponse.json({ error: outside.error }, { status: outside.status });
 
     const out = await runQueueableAction({
       service: auth.service,
@@ -72,11 +75,13 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   try {
     const { id } = await params;
     const body = PatchSchema.parse(await req.json());
-    const auth = await requireFbApi(body.slug);
+    const auth = await requireFbApi(body.slug, { outletAware: true });
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const denied = fbForbidden(auth.capabilities, "canUpdateKitchenStatus");
     if (denied) return NextResponse.json({ error: denied.error }, { status: denied.status });
+    const outside = await checkFbOrderItem(auth.service, auth.tenant.id, auth.outletScope, id);
+    if (outside) return NextResponse.json({ error: outside.error }, { status: outside.status });
 
     const result = await updateOrderItemKitchenStatus(
       auth.service,

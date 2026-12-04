@@ -227,8 +227,11 @@ export async function loadOrders(
     limit?: number;
     reservationId?: string;
     ids?: string[];
+    /** Only these F&B outlets (a point-of-sale login's own); an empty list returns nothing. */
+    outletIds?: string[];
   },
 ): Promise<FbOrderWithItems[]> {
+  if (opts?.outletIds && opts.outletIds.length === 0) return [];
   let q = supabase
     .schema("hotel")
     .from("fb_orders")
@@ -246,6 +249,9 @@ export async function loadOrders(
   if (opts?.ids) {
     if (!opts.ids.length) return [];
     q = q.in("id", opts.ids);
+  }
+  if (opts?.outletIds) {
+    q = q.in("outlet_id", opts.outletIds);
   }
 
   const { data: orders } = await q;
@@ -1607,8 +1613,9 @@ export async function loadFbOrderHistory(
   supabase: SupabaseClient,
   tenantId: string,
   range: FbOrderHistoryRange = "all",
+  outletIds?: string[],
 ) {
-  const orders = await loadOrders(supabase, tenantId, { limit: 500 });
+  const orders = await loadOrders(supabase, tenantId, { limit: 500, outletIds });
 
   return orders
     .filter(isFbOrderHistoryEligible)

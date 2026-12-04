@@ -4,9 +4,19 @@ import { createSupabaseAuthServerClient } from "@/lib/supabase/auth-server";
 import { isActiveHotelAdmin } from "@/lib/hms/membership-role";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getHotelTenantBySlug } from "@/lib/hms/data";
+import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
+import {
+  checkFbMenuCategories,
+  checkFbMenuItems,
+  checkFbOutlet,
+  fbOutletScopeFor,
+  limitFbConfig,
+  type FbOutletScope,
+} from "@/lib/hms/fb-outlet-scope";
 import {
   isMenuSetupContentOnlyMutation,
   isMenuSetupMetaOnlyMutation,
+  loadFbConfig,
   loadMenuContentForAdmin,
   loadMenuForAdmin,
   loadMenuSetupMeta,
@@ -83,6 +93,25 @@ async function canManageMenuSetup(tenantId: string, userId: string) {
   return isActiveHotelAdmin(createServerSupabaseClient(), tenantId, userId);
 }
 
+/**
+ * The head of a Bar / food point of sale manages its own menu here too (outlets plan, Phase 9): categories and
+ * items of its own F&B outlet only, never sections, stations or tables. Returns the outlets they may change.
+ */
+async function pointOfSaleMenuScope(slug: string): Promise<FbOutletScope | null> {
+  const member = await requireHotelApiMember(slug);
+  if ("error" in member) return null;
+  const scope = await fbOutletScopeFor(member.service, member.tenant.id, member);
+  return scope && scope.hod && scope.writable.length > 0 ? scope : null;
+}
+
+function limitMenuContent<T extends { categories?: { outlet_id: string }[]; items?: { outlet_id: string }[] }>(data: T, scope: FbOutletScope): T {
+  return {
+    ...data,
+    ...(data.categories ? { categories: data.categories.filter((c) => scope.ids.includes(c.outlet_id)) } : {}),
+    ...(data.items ? { items: data.items.filter((i) => scope.ids.includes(i.outlet_id)) } : {}),
+  };
+}
+
 export async function GET(req: Request) {
   try {
     const url = new URL(req.url);
@@ -99,7 +128,8 @@ export async function GET(req: Request) {
     if (!tenant) return NextResponse.json({ error: "Tenant not found." }, { status: 404 });
 
     const allowed = await canManageMenuSetup(tenant.id, user.id);
-    if (!allowed) {
+    const posScope = allowed ? null : await pointOfSaleMenuScope(slug);
+    if (!allowed && !posScope) {
       return NextResponse.json(
         { error: "Only owner/admin can manage menu setup." },
         { status: 403 },
@@ -107,6 +137,9 @@ export async function GET(req: Request) {
     }
 
     const service = createServerSupabaseClient();
+    if (posScope) {
+      return NextResponse.json(limitFbConfig(await loadFbConfig(service, tenant.id, { seedDefaults: false }), posScope.ids));
+    }
     const menu = await loadMenuForAdmin(service, tenant.id);
     return NextResponse.json(menu);
   } catch {
@@ -127,7 +160,8 @@ export async function POST(req: Request) {
     if (!tenant) return NextResponse.json({ error: "Tenant not found." }, { status: 404 });
 
     const allowed = await canManageMenuSetup(tenant.id, user.id);
-    if (!allowed) {
+    const posScope = allowed ? null : await pointOfSaleMenuScope(body.slug);
+    if (!allowed && !posScope) {
       return NextResponse.json(
         { error: "Only owner/admin can manage menu setup." },
         { status: 403 },
@@ -135,6 +169,33 @@ export async function POST(req: Request) {
     }
 
     const service = createServerSupabaseClient();
+    if (posScope) {
+      // Only its own categories and items: no sections, stations or tables, nothing of another outlet.
+      if (
+        body.upsertOutlets.length ||
+        body.deleteOutletIds.length ||
+        body.upsertStations.length ||
+        body.deleteStationIds.length ||
+        body.upsertTables.length ||
+        body.deleteTableIds.length
+      ) {
+        return NextResponse.json({ error: "Only an owner or admin can change menu sections, stations or tables." }, { status: 403 });
+      }
+      const outside =
+        [...body.upsertCategories, ...body.upsertItems].map((x) => checkFbOutlet(posScope, x.outletId)).find(Boolean) ??
+        (await checkFbMenuCategories(service, tenant.id, posScope, [
+          ...body.upsertCategories.flatMap((c) => (c.id ? [c.id] : [])),
+          ...body.upsertItems.flatMap((i) => (i.categoryId ? [i.categoryId] : [])),
+          ...body.deleteCategoryIds,
+          ...body.reorderCategories.map((c) => c.id),
+        ])) ??
+        (await checkFbMenuItems(service, tenant.id, posScope, [
+          ...body.upsertItems.flatMap((i) => (i.id ? [i.id] : [])),
+          ...body.deleteItemIds,
+          ...body.reorderItems.map((i) => i.id),
+        ]));
+      if (outside) return NextResponse.json({ error: outside.error }, { status: outside.status });
+    }
     const batchPayload = {
       upsertOutlets: body.upsertOutlets,
       deleteOutletIds: body.deleteOutletIds,
@@ -154,6 +215,11 @@ export async function POST(req: Request) {
 
     if (result.error) {
       return NextResponse.json({ error: result.error }, { status: 400 });
+    }
+
+    if (posScope) {
+      const content = await loadMenuContentForAdmin(service, tenant.id);
+      return NextResponse.json({ ok: true, partial: "content", ...limitMenuContent(content, posScope) });
     }
 
     if (isMenuSetupMetaOnlyMutation(batchPayload)) {

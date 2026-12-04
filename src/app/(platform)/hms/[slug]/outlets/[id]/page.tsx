@@ -9,6 +9,7 @@ import { OutletSubNav } from "@/components/hms/outlets/OutletSubNav";
 import { getHmsAccessContext } from "@/lib/hms/access";
 import { getHotelTenantBySlug } from "@/lib/hms/data";
 import { outletForPage } from "@/lib/hms/outlet-access";
+import { linkFbOutlet } from "@/lib/hms/outlet-fb-link";
 import { outletHomePath, templateLabel } from "@/lib/hms/outlet-keys";
 import { loadStock, stockAvailable } from "@/lib/hms/outlet-stock";
 import { loadSales, loadShiftSummaries, tillAvailable } from "@/lib/hms/outlet-till";
@@ -44,6 +45,8 @@ export default async function OutletHomePage({ params }: { params: Promise<{ slu
   ) : null;
 
   if (outlet.template === "fnb") {
+    // Its own F&B outlet (made now for a point of sale created before Phase 9): its POS, orders, menu and cash-up.
+    await linkFbOutlet(createServerSupabaseClient(), tenant.id, outlet);
     return (
       <HMSLayout slug={slug} requiredSection="outlet">
         <HmsPage wide>
@@ -51,18 +54,24 @@ export default async function OutletHomePage({ params }: { params: Promise<{ slu
             eyebrow={templateLabel(outlet.template)}
             meaning="food"
             title={outlet.name}
-            description="Runs on the restaurant and bar system: its menu, orders, tips and cash-up are there."
+            description="Runs on the restaurant and bar system, on its own menu: its POS, open orders and cash-up are only its own."
             actions={
               <>
-                {access.canAccessAllDepartments ? (
-                  <Link href={`/hms/${slug}/restaurant-bar`} className={hmsButton.primary}>
-                    Open Food &amp; Beverage
+                {paused ? null : (
+                  <Link href={`${base}/pos`} className={hmsButton.primary}>
+                    <ShoppingCart className="h-4 w-4" aria-hidden />
+                    Open POS
                   </Link>
-                ) : null}
+                )}
+                <Link href={`${base}/orders`} className={hmsButton.secondary}>
+                  <Receipt className="h-4 w-4" aria-hidden />
+                  Open orders
+                </Link>
                 {settingsLink}
               </>
             }
           />
+          <OutletSubNav slug={slug} outletId={outlet.id} template={outlet.template} show={access.canAccessAllDepartments} />
           {pausedWarning}
         </HmsPage>
       </HMSLayout>

@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { HotelTenantBySlugRow } from "@/types";
 import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { assertFbCapability, getFbCapabilities, type FbRoleCapabilities } from "@/lib/hms/fb-rbac";
+import { fbOutletScopeFor, scopedFbCapabilities, type FbOutletScope } from "@/lib/hms/fb-outlet-scope";
 
 export type FbApiAuth = {
   user: SessionUser;
@@ -11,11 +12,17 @@ export type FbApiAuth = {
   role: string;
   departmentRole: string | null;
   capabilities: FbRoleCapabilities;
+  /** The F&B outlets a Bar / food point-of-sale login is limited to; null = no limit (outlets plan, Phase 9). */
+  outletScope: FbOutletScope | null;
 };
 
 export type FbApiError = { error: string; status: number };
 
-export async function requireFbApi(slug: string): Promise<FbApiAuth | FbApiError> {
+/**
+ * `outletAware`: the route limits what it reads and changes to `outletScope`. Any other route refuses a
+ * point-of-sale login outright, so a route added later can never leak another outlet's data by mistake.
+ */
+export async function requireFbApi(slug: string, options: { outletAware?: boolean } = {}): Promise<FbApiAuth | FbApiError> {
   const auth = await requireHotelApiMember(slug);
   if ("error" in auth) {
     return { error: auth.error ?? "Forbidden", status: auth.status ?? 403 };
@@ -24,7 +31,11 @@ export async function requireFbApi(slug: string): Promise<FbApiAuth | FbApiError
   // From the membership (the login's own metadata can be edited by the user, so it isn't trusted).
   const departmentRole = auth.departmentRole;
 
-  const capabilities = getFbCapabilities(auth.role, auth.departmentRoles);
+  const outletScope = await fbOutletScopeFor(auth.service, auth.tenant.id, auth);
+  if (outletScope && !options.outletAware) {
+    return { error: "This isn't available to a point-of-sale login.", status: 403 };
+  }
+  const capabilities = outletScope ? scopedFbCapabilities(outletScope) : getFbCapabilities(auth.role, auth.departmentRoles);
 
   return {
     user: auth.user,
@@ -33,6 +44,7 @@ export async function requireFbApi(slug: string): Promise<FbApiAuth | FbApiError
     role: auth.role,
     departmentRole,
     capabilities,
+    outletScope,
   };
 }
 

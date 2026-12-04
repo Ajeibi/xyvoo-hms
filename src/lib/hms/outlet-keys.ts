@@ -83,6 +83,10 @@ export const templateLabel = (template: OutletTemplate) => OUTLET_TEMPLATES.find
 /** Pages of an outlet, in menu order, and which templates have them. `built` once its phase is done. */
 export const OUTLET_PAGES: { section: string; label: string; templates: OutletTemplate[]; phase: number; built?: boolean }[] = [
   { section: "till", label: "Till", templates: ["retail", "service"], phase: 4, built: true },
+  { section: "pos", label: "POS", templates: ["fnb"], phase: 9, built: true },
+  { section: "orders", label: "Open orders", templates: ["fnb"], phase: 9, built: true },
+  { section: "menu", label: "Menu", templates: ["fnb"], phase: 9, built: true },
+  { section: "cash-up", label: "Cash-up", templates: ["fnb"], phase: 9, built: true },
   { section: "products", label: "Products", templates: ["retail", "service"], phase: 2, built: true },
   { section: "stock", label: "Stock", templates: ["retail", "service"], phase: 3, built: true },
   { section: "purchases", label: "Deliveries", templates: ["retail", "service"], phase: 3, built: true },

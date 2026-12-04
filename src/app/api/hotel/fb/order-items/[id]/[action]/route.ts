@@ -4,6 +4,7 @@ import { compOrderItem, voidOrderItem } from "@/lib/hms/fb-orders";
 import { checkReason, compNeeds, FB_REASON_MAX, voidNeeds } from "@/lib/hms/fb-void-rules";
 import { verifyManagerPin } from "@/lib/hms/folio";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
+import { checkFbOrderItem } from "@/lib/hms/fb-outlet-scope";
 import { fbForbidden, requireFbApi } from "../../../_lib";
 
 const Schema = z.object({
@@ -24,10 +25,12 @@ export async function POST(
       return NextResponse.json({ error: "Unknown action." }, { status: 404 });
     }
     const body = Schema.parse(await req.json());
-    const auth = await requireFbApi(body.slug);
+    const auth = await requireFbApi(body.slug, { outletAware: true });
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
     const denied = fbForbidden(auth.capabilities, "canVoidOrder");
     if (denied) return NextResponse.json({ error: denied.error }, { status: denied.status });
+    const outside = await checkFbOrderItem(auth.service, auth.tenant.id, auth.outletScope, id);
+    if (outside) return NextResponse.json({ error: outside.error }, { status: outside.status });
 
     const { data: item } = await auth.service
       .schema("hotel")

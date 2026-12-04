@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
+import { requireFbApi } from "../../../_lib";
 import { listIngredientsForMenuItem, setIngredientsForMenuItem } from "@/lib/hms/fb-menu-ingredients";
 
 const QuerySchema = z.object({ slug: z.string().min(1) });
@@ -11,7 +11,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     const url = new URL(req.url);
     const query = QuerySchema.parse({ slug: url.searchParams.get("slug") });
 
-    const auth = await requireHotelApiMember(query.slug);
+    // requireFbApi refuses a point-of-sale login (outlets plan, Phase 9); everyone else as before.
+    const auth = await requireFbApi(query.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const ingredients = await listIngredientsForMenuItem(auth.service, auth.tenant.id, id);
@@ -38,7 +39,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
   try {
     const { id } = await params;
     const body = PutSchema.parse(await req.json());
-    const auth = await requireHotelApiMember(body.slug);
+    const auth = await requireFbApi(body.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const result = await setIngredientsForMenuItem(

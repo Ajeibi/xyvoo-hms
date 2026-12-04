@@ -13,8 +13,10 @@ import {
   sendOrderToKitchen,
   setOrderRush,
   splitFbOrder,
+  updateOrderItemKitchenStatus,
   voidFbOrder,
 } from "@/lib/hms/fb-orders";
+import { checkFbMenuItems, checkFbOrder, checkFbTable, readyPointOfSaleItems } from "@/lib/hms/fb-outlet-scope";
 import { courseLabel, FB_COURSE_MAX } from "@/lib/hms/fb-course-rules";
 import { FB_ITEM_NOTE_MAX } from "@/lib/hms/fb-modifier-rules";
 import { FB_MAX_BILLS } from "@/lib/hms/fb-split-rules";
@@ -73,8 +75,22 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   try {
     const { id } = await params;
     const body = PatchSchema.parse(await req.json());
-    const auth = await requireFbApi(body.slug);
+    const auth = await requireFbApi(body.slug, { outletAware: true });
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
+
+    // A point-of-sale login changes only its own outlet's bills (and moves them only to its own tables and bills).
+    const scope = auth.outletScope;
+    const outside =
+      (await checkFbOrder(auth.service, auth.tenant.id, scope, id)) ??
+      (body.action === "merge" && body.intoOrderId ? await checkFbOrder(auth.service, auth.tenant.id, scope, body.intoOrderId) : null) ??
+      (body.action === "move_table" && body.tableId ? await checkFbTable(auth.service, auth.tenant.id, scope, body.tableId) : null) ??
+      (body.action === "add_item" && body.menuItemId ? await checkFbMenuItems(auth.service, auth.tenant.id, scope, [body.menuItemId]) : null);
+    if (outside) return NextResponse.json({ error: outside.error }, { status: outside.status });
+    // A pool bar has no kitchen screen: what it sends is ready at once.
+    const readyAtBar = () =>
+      readyPointOfSaleItems(auth.service, auth.tenant.id, id, (itemId) =>
+        updateOrderItemKitchenStatus(auth.service, auth.tenant.id, itemId, "ready"),
+      );
 
     if (body.action === "void") {
       const denied = fbForbidden(auth.capabilities, "canVoidOrder");
@@ -120,8 +136,9 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     if (body.action === "send_to_kitchen") {
       const result = await sendOrderToKitchen(auth.service, auth.tenant.id, id, body.fireMode);
       if (result.error) return NextResponse.json({ error: result.error }, { status: 400 });
-      const order =
-        result.order ?? (await loadOrderById(auth.service, auth.tenant.id, id));
+      const order = (await readyAtBar())
+        ? await loadOrderById(auth.service, auth.tenant.id, id)
+        : (result.order ?? (await loadOrderById(auth.service, auth.tenant.id, id)));
       return NextResponse.json({ ok: true, order });
     }
 
@@ -200,6 +217,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       }
       const result = await fireOrderCourse(auth.service, auth.tenant.id, id, body.course);
       if (result.error) return NextResponse.json({ error: result.error }, { status: 400 });
+      if (await readyAtBar()) result.order = (await loadOrderById(auth.service, auth.tenant.id, id)) ?? result.order;
       await writeAuditLog({
         tenantId: auth.tenant.id,
         actorUserId: auth.user.id,
@@ -241,6 +259,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
         course: typeof body.course === "number" ? body.course : null,
       });
       if (result.error) return NextResponse.json({ error: result.error }, { status: 400 });
+      await readyAtBar();
       const order = await loadOrderById(auth.service, auth.tenant.id, id);
       return NextResponse.json({ ok: true, order, item: result.item });
     }

@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { addDaysToDate, postingDate } from "@/lib/hms/business-date";
 import { outletHasProducts } from "@/lib/hms/outlet-products";
+import { deleteFbOutlet, fbOutletHasOrders, linkFbOutlet, syncFbOutlet } from "@/lib/hms/outlet-fb-link";
 import {
   outletKey,
   type OutletBooksMode,
@@ -135,7 +136,8 @@ export async function createOutlet(service: SupabaseClient, tenantId: string, us
     .select(COLUMNS)
     .single();
   if (error || !data) return { ok: false, error: friendly(error ?? {}) };
-  return { ok: true, value: toRow(data as Record<string, unknown>) };
+  // A Bar / food point of sale gets its own F&B outlet straight away (Phase 9).
+  return { ok: true, value: await linkFbOutlet(service, tenantId, toRow(data as Record<string, unknown>)) };
 }
 
 /** Name, switches and receipt text. The template is fixed once created: its records depend on it. */
@@ -170,7 +172,9 @@ export async function updateOutlet(
     ({ data, error } = await service.schema("hotel").from("outlets").update(patch).eq("tenant_id", tenantId).eq("id", outlet.id).select(COLUMNS).single());
   }
   if (error || !data) return { ok: false, error: friendly(error ?? {}) };
-  return { ok: true, value: toRow(data as Record<string, unknown>) };
+  const saved = toRow(data as Record<string, unknown>);
+  await syncFbOutlet(service, tenantId, saved);
+  return { ok: true, value: saved };
 }
 
 export async function setOutletStatus(service: SupabaseClient, tenantId: string, userId: string, outletId: string, status: OutletStatus): Promise<Result<OutletRow>> {
@@ -184,7 +188,9 @@ export async function setOutletStatus(service: SupabaseClient, tenantId: string,
     .select(COLUMNS)
     .single();
   if (error || !data) return { ok: false, error: friendly(error ?? {}) };
-  return { ok: true, value: toRow(data as Record<string, unknown>) };
+  const saved = toRow(data as Record<string, unknown>);
+  await syncFbOutlet(service, tenantId, saved);
+  return { ok: true, value: saved };
 }
 
 /** Number of logins (any status) that hold this outlet as their department. */
@@ -214,7 +220,13 @@ export async function deleteOutletIfUnused(service: SupabaseClient, tenantId: st
   if (await outletHasProducts(service, tenantId, outletId)) {
     return { ok: false, status: 409, error: "This point of sale has products. Pause it instead; its records stay." };
   }
+  const fbOutletId = (await readOutlets(service, tenantId)).find((o) => o.id === outletId)?.fbOutletId ?? null;
+  if (fbOutletId && (await fbOutletHasOrders(service, tenantId, fbOutletId))) {
+    return { ok: false, status: 409, error: "This point of sale has orders. Pause it instead; its records stay." };
+  }
   const { error } = await service.schema("hotel").from("outlets").delete().eq("tenant_id", tenantId).eq("id", outletId);
   if (error) return { ok: false, error: friendly(error) };
+  // Its F&B outlet (menu and tables, no orders) goes with it.
+  if (fbOutletId) await deleteFbOutlet(service, tenantId, fbOutletId);
   return { ok: true, value: null };
 }

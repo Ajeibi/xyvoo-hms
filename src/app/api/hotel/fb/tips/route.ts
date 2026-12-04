@@ -26,23 +26,27 @@ const PayoutSchema = z.object({
 /** Tips owed and recent tips. Staff see only their own tips; managers see everyone's. */
 export async function GET(req: Request) {
   const slug = new URL(req.url).searchParams.get("slug") ?? "";
-  const auth = await requireFbApi(slug);
+  const auth = await requireFbApi(slug, { outletAware: true });
   if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
   const denied = fbForbidden(auth.capabilities, "canTakePayment");
   if (denied) return NextResponse.json({ error: denied.error }, { status: denied.status });
+  // The tip pool is the hotel's, across outlets: a point-of-sale login sees only its own tips.
+  const scoped = auth.outletScope !== null;
 
   // Just the names, for the "Tip for" picker when taking a payment.
   if (new URL(req.url).searchParams.get("list") === "staff") {
-    return NextResponse.json({ staff: await loadTipStaff(auth.service, auth.tenant.id) });
+    const staff = await loadTipStaff(auth.service, auth.tenant.id);
+    return NextResponse.json({ staff: scoped ? staff.filter((s) => s.userId === auth.user.id) : staff });
   }
 
   const model = await loadTipsModel(auth.service, auth.tenant.id);
-  if (auth.capabilities.canConfigure) return NextResponse.json({ ...model, canPayOut: true, userId: auth.user.id });
+  if (auth.capabilities.canConfigure && !scoped) return NextResponse.json({ ...model, canPayOut: true, userId: auth.user.id });
   const mine = (id: string | null) => id === auth.user.id;
+  const pool = (id: string | null) => id === null && !scoped;
   return NextResponse.json({
     staff: model.staff.filter((s) => mine(s.userId)),
-    balances: model.balances.filter((b) => mine(b.staffId) || b.staffId === null),
-    recentTips: model.recentTips.filter((t) => mine(t.staffId) || t.staffId === null),
+    balances: model.balances.filter((b) => mine(b.staffId) || pool(b.staffId)),
+    recentTips: model.recentTips.filter((t) => mine(t.staffId) || pool(t.staffId)),
     recentPayouts: model.recentPayouts.filter((p) => mine(p.staffId)),
     canPayOut: false,
     userId: auth.user.id,

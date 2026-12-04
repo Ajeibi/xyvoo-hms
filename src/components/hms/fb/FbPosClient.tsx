@@ -90,11 +90,14 @@ export function FbPosClient({
   tenantId,
   currency,
   initial,
+  pointOfSale,
 }: {
   slug: string;
   tenantId: string;
   currency: string;
   initial: { config: FbConfigPayload };
+  /** Opened from a Bar / food point of sale: its name heads the page and its own Menu page sets the menu up. */
+  pointOfSale?: { name: string; menuUrl: string };
 }) {
   const [config, setConfig] = useState<FbConfig>({
     outlets: initial.config.outlets,
@@ -115,7 +118,7 @@ export function FbPosClient({
   const [draft, setDraft] = useState(emptyDraft);
   const [sending, setSending] = useState(false);
 
-  const settingsMenuUrl = `/hms/${slug}/restaurant-bar/settings#menu-setup`;
+  const settingsMenuUrl = pointOfSale?.menuUrl ?? `/hms/${slug}/restaurant-bar/settings#menu-setup`;
 
   const loadConfig = useCallback(async () => {
     // Offline: keep the menu already on screen.
@@ -462,7 +465,7 @@ export function FbPosClient({
   return (
     <div className="w-full space-y-4 px-4 py-6 sm:px-6">
       <HmsPageHeader
-        eyebrow="Restaurant & bar"
+        eyebrow={pointOfSale?.name ?? "Restaurant & bar"}
         meaning="food"
         title="POS"
         description="Tap items to build the ticket, then send it to the kitchen."

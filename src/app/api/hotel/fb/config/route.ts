@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { loadFbConfig } from "@/lib/hms/fb-menu";
+import { limitFbConfig } from "@/lib/hms/fb-outlet-scope";
 import { fbForbidden, requireFbApi } from "../_lib";
 
 const QuerySchema = z.object({
@@ -15,7 +16,7 @@ export async function GET(req: Request) {
       slug: url.searchParams.get("slug"),
       seed: url.searchParams.get("seed") ?? undefined,
     });
-    const auth = await requireFbApi(query.slug);
+    const auth = await requireFbApi(query.slug, { outletAware: true });
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const denied = fbForbidden(auth.capabilities, "canUsePos");
@@ -24,9 +25,11 @@ export async function GET(req: Request) {
     }
 
     const config = await loadFbConfig(auth.service, auth.tenant.id, {
-      seedDefaults: query.seed !== "0",
+      // A point-of-sale login never seeds the hotel's default menu.
+      seedDefaults: query.seed !== "0" && !auth.outletScope,
     });
-    return NextResponse.json({ ...config, capabilities: auth.capabilities });
+    const visible = auth.outletScope ? limitFbConfig(config, auth.outletScope.ids) : config;
+    return NextResponse.json({ ...visible, capabilities: auth.capabilities });
   } catch (e) {
     if (e instanceof z.ZodError) {
       return NextResponse.json({ error: e.issues[0]?.message }, { status: 400 });

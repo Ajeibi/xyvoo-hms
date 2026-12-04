@@ -11,6 +11,7 @@ import {
   postCashUpJournal,
 } from "@/lib/hms/fb-cashup";
 import { loadTipStaff } from "@/lib/hms/fb-tips";
+import { checkFbCashSession, checkFbOutlet, inFbScope } from "@/lib/hms/fb-outlet-scope";
 import { verifyManagerPin } from "@/lib/hms/folio";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
 import { fbForbidden, requireFbApi } from "../_lib";
@@ -40,15 +41,16 @@ const BodySchema = z.discriminatedUnion("action", [
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const slug = url.searchParams.get("slug") ?? "";
-  const auth = await requireFbApi(slug);
+  const auth = await requireFbApi(slug, { outletAware: true });
   if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
   const denied = fbForbidden(auth.capabilities, "canTakePayment");
   if (denied) return NextResponse.json({ error: denied.error }, { status: denied.status });
+  const scope = auth.outletScope;
 
   const id = url.searchParams.get("id");
   if (id && url.searchParams.get("report") === "1") {
     const session = await loadCashSession(auth.service, auth.tenant.id, id);
-    if (!session) return NextResponse.json({ error: "Cash-up not found." }, { status: 404 });
+    if (!session || !inFbScope(scope, session.outletId)) return NextResponse.json({ error: "Cash-up not found." }, { status: 404 });
     if (session.status === "open" && !auth.capabilities.canConfigure) {
       return NextResponse.json({ error: "The shift report is ready once the till is closed." }, { status: 403 });
     }
@@ -56,10 +58,13 @@ export async function GET(req: Request) {
   }
 
   const isManager = auth.capabilities.canConfigure;
-  const [sessions, staff] = await Promise.all([
-    loadCashSessions(auth.service, auth.tenant.id),
+  const [allSessions, allStaff] = await Promise.all([
+    loadCashSessions(auth.service, auth.tenant.id, scope ? 300 : undefined),
     loadTipStaff(auth.service, auth.tenant.id),
   ]);
+  // A point-of-sale login sees only its own outlet's tills, and only itself in the staff list.
+  const sessions = scope ? allSessions.filter((s) => inFbScope(scope, s.outletId)).slice(0, 30) : allSessions;
+  const staff = scope ? allStaff.filter((s) => s.userId === auth.user.id) : allStaff;
   const expected: Record<string, number> = {};
   if (isManager) {
     for (const s of sessions.filter((x) => x.status === "open")) {
@@ -72,10 +77,15 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const body = BodySchema.parse(await req.json());
-    const auth = await requireFbApi(body.slug);
+    const auth = await requireFbApi(body.slug, { outletAware: true });
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
     const denied = fbForbidden(auth.capabilities, body.action === "post" ? "canConfigure" : "canTakePayment");
     if (denied) return NextResponse.json({ error: denied.error }, { status: denied.status });
+    const outside =
+      body.action === "open"
+        ? checkFbOutlet(auth.outletScope, body.outletId)
+        : await checkFbCashSession(auth.service, auth.tenant.id, auth.outletScope, body.id);
+    if (outside) return NextResponse.json({ error: outside.error }, { status: outside.status });
 
     if (body.action === "open") {
       const result = await openCashSession(auth.service, {

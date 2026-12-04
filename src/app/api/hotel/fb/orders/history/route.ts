@@ -26,7 +26,7 @@ export async function GET(req: Request) {
       slug: url.searchParams.get("slug"),
       range: url.searchParams.get("range") ?? undefined,
     });
-    const auth = await requireFbApi(query.slug);
+    const auth = await requireFbApi(query.slug, { outletAware: true });
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const canView =
@@ -39,7 +39,7 @@ export async function GET(req: Request) {
 
     const range = query.range ?? "all";
     const [orders, fbSettings] = await Promise.all([
-      loadFbOrderHistory(auth.service, auth.tenant.id, range),
+      loadFbOrderHistory(auth.service, auth.tenant.id, range, auth.outletScope?.ids),
       getTenantFbSettings(auth.service, auth.tenant.id),
     ]);
     return NextResponse.json({

@@ -191,10 +191,13 @@ export default function HotelMenuSetup({
   slug,
   currency,
   initial,
+  singleOutlet = false,
 }: {
   slug: string;
   currency: string;
   initial: FbConfigPayload;
+  /** A Bar / food point of sale's own menu: categories and items only; no sections, stations or tables (outlets Phase 9). */
+  singleOutlet?: boolean;
 }) {
   const [outlets, setOutlets] = useState<FbOutletRow[]>(initial.outlets);
   const [stations, setStations] = useState<FbStationRow[]>(initial.stations);
@@ -821,6 +824,8 @@ export default function HotelMenuSetup({
         </Link>
       </div>
 
+      {singleOutlet ? null : (
+      <>
       <div className="mt-6 space-y-3">
         <div className="flex flex-wrap items-center gap-1.5">
           <h3 className="font-heading text-base font-semibold text-slate-900">Menu sections</h3>
@@ -1024,7 +1029,10 @@ export default function HotelMenuSetup({
         )}
       </div>
 
-      {isRestaurantOutlet ? (
+      </>
+      )}
+
+      {isRestaurantOutlet && !singleOutlet ? (
         <div id="restaurant-tables" className="mt-8 scroll-mt-24 space-y-3">
           <div className="flex flex-wrap items-center gap-1.5">
             <h3 className="font-heading text-base font-semibold text-slate-900">Restaurant tables</h3>

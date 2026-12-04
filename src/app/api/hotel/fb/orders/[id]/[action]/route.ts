@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { chargeFbOrderToRoom, settleFbOrderAtOutlet } from "@/lib/hms/fb-orders";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
+import { checkFbOrder } from "@/lib/hms/fb-outlet-scope";
 import { fbForbidden, requireFbApi } from "../../../_lib";
 
 const FolioSchema = z.object({
@@ -36,8 +37,11 @@ export async function POST(
         ? PaymentSchema.parse(await req.json())
         : FolioSchema.parse(await req.json());
 
-    const auth = await requireFbApi(body.slug);
+    const auth = await requireFbApi(body.slug, { outletAware: true });
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
+    // A point-of-sale login takes payment only on its own outlet's bills.
+    const outside = await checkFbOrder(auth.service, auth.tenant.id, auth.outletScope, id);
+    if (outside) return NextResponse.json({ error: outside.error }, { status: outside.status });
 
     if (action === "folio-charge") {
       const denied = fbForbidden(auth.capabilities, "canPostFolio");

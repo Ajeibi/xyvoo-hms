@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { acknowledgeFbOrdersReady } from "@/lib/hms/fb-orders";
+import { checkFbOrder } from "@/lib/hms/fb-outlet-scope";
 import { fbForbidden, requireFbApi } from "../../_lib";
 
 const BodySchema = z.object({
@@ -11,16 +12,23 @@ const BodySchema = z.object({
 export async function POST(req: Request) {
   try {
     const body = BodySchema.parse(await req.json());
-    const auth = await requireFbApi(body.slug);
+    const auth = await requireFbApi(body.slug, { outletAware: true });
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const denied = fbForbidden(auth.capabilities, "canUsePos");
     if (denied) return NextResponse.json({ error: denied.error }, { status: denied.status });
 
+    // A point-of-sale login acknowledges only its own outlet's orders; others are left as they are.
+    const orderIds: string[] = [];
+    for (const orderId of body.orderIds) {
+      if (!(await checkFbOrder(auth.service, auth.tenant.id, auth.outletScope, orderId))) orderIds.push(orderId);
+    }
+    if (orderIds.length === 0) return NextResponse.json({ ok: true });
+
     const result = await acknowledgeFbOrdersReady(
       auth.service,
       auth.tenant.id,
-      body.orderIds,
+      orderIds,
     );
     if (result.error) return NextResponse.json({ error: result.error }, { status: 400 });
 

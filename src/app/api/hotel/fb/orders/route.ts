@@ -9,7 +9,9 @@ import {
   type ResolvedOrderLine,
   resolveOrderLine,
   sendOrderToKitchen,
+  updateOrderItemKitchenStatus,
 } from "@/lib/hms/fb-orders";
+import { checkFbMenuItems, checkFbOrder, checkFbOutlet, checkFbTable, inFbScope, readyPointOfSaleItems } from "@/lib/hms/fb-outlet-scope";
 import { FB_COURSE_MAX } from "@/lib/hms/fb-course-rules";
 import { FB_ITEM_NOTE_MAX } from "@/lib/hms/fb-modifier-rules";
 import type { FbOrderStatus } from "@/lib/hms/fb-types";
@@ -23,6 +25,8 @@ const QuerySchema = z.object({
   slug: z.string().min(1),
   status: z.string().optional(),
   reservationId: z.string().uuid().optional(),
+  /** One F&B outlet only (a point of sale's own Open orders page). */
+  outletId: z.string().uuid().optional(),
 });
 
 const CreateSchema = z.object({
@@ -73,8 +77,9 @@ export async function GET(req: Request) {
       slug: url.searchParams.get("slug"),
       status: url.searchParams.get("status") ?? undefined,
       reservationId: url.searchParams.get("reservationId") ?? undefined,
+      outletId: url.searchParams.get("outletId") ?? undefined,
     });
-    const auth = await requireFbApi(query.slug);
+    const auth = await requireFbApi(query.slug, { outletAware: true });
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const statusList = query.status
@@ -84,6 +89,12 @@ export async function GET(req: Request) {
     const orders = await loadOrders(auth.service, auth.tenant.id, {
       status: statusList,
       reservationId: query.reservationId,
+      // Never wider than the login's own outlets.
+      outletIds: query.outletId
+        ? inFbScope(auth.outletScope, query.outletId)
+          ? [query.outletId]
+          : []
+        : auth.outletScope?.ids,
     });
     const fbSettings = await getTenantFbSettings(auth.service, auth.tenant.id);
     return NextResponse.json({
@@ -102,15 +113,31 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const body = CreateSchema.parse(await req.json());
-    const auth = await requireFbApi(body.slug);
+    const auth = await requireFbApi(body.slug, { outletAware: true });
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const denied = fbForbidden(auth.capabilities, "canUsePos");
     if (denied) return NextResponse.json({ error: denied.error }, { status: denied.status });
 
+    // A point-of-sale login sells only from its own F&B outlet, at its own tables, from its own menu.
+    const scope = auth.outletScope;
+    const outside =
+      checkFbOutlet(scope, body.outletId) ??
+      (body.tableId ? await checkFbTable(auth.service, auth.tenant.id, scope, body.tableId) : null) ??
+      (await checkFbMenuItems(
+        auth.service,
+        auth.tenant.id,
+        scope,
+        [...(body.items ?? []).map((l) => l.menuItemId), ...(body.menuItemId ? [body.menuItemId] : [])],
+      ));
+    if (outside) return NextResponse.json({ error: outside.error }, { status: outside.status });
+
     // Sent before (the answer was lost on the way back): return that order, never a second one.
     if (body.clientRef) {
       const existingId = await findOrderByClientRef(auth.service, auth.tenant.id, body.clientRef);
+      if (existingId && (await checkFbOrder(auth.service, auth.tenant.id, scope, existingId, false))) {
+        return NextResponse.json({ error: "That ticket reference is already in use." }, { status: 409 });
+      }
       if (existingId) {
         const existing = await loadOrderById(auth.service, auth.tenant.id, existingId);
         return NextResponse.json({ ok: true, duplicate: true, order: existing });
@@ -180,6 +207,10 @@ export async function POST(req: Request) {
       const sent = await sendOrderToKitchen(auth.service, auth.tenant.id, order.id, body.fireMode);
       if (sent.error) return NextResponse.json({ error: sent.error }, { status: 400 });
       order = sent.order ?? order;
+      // A pool bar makes it on the spot: no kitchen screen, so it is ready at once.
+      await readyPointOfSaleItems(auth.service, auth.tenant.id, order.id, (itemId) =>
+        updateOrderItemKitchenStatus(auth.service, auth.tenant.id, itemId, "ready"),
+      );
     }
 
     if (takenOffline && orderedAt) {

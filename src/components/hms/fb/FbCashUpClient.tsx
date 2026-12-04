@@ -49,10 +49,13 @@ export function FbCashUpClient({
   slug,
   currency,
   outlets,
+  eyebrow = "Restaurant & bar",
 }: {
   slug: string;
   currency: string;
   outlets: { id: string; name: string }[];
+  /** A Bar / food point of sale passes its own name. */
+  eyebrow?: string;
 }) {
   const [data, setData] = useState<CashUpData | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -201,7 +204,7 @@ export function FbCashUpClient({
   return (
     <div className="w-full space-y-4 px-4 py-6 sm:px-6">
       <HmsPageHeader
-        eyebrow="Restaurant & bar"
+        eyebrow={eyebrow}
         meaning="food"
         title="Cash-up"
         description="Open each till with a float. At the end of the shift, count the cash and close it: the difference, tips and shift report are worked out for you, and tips and any cash over or short are booked to the accounts."
