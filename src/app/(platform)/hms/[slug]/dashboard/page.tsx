@@ -36,6 +36,9 @@ import {
 import { getDashboardSetupSummary } from "@/lib/hms/setup";
 import { getDashboardTourStatus } from "@/lib/hms/tour";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { OutletsTodayCard } from "@/components/hms/outlets/OutletsTodayCard";
+import { postingDate } from "@/lib/hms/business-date";
+import { loadOutletsDay } from "@/lib/hms/outlet-reports";
 
 export const metadata: Metadata = {
   title: "Dashboard",
@@ -61,6 +64,15 @@ export default async function HMSDashboardPage({ params }: { params: Promise<{ s
       ? `/hms/${slug}/kitchen/settings`
       : null;
   // Until the hotel's website is published, owners and admins get a pointer to set it up (hidden if the site tables aren't there yet).
+  // Points of sale (outlets plan, Phase 10): today's sales at each, for owners and admins.
+  const outletsToday =
+    tenant && setupSummary.isOwnerOrAdmin
+      ? await (async () => {
+          const service = createServerSupabaseClient();
+          const date = await postingDate(service, tenant.id);
+          return { date, rows: await loadOutletsDay(service, tenant.id, date) };
+        })().catch(() => null)
+      : null;
   const showWebsiteCard =
     tenant && setupSummary.isOwnerOrAdmin ? await getHotelSite(tenant.id).then((site) => !site?.published, () => false) : false;
   await maybeLogHotelDashboardDebug({
@@ -139,6 +151,7 @@ export default async function HMSDashboardPage({ params }: { params: Promise<{ s
 
         <div className="mt-6 space-y-4">
           {showWebsiteCard ? <HMSWebsiteCard slug={slug} /> : null}
+          {outletsToday?.rows.length ? <OutletsTodayCard slug={slug} date={outletsToday.date} rows={outletsToday.rows} currency={pricingSetup.currency} /> : null}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-5 py-4 shadow-sm">
             <p className="text-sm text-slate-600">
               These figures match the reports. For a day, the month or the year against last year and budget, open the manager&apos;s report.

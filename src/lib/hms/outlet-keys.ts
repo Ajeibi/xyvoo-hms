@@ -94,8 +94,8 @@ export const OUTLET_PAGES: { section: string; label: string; templates: OutletTe
   { section: "reorder", label: "Reorder", templates: ["retail", "service"], phase: 7, built: true },
   { section: "shifts", label: "Shifts", templates: ["retail", "service"], phase: 4, built: true },
   { section: "books", label: "Books", templates: ["retail", "service"], phase: 5, built: true },
-  { section: "reports", label: "Reports", templates: ["retail", "service", "fnb"], phase: 10 },
-  { section: "log", label: "Daily log", templates: ["retail", "service", "fnb"], phase: 10 },
+  { section: "reports", label: "Reports", templates: ["retail", "service", "fnb"], phase: 10, built: true },
+  { section: "log", label: "Daily log", templates: ["retail", "service", "fnb"], phase: 10, built: true },
 ];
 
 export const isOutletPageSection = (value: string) => OUTLET_PAGES.some((p) => p.section === value);

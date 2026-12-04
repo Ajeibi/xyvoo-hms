@@ -7,6 +7,8 @@ import { getDepartmentPnl } from "@/lib/hms/department-pnl";
 import { normalizePricingSetup } from "@/lib/hms/room-pricing";
 import { AccountsDepartmentPnlClient } from "@/components/hms/accounts/AccountsDepartmentPnlClient";
 import { HmsPage, HmsPageHeader } from "@/components/hms/hms-ui";
+import { OutletHotelBalancesCard } from "@/components/hms/outlets/OutletHotelBalancesCard";
+import { loadHotelBalances } from "@/lib/hms/outlet-reports";
 
 export default async function AccountsDepartmentPnlPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
@@ -36,7 +38,12 @@ export default async function AccountsDepartmentPnlPage({ params }: { params: Pr
   const now = new Date();
   const dateFrom = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
   const dateTo = now.toISOString().slice(0, 10);
-  const result = await getDepartmentPnl(createServerSupabaseClient(), tenant.id, { dateFrom, dateTo });
+  const service = createServerSupabaseClient();
+  const [result, balances] = await Promise.all([
+    getDepartmentPnl(service, tenant.id, { dateFrom, dateTo }),
+    loadHotelBalances(service, tenant.id).catch(() => null),
+  ]);
+  const currency = normalizePricingSetup(tenant.pricing_setup).currency;
 
   return (
     <HMSLayout slug={slug} requiredSection="accounts-department-pnl">
@@ -45,9 +52,11 @@ export default async function AccountsDepartmentPnlPage({ params }: { params: Pr
         initialResult={result}
         initialDateFrom={dateFrom}
         initialDateTo={dateTo}
-        currency={normalizePricingSetup(tenant.pricing_setup).currency}
+        currency={currency}
         canAccessAllDepartments={access.canAccessAllDepartments}
-      />
+      >
+        {balances?.length ? <OutletHotelBalancesCard slug={slug} rows={balances} currency={currency} canOpen={access.canAccessAllDepartments} /> : null}
+      </AccountsDepartmentPnlClient>
     </HMSLayout>
   );
 }

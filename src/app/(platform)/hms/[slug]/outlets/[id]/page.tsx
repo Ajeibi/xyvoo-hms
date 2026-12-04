@@ -1,14 +1,16 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { AlertTriangle, Ban, Banknote, ClipboardCheck, Clock, Package, PackagePlus, Receipt, Scale, ShoppingCart, Store, Wallet } from "lucide-react";
+import { AlertTriangle, Ban, Banknote, ChartNoAxesColumn, ClipboardCheck, Clock, NotebookPen, Package, PackagePlus, Receipt, Scale, ShoppingCart, Store, Wallet } from "lucide-react";
 import HMSLayout from "@/components/hms/HMSLayout";
 import { HmsStatTile } from "@/components/hms/dashboard-tiles";
 import { HmsCard, HmsEmptyState, HmsPage, HmsPageHeader, HmsPill, HmsStatStrip, HmsWarning, hmsButton } from "@/components/hms/hms-ui";
 import { OutletSubNav } from "@/components/hms/outlets/OutletSubNav";
 import { getHmsAccessContext } from "@/lib/hms/access";
 import { getHotelTenantBySlug } from "@/lib/hms/data";
-import { outletForPage } from "@/lib/hms/outlet-access";
+import { canManageOutlet, outletForPage } from "@/lib/hms/outlet-access";
+import { postingDate } from "@/lib/hms/business-date";
+import { loadOutletsDay } from "@/lib/hms/outlet-reports";
 import { linkFbOutlet } from "@/lib/hms/outlet-fb-link";
 import { outletHomePath, templateLabel } from "@/lib/hms/outlet-keys";
 import { loadStock, stockAvailable } from "@/lib/hms/outlet-stock";
@@ -38,6 +40,20 @@ export default async function OutletHomePage({ params }: { params: Promise<{ slu
   const pausedWarning = paused ? (
     <HmsWarning title="Paused">Nothing can be sold or bought here until an owner or admin switches it back on. Its records are kept.</HmsWarning>
   ) : null;
+  const reportLinks = (
+    <>
+      {canManageOutlet(access) ? (
+        <Link href={`${base}/reports`} className={hmsButton.secondary}>
+          <ChartNoAxesColumn className="h-4 w-4" aria-hidden />
+          Reports
+        </Link>
+      ) : null}
+      <Link href={`${base}/log`} className={hmsButton.secondary}>
+        <NotebookPen className="h-4 w-4" aria-hidden />
+        Daily log
+      </Link>
+    </>
+  );
   const settingsLink = access.isOwnerOrAdmin ? (
     <Link href={`/hms/${slug}/settings/outlets`} className={hmsButton.secondary}>
       Settings
@@ -46,7 +62,11 @@ export default async function OutletHomePage({ params }: { params: Promise<{ slu
 
   if (outlet.template === "fnb") {
     // Its own F&B outlet (made now for a point of sale created before Phase 9): its POS, orders, menu and cash-up.
-    await linkFbOutlet(createServerSupabaseClient(), tenant.id, outlet);
+    const fbService = createServerSupabaseClient();
+    const linked = await linkFbOutlet(fbService, tenant.id, outlet);
+    const fbMoney = (n: number) => formatMoney(n, normalizePricingSetup(tenant.pricing_setup).currency);
+    const fbDate = await postingDate(fbService, tenant.id);
+    const [fbToday] = await loadOutletsDay(fbService, tenant.id, fbDate, [linked]).catch(() => []);
     return (
       <HMSLayout slug={slug} requiredSection="outlet">
         <HmsPage wide>
@@ -67,12 +87,26 @@ export default async function OutletHomePage({ params }: { params: Promise<{ slu
                   <Receipt className="h-4 w-4" aria-hidden />
                   Open orders
                 </Link>
+                {reportLinks}
                 {settingsLink}
               </>
             }
           />
           <OutletSubNav slug={slug} outletId={outlet.id} template={outlet.template} show={access.canAccessAllDepartments} />
           {pausedWarning}
+          {fbToday ? (
+            <HmsStatStrip label={`${outlet.name} today`} columns={3}>
+              <HmsStatTile icon={Receipt} label="Sales today" value={fbMoney(fbToday.total)} hint={`${fbToday.sales} bill${fbToday.sales === 1 ? "" : "s"} closed`} meaning="money" href={`${base}/reports`} />
+              <HmsStatTile icon={Clock} label="Till" value={fbToday.shiftOpen ? "Open" : "Closed"} meaning="team" href={`${base}/cash-up`} />
+              <HmsStatTile
+                icon={Banknote}
+                label="Cash today"
+                value={fbMoney(fbToday.byMethod.cash ?? 0)}
+                hint={`POS ${fbMoney(fbToday.byMethod.pos ?? 0)} · room ${fbMoney(fbToday.byMethod.room ?? 0)}`}
+                meaning="money"
+              />
+            </HmsStatStrip>
+          ) : null}
         </HmsPage>
       </HMSLayout>
     );
@@ -121,6 +155,7 @@ export default async function OutletHomePage({ params }: { params: Promise<{ slu
                 <ClipboardCheck className="h-4 w-4" aria-hidden />
                 Count stock
               </Link>
+              {reportLinks}
               {settingsLink}
             </>
           }

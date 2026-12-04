@@ -30,6 +30,7 @@ export function AccountsDepartmentPnlClient({
   initialDateTo,
   currency,
   canAccessAllDepartments,
+  children,
 }: {
   slug: string;
   initialResult: DepartmentPnl;
@@ -37,6 +38,8 @@ export function AccountsDepartmentPnlClient({
   initialDateTo: string;
   currency: string;
   canAccessAllDepartments: boolean;
+  /** Shown under the report (the points of sale's hotel balances). */
+  children?: React.ReactNode;
 }) {
   const [result, setResult] = useState(initialResult);
   const [dateFrom, setDateFrom] = useState(initialDateFrom);
@@ -129,6 +132,7 @@ export function AccountsDepartmentPnlClient({
         <span>Net income, all departments</span>
         <span className={cn("tabular-nums", result.netIncome < 0 ? "text-red-700" : "text-emerald-700")}>{fmt(result.netIncome)}</span>
       </div>
+      {children}
     </HmsPage>
   );
 }

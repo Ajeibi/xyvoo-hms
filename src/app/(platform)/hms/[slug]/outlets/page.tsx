@@ -8,6 +8,11 @@ import { getHmsAccessContext } from "@/lib/hms/access";
 import { getHotelTenantBySlug } from "@/lib/hms/data";
 import { loadOutlets } from "@/lib/hms/outlets";
 import { outletHomePath, templateLabel } from "@/lib/hms/outlet-keys";
+import { OutletsTodayCard } from "@/components/hms/outlets/OutletsTodayCard";
+import { postingDate } from "@/lib/hms/business-date";
+import { loadOutletsDay } from "@/lib/hms/outlet-reports";
+import { normalizePricingSetup } from "@/lib/hms/room-pricing";
+import { createServerSupabaseClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "Points of sale" };
 
@@ -21,6 +26,9 @@ export default async function OutletsPage({ params }: { params: Promise<{ slug: 
   }
   const tenant = await getHotelTenantBySlug(slug);
   const outlets = tenant ? await loadOutlets(tenant.id) : [];
+  const service = createServerSupabaseClient();
+  const date = tenant && outlets.length ? await postingDate(service, tenant.id) : "";
+  const today = tenant && outlets.length ? await loadOutletsDay(service, tenant.id, date, outlets).catch(() => []) : [];
 
   return (
     <HMSLayout slug={slug} requiredSection="outlets">
@@ -48,6 +56,8 @@ export default async function OutletsPage({ params }: { params: Promise<{ slug: 
             }
           />
         ) : (
+          <div className="space-y-6">
+          {tenant ? <OutletsTodayCard slug={slug} date={date} rows={today} currency={normalizePricingSetup(tenant.pricing_setup).currency} linkAll={false} /> : null}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             {outlets.map((o) => (
               <HmsCard key={o.id} title={o.name} icon={Store} meaning="stock">
@@ -60,6 +70,7 @@ export default async function OutletsPage({ params }: { params: Promise<{ slug: 
                 </Link>
               </HmsCard>
             ))}
+          </div>
           </div>
         )}
       </HmsPage>

@@ -76,6 +76,18 @@ export function NightAuditReportView({ report, onClose }: { report: AuditReport;
           <Row label="In-house guests owe" value={money(r.guestLedgerOutstanding)} />
           <Row label="Deposits held for future stays" value={money(r.depositsHeld)} />
         </Block>
+        {r.outlets?.length ? (
+          <Block title="Points of sale (their own tills)">
+            {r.outlets.map((o) => (
+              <Row
+                key={o.name}
+                label={`${o.name}: ${o.sales} sale${o.sales === 1 ? "" : "s"}${o.books === "separate" ? " · separate books, not hotel revenue" : ""}`}
+                value={money(o.total)}
+              />
+            ))}
+            <Row label="All points of sale" value={money(r.outlets.reduce((t, o) => t + o.total, 0))} strong />
+          </Block>
+        ) : null}
       </div>
 
       <div className="mt-6 grid grid-cols-1 gap-6 md:grid-cols-2">

@@ -38,6 +38,11 @@ export type AuditReport = {
   exceptions: { title: string; count: number; severity: string }[];
   overrideReason: string | null;
   automatic: boolean;
+  /**
+   * Each point of sale's own till on the day (outlets plan, Phase 10). Shop / service sales on hotel books are booked
+   * to Other revenue; separate-books outlets are not hotel revenue. Older saved reports don't have it.
+   */
+  outlets?: { name: string; template: string; books: "hotel" | "separate"; sales: number; total: number; byMethod: Record<string, number> }[];
 };
 
 const round = (n: number) => Math.round(n * 100) / 100;
@@ -70,7 +75,7 @@ export async function buildAuditReport(
   const res = () => service.schema("hotel").from("reservations");
   const count = (q: PromiseLike<{ count: number | null }>) => q.then((r) => r.count ?? 0);
 
-  const [totalRooms, sold, arrivals, departures, inHouse, inHouseStays, deposits] = await Promise.all([
+  const [totalRooms, sold, arrivals, departures, inHouse, inHouseStays, deposits, outletDay] = await Promise.all([
     count(service.schema("hotel").from("room_units").select("id", { count: "exact", head: true }).eq("tenant_id", tenantId)),
     // A room is sold for the night when a stay that checked in covers it: arrived by the end of the day, leaves after it starts.
     count(res().select("id", { count: "exact", head: true }).eq("tenant_id", tenantId).in("status", ["checked_in", "checked_out"]).lt("arrival_at", nextDay).gte("departure_at", nextDay)),
@@ -79,6 +84,9 @@ export async function buildAuditReport(
     count(res().select("id", { count: "exact", head: true }).eq("tenant_id", tenantId).eq("status", "checked_in")),
     res().select("id").eq("tenant_id", tenantId).eq("status", "checked_in").limit(500),
     service.schema("hotel").from("reservation_deposits").select("amount").eq("tenant_id", tenantId).eq("status", "held"),
+    // Never let the points of sale stop the audit report.
+    // Loaded lazily: the outlet code pulls in server-only helpers the audit's tests don't need.
+    import("@/lib/hms/outlet-reports").then((m) => m.loadOutletsDay(service, tenantId, auditDate)).catch(() => []),
   ]);
 
   let outstanding = 0;
@@ -113,6 +121,7 @@ export async function buildAuditReport(
     exceptions: params.checks.filter((c) => c.severity === "warning" || c.severity === "blocker").map((c) => ({ title: c.title, count: c.count, severity: c.severity })),
     overrideReason: params.overrideReason,
     automatic: params.automatic,
+    outlets: outletDay.map((o) => ({ name: o.name, template: o.template, books: o.books, sales: o.sales, total: o.total, byMethod: o.byMethod })),
   };
 }
 
@@ -167,6 +176,7 @@ export async function emailAuditReport(service: SupabaseClient, params: { tenant
               { label: "In-house guests owe", value: money(r.guestLedgerOutstanding) },
               { label: "Deposits held", value: money(r.depositsHeld) },
               { label: "No-shows", value: String(r.noShows.length) },
+              ...(r.outlets ?? []).map((o) => ({ label: `${o.name}${o.books === "separate" ? " (separate books)" : ""}`, value: `${money(o.total)} from ${o.sales} sale${o.sales === 1 ? "" : "s"}` })),
               ...(r.exceptions.length ? [{ label: "Left open", value: r.exceptions.map((e) => `${e.title} (${e.count})`).join(", ") }] : []),
               ...(r.overrideReason ? [{ label: "Reason given to go ahead", value: r.overrideReason }] : []),
             ]),
