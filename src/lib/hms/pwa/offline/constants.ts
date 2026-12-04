@@ -20,8 +20,8 @@ export const DEFAULT_SNAPSHOT_TTL_MS = 24 * 3_600_000;
 export const RETRY_BASE_MS = 5_000;
 export const RETRY_MAX_MS = 5 * 60_000;
 
-/** Apps (departments) that never keep a snapshot on the device: money and people records. */
-export const NO_SNAPSHOT_APPS: readonly string[] = ["accounts", "hr", "purchasing", "cashier"];
+/** Apps (departments) that never keep a snapshot on the device: money and people records, and a point of sale's till and stock. */
+export const NO_SNAPSHOT_APPS: readonly string[] = ["accounts", "hr", "purchasing", "cashier", "outlet"];
 
 /** Actions older than this are refused by default (hours). Each action type can set its own. */
 export const DEFAULT_MAX_ACTION_AGE_HOURS = 12;

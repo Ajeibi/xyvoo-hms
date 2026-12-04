@@ -1,7 +1,8 @@
 import { DEPARTMENT_ROLE_SCOPES } from "@/lib/hms/department-access";
+import { isOutletKey } from "@/lib/hms/outlet-keys";
 
 /**
- * The ten installable HMS department apps: the single source of truth for their
+ * The installable HMS department apps: the single source of truth for their
  * names, colours, icons, entry points and which logins belong to which app.
  * Manifests, the Apps page, the install page and the icon script all read this.
  */
@@ -16,6 +17,7 @@ export const HMS_APP_IDS = [
   "accounts",
   "cashier",
   "hr",
+  "outlet",
   "manager",
 ] as const;
 
@@ -41,7 +43,10 @@ export type HmsApp = {
   /** Splash screen colour: a pale tint of the theme colour. */
   backgroundColor: string;
   orientation: "portrait" | "any";
-  /** `department_role` values (see DEPARTMENT_ROLE_SCOPES) whose logins this app is for. */
+  /**
+   * `department_role` values (see DEPARTMENT_ROLE_SCOPES) whose logins this app is for. The Outlet app has none:
+   * points of sale are made by each hotel, so every `outlet:<id>` key maps to it (appForDepartmentRole).
+   */
   departmentRoles: readonly string[];
   /** True for the app admins and owners use: it is not tied to a department login. */
   adminApp?: boolean;
@@ -204,6 +209,22 @@ const DEFINITIONS: readonly AppDefinition[] = [
     categories: ["business", "productivity"],
   },
   {
+    // One app for every point of sale the hotel creates (outlets plan, Phase 11). The manifest is the same for
+    // everyone, so it opens on the Points of sale page, which sends an outlet login straight to its own outlet
+    // (admins and owners see the list). The till needs a connection: money is never taken offline.
+    id: "outlet",
+    name: "XYVOO OUTLET",
+    shortName: "Outlet",
+    description: "A point of sale the hotel runs: book shop, kiosk, cyber cafe or pool bar. Till, stock, reports and daily log.",
+    themeColor: "#4D7C0F",
+    backgroundColor: "#EEF4E6",
+    orientation: "any",
+    departmentRoles: [],
+    homePath: (slug) => `/hms/${slug}/outlets`,
+    shortcuts: [],
+    categories: ["business", "shopping"],
+  },
+  {
     id: "manager",
     name: "XYVOO MANAGER",
     shortName: "Manager",
@@ -237,9 +258,10 @@ export function isHmsAppId(id: string): id is HmsAppId {
   return BY_ID.has(id);
 }
 
-/** The app for a login's department role; admins and owners (no department role) get the Manager app. */
+/** The app for a login's department role; admins and owners (no department role) get the Manager app, points of sale the Outlet app. */
 export function appForDepartmentRole(departmentRole: string | null): HmsApp | null {
   if (!departmentRole) return BY_ID.get("manager") ?? null;
+  if (isOutletKey(departmentRole)) return BY_ID.get("outlet") ?? null;
   return HMS_APPS.find((a) => a.departmentRoles.includes(departmentRole)) ?? null;
 }
 

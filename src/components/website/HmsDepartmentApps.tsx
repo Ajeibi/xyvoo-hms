@@ -1,6 +1,6 @@
 import { HMS_APPS } from "@/lib/hms/pwa/apps";
 
-/** Marketing strip for the HMS solution page: the ten department apps. */
+/** Marketing strip for the HMS solution page: every department app. */
 export function HmsDepartmentApps() {
   return (
     <section aria-labelledby="dept-apps-title" className="border-b border-white/5 bg-[#00132b] py-20">

@@ -30,6 +30,7 @@ const GLYPHS: Record<HmsAppId, string> = {
   cashier: `<rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.6"/><path d="M6 9.5h.01M18 14.5h.01"/>`,
   hr: `<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/>`,
   manager: `<path d="M3 3h8v9H3zM13 3h8v5h-8zM13 12h8v9h-8zM3 16h8v5H3z"/>`,
+  outlet: `<path d="M3 9l1.5-5h15L21 9M3 9h18M3 9a3 3 0 0 0 6 0a3 3 0 0 0 6 0a3 3 0 0 0 6 0M5 12v9h14v-9M10 21v-5h4v5"/>`,
 };
 
 type Variant = { file: string; size: number; kind: "any" | "maskable" | "apple" | "mono" };
@@ -137,7 +138,11 @@ async function main() {
   const sheetPath = sheetArg > -1 ? process.argv[sheetArg + 1] : null;
   const rendered = new Map<HmsAppId, Buffer>();
 
+  // --only <id>: write just that app's files, leaving the others' (tracked) PNGs untouched.
+  const onlyArg = process.argv.indexOf("--only");
+  const only = onlyArg > -1 ? process.argv[onlyArg + 1] : null;
   for (const app of HMS_APPS) {
+    if (only && app.id !== only) continue;
     const dir = path.join(OUT, app.id);
     fs.mkdirSync(dir, { recursive: true });
     for (const v of VARIANTS) {

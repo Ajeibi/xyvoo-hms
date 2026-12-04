@@ -155,8 +155,7 @@ const GROUP_APP: Record<AlertGroup, string> = {
   money: "accounts",
   stock: "stores",
   purchasing: "purchasing",
-  // Until the XYVOO OUTLET app exists (outlets plan, Phase 11).
-  outlets: "manager",
+  outlets: "outlet",
   assigned: "manager",
   other: "manager",
 };
