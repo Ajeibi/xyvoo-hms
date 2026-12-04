@@ -20,7 +20,6 @@ export async function roomOrderBase(tenantId: string, slug: string, origin: stri
   return { base: `${origin.replace(/\/$/, "")}/order/${encodeURIComponent(slug)}`, onHotelSite: false };
 }
 
-export const roomCardUrl = (base: string, publicCode: string) => `${base}/r/${encodeURIComponent(publicCode)}`;
 export const myStayLinkUrl = (base: string, linkToken: string) => `${base}/stay/${encodeURIComponent(linkToken)}`;
 
 export type RoomForCards = { id: string; roomCode: string; floor: number | null; extension: string | null };

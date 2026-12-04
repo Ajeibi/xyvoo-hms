@@ -6,16 +6,22 @@ import { clientIp } from "@/lib/rate-limit";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 
 /**
- * POST /api/public/room-orders/session: a guest signs in to order from their room, by the room's QR
- * card + surname, the "My stay" link, or room + surname + PIN. Sets the httpOnly room session cookie.
- * Every failure gets the same neutral answer (openRoomSession rate-limits and locks the room).
- * DELETE signs out on this phone.
+ * POST /api/public/room-orders/session: a guest signs in to order from their room, from the hotel's
+ * QR card (room number + surname, plus the stay's PIN while the hotel asks for it) or by the
+ * "My stay" link. Sets the httpOnly room session cookie. Every failure gets the same neutral answer
+ * (openRoomSession rate-limits and locks the room). DELETE signs out on this phone.
  */
 
+// "pin" is what the room + surname + PIN form sent before the single hotel QR; it means the same.
+const RoomSignIn = z.object({
+  roomCode: z.string().min(1).max(20),
+  surname: z.string().min(1).max(80),
+  pin: z.string().regex(/^\d{4}$/).optional(),
+});
 const Body = z.discriminatedUnion("way", [
-  z.object({ way: z.literal("qr"), code: z.string().min(4).max(40), secret: z.string().max(100).optional(), surname: z.string().min(1).max(80) }),
+  RoomSignIn.extend({ way: z.literal("qr") }),
+  RoomSignIn.extend({ way: z.literal("pin") }),
   z.object({ way: z.literal("link"), token: z.string().min(20).max(100) }),
-  z.object({ way: z.literal("pin"), roomCode: z.string().min(1).max(20), surname: z.string().min(1).max(80), pin: z.string().regex(/^\d{4}$/) }),
 ]);
 
 const noStore = { "Cache-Control": "private, no-store" };
@@ -32,10 +38,7 @@ export async function POST(request: Request) {
     const result = await openRoomSession(db, {
       tenantId: hotel.ctx.tenant.id,
       ip: clientIp(request),
-      way: input.way,
-      ...(input.way === "qr" ? { publicCode: input.code, secret: input.secret, surname: input.surname } : {}),
-      ...(input.way === "link" ? { stayLinkToken: input.token } : {}),
-      ...(input.way === "pin" ? { roomCode: input.roomCode, surname: input.surname, pin: input.pin } : {}),
+      ...(input.way === "link" ? { way: "link", stayLinkToken: input.token } : { way: "qr", roomCode: input.roomCode, surname: input.surname, pin: input.pin }),
     });
     if (!result.ok) {
       const headers: Record<string, string> = { ...noStore };

@@ -3,12 +3,14 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { emitNotification, writeAuditLog } from "@/lib/hms/front-desk-ops";
 import { rateLimitShared } from "@/lib/rate-limit";
 import { recordRoomOrderLimitHit } from "@/lib/hms/room-orders/abuse";
-import { getRoomOrderSettings, type RoomOrderWay } from "@/lib/hms/room-orders/settings";
+import { getRoomOrderSettings, roomSignInOn, type RoomOrderWay } from "@/lib/hms/room-orders/settings";
 
 /**
  * How a guest proves they are in the room before ordering (docs/HMS_ROOM_SERVICE_PLAN.md, RS-2).
- * Server only. Three ways in (room QR + surname, "My stay" link, room + surname + PIN), all ending
- * in one room session kept in an httpOnly cookie. Every secret, PIN and token is stored hashed.
+ * Server only. Two ways in: the one hotel QR card (room number + surname, plus the stay's PIN
+ * while the hotel asks for it) and the "My stay" link. Both end in one room session kept in an
+ * httpOnly cookie. Every PIN and token is stored hashed. Each room still has a key row: it holds
+ * the room's wrong-try count and lock, and rotating it at checkout ends the room's sessions.
  *
  * Every failure (unknown room, wrong name, wrong PIN, stay not in the room, locked room, rate
  * limit, ordering switched off) gives the same neutral answer, so nothing can be learnt by guessing.
@@ -144,7 +146,10 @@ export function roomSessionCookie(token: string, expiresAt: string) {
 type KeyRow = { id: string; room_unit_id: string; public_code: string; secret_hash: string; failed_tries: number | null; locked_until: string | null };
 const KEY_COLUMNS = "id,room_unit_id,public_code,secret_hash,failed_tries,locked_until";
 
-/** The room's key, made the first time it is needed. The public code never changes once made. */
+/**
+ * The room's key row, made the first time a guest signs in to the room. It carries the room's
+ * wrong-try lock. (Its public code and secret date from per-room QR cards and are no longer used.)
+ */
 export async function ensureRoomKey(db: SupabaseClient, tenantId: string, roomUnitId: string): Promise<{ publicCode: string }> {
   const { data } = await db.schema("hotel").from("room_order_keys").select("public_code").eq("tenant_id", tenantId).eq("room_unit_id", roomUnitId).maybeSingle();
   if (data?.public_code) return { publicCode: data.public_code as string };
@@ -251,9 +256,8 @@ export async function issueStayPinSafely(db: SupabaseClient, input: { tenantId: 
 export type OpenRoomSessionInput = {
   tenantId: string;
   ip: string;
+  /** "qr" (the hotel QR: room + surname, + PIN when asked) or "link"; "pin" is read as "qr". */
   way: RoomOrderWay;
-  publicCode?: string;
-  secret?: string;
   roomCode?: string;
   surname?: string;
   pin?: string;
@@ -291,13 +295,14 @@ function guestLastNames(stay: StayRow): (string | null)[] {
 
 const fail = (retryAfterSeconds?: number): OpenRoomSessionResult => ({ ok: false, error: ROOM_ORDER_NEUTRAL_ERROR, ...(retryAfterSeconds ? { retryAfterSeconds } : {}) });
 
-async function findKey(db: SupabaseClient, tenantId: string, by: { publicCode?: string; roomUnitId?: string }): Promise<KeyRow | null> {
-  let q = db.schema("hotel").from("room_order_keys").select(KEY_COLUMNS).eq("tenant_id", tenantId);
-  if (by.publicCode) q = q.eq("public_code", by.publicCode);
-  else if (by.roomUnitId) q = q.eq("room_unit_id", by.roomUnitId);
-  else return null;
-  const { data } = await q.maybeSingle();
+async function findKey(db: SupabaseClient, tenantId: string, by: { roomUnitId: string }): Promise<KeyRow | null> {
+  const { data } = await db.schema("hotel").from("room_order_keys").select(KEY_COLUMNS).eq("tenant_id", tenantId).eq("room_unit_id", by.roomUnitId).maybeSingle();
   return (data as KeyRow | null) ?? null;
+}
+
+/** A typed room number as an exact, case-blind ILIKE pattern ("a12" finds "A12"; % and _ are literal). */
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, (c) => `\\${c}`);
 }
 
 async function stayInRoom(db: SupabaseClient, tenantId: string, roomUnitId: string): Promise<StayRow | null> {
@@ -376,7 +381,8 @@ export async function openRoomSession(db: SupabaseClient, input: OpenRoomSession
   }
 
   const settings = await getRoomOrderSettings(db, tenantId);
-  if (!settings.enabled || !settings.acceptWays.includes(way)) return fail();
+  if (!settings.enabled) return fail();
+  if (way === "link" ? !settings.acceptWays.includes("link") : !roomSignInOn(settings)) return fail();
 
   if (way === "link") {
     const token = input.stayLinkToken?.trim();
@@ -389,55 +395,39 @@ export async function openRoomSession(db: SupabaseClient, input: OpenRoomSession
     return startSession(db, { tenantId, reservationId: stay.id, roomUnitId: stay.room_unit_id, roomCode, way, ip: input.ip });
   }
 
-  // QR and PIN: find the room first, then hold the room to its own limit and lock.
-  let key: KeyRow | null = null;
-  let roomCode: string | null = null;
-  if (way === "qr") {
-    const code = input.publicCode?.trim().toLowerCase();
-    if (!code || code.length > 40) return fail();
-    const roomLimit = await rateLimitShared(`room-order-open:room:${tenantId}:${code}`, ROOM_LIMIT.limit, ROOM_LIMIT.windowMs);
-    key = await findKey(db, tenantId, { publicCode: code });
-    if (!roomLimit.ok) {
-      const limitedRoom = key ? await roomCodeFor(db, tenantId, key.room_unit_id) : null;
-      await recordRoomOrderLimitHit({ tenantId, kind: "sign_in_room", key: code, ip: input.ip, roomCode: limitedRoom, roomUnitId: key?.room_unit_id ?? null, retryAfterSeconds: roomLimit.retryAfterSeconds });
-      return fail(roomLimit.retryAfterSeconds);
-    }
-    if (!key) return fail();
-    roomCode = await roomCodeFor(db, tenantId, key.room_unit_id);
-  } else {
-    const typedRoom = input.roomCode?.trim();
-    if (!typedRoom || typedRoom.length > 20) return fail();
-    const roomLimit = await rateLimitShared(`room-order-open:room:${tenantId}:${typedRoom.toLowerCase()}`, ROOM_LIMIT.limit, ROOM_LIMIT.windowMs);
-    if (!roomLimit.ok) {
-      await recordRoomOrderLimitHit({ tenantId, kind: "sign_in_room", key: typedRoom.toLowerCase(), ip: input.ip, roomCode: typedRoom, retryAfterSeconds: roomLimit.retryAfterSeconds });
-      return fail(roomLimit.retryAfterSeconds);
-    }
-    const { data: unit } = await db.schema("hotel").from("room_units").select("id,room_code").eq("tenant_id", tenantId).eq("room_code", typedRoom).limit(1);
-    const room = (unit ?? [])[0] as { id: string; room_code: string } | undefined;
-    if (!room) return fail();
-    roomCode = room.room_code;
-    key = await findKey(db, tenantId, { roomUnitId: room.id });
-    if (!key) {
-      await ensureRoomKey(db, tenantId, room.id);
-      key = await findKey(db, tenantId, { roomUnitId: room.id });
-    }
-    if (!key) return fail();
+  // The hotel QR: room number + surname (+ the stay's PIN while the hotel asks for it). The room is
+  // found from what was typed, then held to its own rate limit and wrong-try lock.
+  const typedRoom = input.roomCode?.trim();
+  if (!typedRoom || typedRoom.length > 20) return fail();
+  const roomLimit = await rateLimitShared(`room-order-open:room:${tenantId}:${typedRoom.toLowerCase()}`, ROOM_LIMIT.limit, ROOM_LIMIT.windowMs);
+  if (!roomLimit.ok) {
+    await recordRoomOrderLimitHit({ tenantId, kind: "sign_in_room", key: typedRoom.toLowerCase(), ip: input.ip, roomCode: typedRoom, retryAfterSeconds: roomLimit.retryAfterSeconds });
+    return fail(roomLimit.retryAfterSeconds);
   }
+  const { data: unit } = await db.schema("hotel").from("room_units").select("id,room_code").eq("tenant_id", tenantId).ilike("room_code", escapeLike(typedRoom)).limit(1);
+  const room = (unit ?? [])[0] as { id: string; room_code: string } | undefined;
+  if (!room) return fail();
+  const roomCode = room.room_code;
+  let key = await findKey(db, tenantId, { roomUnitId: room.id });
+  if (!key) {
+    await ensureRoomKey(db, tenantId, room.id);
+    key = await findKey(db, tenantId, { roomUnitId: room.id });
+  }
+  if (!key) return fail();
 
   if (roomIsLocked(key.locked_until, new Date())) return fail();
 
   const stay = await stayInRoom(db, tenantId, key.room_unit_id);
-  const secretOk = way !== "qr" || !input.secret || sameHash(hashSecret(input.secret), key.secret_hash);
   const nameOk = stay ? surnameMatchesStay(input.surname, guestLastNames(stay)) : false;
-  const pinOk = way !== "pin" || Boolean(stay && input.pin && /^\d{4}$/.test(input.pin.trim()) && sameHash(hashStayPin(stay.id, input.pin), stay.room_order_pin));
+  const pinOk = !settings.askPin || Boolean(stay && input.pin && /^\d{4}$/.test(input.pin.trim()) && sameHash(hashStayPin(stay.id, input.pin), stay.room_order_pin));
 
-  if (!stay || !roomCode || !secretOk || !nameOk || !pinOk) {
+  if (!stay || !nameOk || !pinOk) {
     await recordRoomFailure(db, tenantId, key, roomCode, input.ip);
     return fail();
   }
 
   if ((key.failed_tries ?? 0) > 0) await db.schema("hotel").from("room_order_keys").update({ failed_tries: 0, last_failed_at: null }).eq("id", key.id);
-  return startSession(db, { tenantId, reservationId: stay.id, roomUnitId: key.room_unit_id, roomCode, way, ip: input.ip });
+  return startSession(db, { tenantId, reservationId: stay.id, roomUnitId: key.room_unit_id, roomCode, way: "qr", ip: input.ip });
 }
 
 /**

@@ -8,10 +8,9 @@ import { toastError, toastSuccess } from "@/lib/app-toast";
 import { HmsAlert, HmsCard, HmsField, HmsPageHeader, HmsWarning, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { cn } from "@/lib/utils";
 
-const WAYS: { key: RoomOrderWay; label: string; hint: string }[] = [
-  { key: "qr", label: "Room QR card", hint: "The guest scans the card in the room and types their surname." },
+const WAYS: { key: Exclude<RoomOrderWay, "pin">; label: string; hint: string }[] = [
+  { key: "qr", label: "Hotel QR card", hint: "One code for the whole hotel. The guest scans it and types their room number and surname." },
   { key: "link", label: "\"My stay\" link", hint: "Sent to the guest at check-in. Opens the menu already signed in." },
-  { key: "pin", label: "Room number, surname and PIN", hint: "The 4-digit PIN on the key-card sleeve." },
 ];
 
 type Outlet = { id: string; name: string; outlet_type: string; is_active: boolean };
@@ -63,7 +62,7 @@ export function RoomServiceSettingsClient({
       setError("Choose the outlet that takes orders from rooms before switching it on.");
       return;
     }
-    if (s.acceptWays.length === 0) {
+    if (!s.acceptWays.some((w) => w === "qr" || w === "link")) {
       setError("Keep at least one way for guests to sign in.");
       return;
     }
@@ -78,7 +77,8 @@ export function RoomServiceSettingsClient({
             enabled: s.enabled,
             outletId: s.outletId,
             allowRoomCharge: s.allowRoomCharge,
-            acceptWays: s.acceptWays,
+            acceptWays: s.acceptWays.filter((w) => w !== "pin"),
+            askPin: s.askPin,
             hoursOpen: alwaysOpen ? null : open,
             hoursClose: alwaysOpen ? null : close,
             maxOrderAmount: maxOrder.trim() ? Number(maxOrder) : null,
@@ -144,7 +144,7 @@ export function RoomServiceSettingsClient({
         actions={
           <Link href={`/hms-print/${slug}/room-cards`} target="_blank" rel="noopener" className={hmsButton.secondary}>
             <Printer className="h-4 w-4 text-slate-600" aria-hidden />
-            Print room QR cards
+            Print hotel QR code
           </Link>
         }
       />
@@ -200,11 +200,23 @@ export function RoomServiceSettingsClient({
           <fieldset>
             <legend className="mb-2 text-sm font-medium text-slate-800">How guests sign in</legend>
             <div className="space-y-2">
-              {WAYS.map((w) =>
-                toggle(w.label, w.hint, s.acceptWays.includes(w.key), (v) =>
-                  set("acceptWays", v ? [...s.acceptWays, w.key] : s.acceptWays.filter((k) => k !== w.key)),
-                ),
-              )}
+              {WAYS.map((w) => (
+                <div key={w.key} className="space-y-2">
+                  {toggle(w.label, w.hint, s.acceptWays.includes(w.key), (v) =>
+                    set("acceptWays", v ? [...s.acceptWays, w.key] : s.acceptWays.filter((k) => k !== w.key)),
+                  )}
+                  {w.key === "qr" && s.acceptWays.includes("qr") ? (
+                    <div className="pl-7">
+                      {toggle(
+                        "Also ask for the stay's PIN",
+                        "The 4-digit PIN shown at check-in. Recommended: with one code for every room, the PIN stops someone ordering to another guest's room.",
+                        s.askPin,
+                        (v) => set("askPin", v),
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              ))}
             </div>
           </fieldset>
 

@@ -22,17 +22,18 @@ import { formatPricingAmount } from "@/lib/hms/room-pricing";
 
 /*
  * In-room ordering for the guest (docs/HMS_ROOM_SERVICE_PLAN.md, RS-3 to RS-5). Phones first, no
- * account: the guest signs in with their room (QR card + surname, the "My stay" link, or room +
- * surname + PIN), builds a basket, chooses how to pay, and follows the order in "My orders".
+ * account: the guest scans the hotel's one QR card and signs in with their room number and surname
+ * (plus the stay's PIN while the hotel asks for it), or opens the "My stay" link. Then they build a
+ * basket, choose how to pay, and follow the order in "My orders".
  * Prices here are a guide; the server prices every order again from the menu.
  */
 
 type Way = "qr" | "link" | "pin";
 
-export type GuestOrderEntry = { way: "qr"; code: string; secret?: string } | { way: "link"; token: string } | { way: "pin" };
+export type GuestOrderEntry = { way: "qr" } | { way: "link"; token: string };
 
 type Props = {
-  hotel: { slug: string; name: string; logoUrl: string | null; basePath: string; enabled: boolean; ways: Way[] };
+  hotel: { slug: string; name: string; logoUrl: string | null; basePath: string; enabled: boolean; ways: Way[]; askPin: boolean };
   entry: GuestOrderEntry;
 };
 
@@ -70,7 +71,7 @@ const field =
 export default function GuestOrderApp({ hotel, entry }: Props) {
   const [phase, setPhase] = useState<Phase>("loading");
   const [ctx, setCtx] = useState<GuestOrderingContext | null>(null);
-  const [signInWay, setSignInWay] = useState<Way>(entry.way === "link" ? (hotel.ways.includes("pin") ? "pin" : "link") : entry.way);
+  const roomSignIn = hotel.ways.includes("qr");
   const [signInError, setSignInError] = useState<string | null>(null);
   const [view, setView] = useState<"menu" | "orders">("menu");
   const [basket, setBasket] = useState<BasketLine[]>([]);
@@ -80,8 +81,6 @@ export default function GuestOrderApp({ hotel, entry }: Props) {
   const [placing, setPlacing] = useState(false);
   const [placeError, setPlaceError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  // Set when a phone signed in to one room opens another room's QR card: the room it is signed in to.
-  const [otherRoom, setOtherRoom] = useState<string | null>(null);
   // One reference per basket: a second tap, or a retry after a lost answer, makes one order.
   const clientRef = useRef<string | null>(null);
   const triedLink = useRef(false);
@@ -106,14 +105,9 @@ export default function GuestOrderApp({ hotel, entry }: Props) {
     clientRef.current = null;
   }, [basket, hotel.slug]);
 
-  const loadContext = useCallback(async (qr?: string) => {
-    const res = await fetch(qr ? `${ROOM_ORDERS_ENDPOINT}?qr=${encodeURIComponent(qr)}` : ROOM_ORDERS_ENDPOINT, { cache: "no-store", credentials: "same-origin" });
+  const loadContext = useCallback(async () => {
+    const res = await fetch(ROOM_ORDERS_ENDPOINT, { cache: "no-store", credentials: "same-origin" });
     if (res.status === 401) return "signed_out" as const;
-    if (res.status === 409) {
-      const body = (await res.json().catch(() => ({}))) as { otherRoom?: string };
-      setOtherRoom(body.otherRoom ?? "");
-      return "other_room" as const;
-    }
     if (!res.ok) return "failed" as const;
     const body = (await res.json()) as GuestOrderingContext;
     setCtx(body);
@@ -138,9 +132,8 @@ export default function GuestOrderApp({ hotel, entry }: Props) {
           setPhase("signin");
           return false;
         }
-        // Keep the QR code and link token out of the address bar and history.
+        // Keep the link token out of the address bar and history.
         window.history.replaceState(null, "", hotel.basePath);
-        setOtherRoom(null);
         const loaded = await loadContext();
         if (loaded !== "ok") {
           setSignInError("Signed in, but the menu didn't load. Please refresh the page.");
@@ -161,12 +154,8 @@ export default function GuestOrderApp({ hotel, entry }: Props) {
     let stop = false;
     (async () => {
       try {
-        const loaded = await loadContext(entry.way === "qr" ? entry.code : undefined);
+        const loaded = await loadContext();
         if (stop || loaded === "ok") return;
-        if (loaded === "other_room") {
-          setPhase("signin");
-          return;
-        }
         if (loaded === "failed") {
           setPhase("failed");
           return;
@@ -174,7 +163,7 @@ export default function GuestOrderApp({ hotel, entry }: Props) {
         if (entry.way === "link" && !triedLink.current && hotel.ways.includes("link")) {
           triedLink.current = true;
           const ok = await signIn({ way: "link", token: entry.token });
-          if (!ok && !stop) setSignInError(hotel.ways.includes("pin") ? "This link no longer works. Sign in with your room number, surname and PIN." : "This link no longer works. Please call the front desk.");
+          if (!ok && !stop) setSignInError(roomSignIn ? "This link no longer works. Sign in with your room number below." : "This link no longer works. Please call the front desk.");
           return;
         }
         setPhase("signin");
@@ -330,7 +319,6 @@ export default function GuestOrderApp({ hotel, entry }: Props) {
     }
     setCtx(null);
     setBasket([]);
-    setOtherRoom(null);
     setSignInError(null);
     setPhase("signin");
   };
@@ -359,30 +347,7 @@ export default function GuestOrderApp({ hotel, entry }: Props) {
         </Centered>
       ) : null}
 
-      {phase === "signin" && otherRoom !== null ? (
-        <div className="mx-4 mb-2 rounded-xl border border-[var(--ro-line)] bg-[var(--ro-surface)] p-4 text-sm">
-          <p>
-            This phone is signed in to {otherRoom ? `Room ${otherRoom}` : "another room"}. To order for this room, sign in below.
-          </p>
-          <button
-            type="button"
-            className={`${btnQuiet} mt-3`}
-            onClick={async () => {
-              setOtherRoom(null);
-              setPhase("loading");
-              window.history.replaceState(null, "", hotel.basePath);
-              const loaded = await loadContext().catch(() => "failed" as const);
-              if (loaded !== "ok") setPhase(loaded === "failed" ? "failed" : "signin");
-            }}
-          >
-            Back to {otherRoom ? `Room ${otherRoom}` : "my room"}
-          </button>
-        </div>
-      ) : null}
-
-      {phase === "signin" ? (
-        <SignIn hotel={hotel} entry={entry} way={signInWay} setWay={setSignInWay} error={signInError} onSubmit={signIn} />
-      ) : null}
+      {phase === "signin" ? <SignIn hotel={hotel} error={signInError} onSubmit={signIn} /> : null}
 
       {phase === "ready" && ctx ? (
         <>
@@ -551,16 +516,10 @@ function Header({ hotel, room, onSignOut }: { hotel: Props["hotel"]; room: strin
 
 function SignIn({
   hotel,
-  entry,
-  way,
-  setWay,
   error,
   onSubmit,
 }: {
   hotel: Props["hotel"];
-  entry: GuestOrderEntry;
-  way: Way;
-  setWay: (w: Way) => void;
   error: string | null;
   onSubmit: (payload: Record<string, string | undefined>) => Promise<boolean>;
 }) {
@@ -577,46 +536,43 @@ function SignIn({
     );
   }
 
-  const canQr = entry.way === "qr" && hotel.ways.includes("qr");
-  const canPin = hotel.ways.includes("pin");
-  const showing: Way = way === "qr" && canQr ? "qr" : canPin ? "pin" : canQr ? "qr" : "link";
-
-  if (showing === "link") {
+  if (!hotel.ways.includes("qr")) {
     return (
       <Centered>
-        <p className="text-base font-medium">Scan the QR card in your room to order.</p>
+        <p className="text-base font-medium">Open the &ldquo;My stay&rdquo; link the hotel sent you to order.</p>
         {error ? <p className="mt-2 text-sm text-red-700">{error}</p> : null}
         <p className="mt-2 text-sm text-[var(--ro-muted)]">Or call the front desk.</p>
       </Centered>
     );
   }
 
+  const askPin = hotel.askPin;
+
   return (
     <main className="px-4 pb-10 pt-4">
       <h1 className="text-2xl font-semibold tracking-tight">Order to your room</h1>
       <p className="mt-1 text-sm text-[var(--ro-muted)]">
-        {showing === "qr" ? "Type the surname of anyone staying in this room." : "Use your room number, a surname on the booking, and the 4-digit PIN from your key-card sleeve."}
+        {askPin
+          ? "Type your room number, the surname of anyone on the booking, and the 4-digit PIN you were given at check-in."
+          : "Type your room number and the surname of anyone on the booking."}
       </p>
 
       <form
         className="mt-6 space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
-          if (showing === "qr" && entry.way === "qr") void onSubmit({ way: "qr", code: entry.code, secret: entry.secret, surname: surname.trim() });
-          else void onSubmit({ way: "pin", roomCode: roomCode.trim(), surname: surname.trim(), pin: pin.trim() });
+          void onSubmit({ way: "qr", roomCode: roomCode.trim(), surname: surname.trim(), pin: askPin ? pin.trim() : undefined });
         }}
       >
-        {showing === "pin" ? (
-          <label className="block">
-            <span className="mb-1.5 block text-sm font-medium">Room number</span>
-            <input className={field} value={roomCode} onChange={(e) => setRoomCode(e.target.value)} inputMode="text" autoComplete="off" maxLength={20} required />
-          </label>
-        ) : null}
+        <label className="block">
+          <span className="mb-1.5 block text-sm font-medium">Room number</span>
+          <input className={field} value={roomCode} onChange={(e) => setRoomCode(e.target.value)} inputMode="text" autoComplete="off" maxLength={20} required />
+        </label>
         <label className="block">
           <span className="mb-1.5 block text-sm font-medium">Surname</span>
           <input className={field} value={surname} onChange={(e) => setSurname(e.target.value)} autoComplete="family-name" autoCapitalize="words" maxLength={80} required />
         </label>
-        {showing === "pin" ? (
+        {askPin ? (
           <label className="block">
             <span className="mb-1.5 block text-sm font-medium">PIN</span>
             <input
@@ -637,21 +593,12 @@ function SignIn({
           </p>
         ) : null}
 
-        <button type="submit" className={btnPrimary} disabled={!surname.trim() || (showing === "pin" && (!roomCode.trim() || pin.length !== 4))}>
+        <button type="submit" className={btnPrimary} disabled={!surname.trim() || !roomCode.trim() || (askPin && pin.length !== 4)}>
           Continue
         </button>
       </form>
 
-      {showing === "qr" && canPin ? (
-        <button type="button" className="mt-6 text-sm text-[var(--ro-muted)] underline underline-offset-2" onClick={() => setWay("pin")}>
-          Sign in with room number and PIN instead
-        </button>
-      ) : null}
-      {showing === "pin" && canQr ? (
-        <button type="button" className="mt-6 text-sm text-[var(--ro-muted)] underline underline-offset-2" onClick={() => setWay("qr")}>
-          Back to the room card
-        </button>
-      ) : null}
+      {askPin ? <p className="mt-6 text-sm text-[var(--ro-muted)]">No PIN? Ask the front desk, or use the &ldquo;My stay&rdquo; link if the hotel sent you one.</p> : null}
       <p className="mt-8 text-xs text-[var(--ro-muted)]">No account needed. You stay signed in on this phone until checkout.</p>
     </main>
   );

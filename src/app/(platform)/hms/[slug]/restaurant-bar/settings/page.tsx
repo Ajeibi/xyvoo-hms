@@ -39,7 +39,7 @@ export default async function RestaurantBarSettingsPage({
             <BedDouble className="h-5 w-5 shrink-0 text-sky-700" aria-hidden />
             <span>
               <span className="block font-heading text-base font-semibold text-slate-900">Room service</span>
-              <span className="block text-sm text-slate-600">Let guests order from their room, set the hours and outlet, and print room QR cards.</span>
+              <span className="block text-sm text-slate-600">Let guests order from their room, set the hours and outlet, and print the hotel&rsquo;s room service QR code.</span>
             </span>
           </Link>
           <HotelMenuSetup

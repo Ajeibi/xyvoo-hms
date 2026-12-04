@@ -15,6 +15,8 @@ export type OrderPageHotel = {
   basePath: string;
   enabled: boolean;
   ways: RoomOrderWay[];
+  /** The hotel QR sign-in asks for the stay's 4-digit PIN too. */
+  askPin: boolean;
 };
 
 /**
@@ -38,5 +40,6 @@ export const loadOrderPageHotel = cache(async (slug: string): Promise<OrderPageH
     basePath: onOwnAddress ? HOTEL_ORDER_PREFIX : `${HOTEL_ORDER_PREFIX}/${slug}`,
     enabled: settings.enabled && Boolean(settings.outletId),
     ways: settings.acceptWays,
+    askPin: settings.askPin,
   };
 });

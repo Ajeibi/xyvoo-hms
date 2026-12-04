@@ -20,6 +20,7 @@ const BodySchema = z.object({
       outletId: z.string().uuid().nullable(),
       allowRoomCharge: z.boolean(),
       acceptWays: z.array(z.enum(ROOM_ORDER_WAYS)).max(3),
+      askPin: z.boolean(),
       hoursOpen: HHMM.nullable(),
       hoursClose: HHMM.nullable(),
       maxOrderAmount: z.number().positive("The order limit must be more than zero.").max(1_000_000_000).nullable(),

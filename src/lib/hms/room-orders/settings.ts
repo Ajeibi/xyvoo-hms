@@ -6,6 +6,14 @@ import type { SupabaseClient } from "@supabase/supabase-js";
  * allowed, staff must accept each order, open all day, no order limit and no delivery fee.
  */
 
+/**
+ * Ways in, as stored in `accept_ways`. One QR code serves the whole hotel:
+ * - "qr":   the hotel QR card → the guest types their room number and surname;
+ * - "link": the "My stay" link sent at check-in;
+ * - "pin":  not a way of its own any more; its presence means the hotel QR also asks for the stay's
+ *           4-digit PIN (`askPin`). A stored "pin" alone (older rows) still turns the room sign-in on.
+ * Sessions keep the way they came in by (`way_in`), so old "pin" sessions stay readable.
+ */
 export const ROOM_ORDER_WAYS = ["qr", "link", "pin"] as const;
 export type RoomOrderWay = (typeof ROOM_ORDER_WAYS)[number];
 
@@ -13,7 +21,10 @@ export type RoomOrderSettings = {
   enabled: boolean;
   outletId: string | null;
   allowRoomCharge: boolean;
+  /** Ways a guest can sign in: "qr" (hotel QR, room + surname) and "link"; "pin" means askPin. */
   acceptWays: RoomOrderWay[];
+  /** The hotel QR sign-in also asks for the 4-digit PIN given at check-in. On unless switched off. */
+  askPin: boolean;
   /** "HH:MM", hotel-local; both null means always open. */
   hoursOpen: string | null;
   hoursClose: string | null;
@@ -27,6 +38,7 @@ export const DEFAULT_ROOM_ORDER_SETTINGS: RoomOrderSettings = {
   outletId: null,
   allowRoomCharge: true,
   acceptWays: [...ROOM_ORDER_WAYS],
+  askPin: true,
   hoursOpen: null,
   hoursClose: null,
   maxOrderAmount: null,
@@ -54,7 +66,14 @@ function hhmm(value: unknown): string | null {
 
 function ways(value: unknown): RoomOrderWay[] {
   if (!Array.isArray(value)) return [...ROOM_ORDER_WAYS];
-  return ROOM_ORDER_WAYS.filter((w) => value.includes(w));
+  // "pin" on its own was the old room + surname + PIN form: it is the hotel QR sign-in now.
+  const stored = value.includes("pin") && !value.includes("qr") ? [...value, "qr"] : value;
+  return ROOM_ORDER_WAYS.filter((w) => stored.includes(w));
+}
+
+/** Can the guest sign in from the hotel QR (room number + surname)? */
+export function roomSignInOn(settings: Pick<RoomOrderSettings, "acceptWays">): boolean {
+  return settings.acceptWays.includes("qr");
 }
 
 /** A database row (or nothing) → settings, every missing or bad value taking its default. */
@@ -64,11 +83,13 @@ export function mapRoomOrderSettings(row: Record<string, unknown> | null | undef
   const close = hhmm(row.hours_close);
   // Only one of the two set reads as "always open", never as a half-open window.
   const hoursSet = open !== null && close !== null;
+  const acceptWays = ways(row.accept_ways);
   return {
     enabled: row.enabled === true,
     outletId: typeof row.outlet_id === "string" ? row.outlet_id : null,
     allowRoomCharge: row.allow_room_charge !== false,
-    acceptWays: ways(row.accept_ways),
+    acceptWays,
+    askPin: acceptWays.includes("pin"),
     hoursOpen: hoursSet ? open : null,
     hoursClose: hoursSet ? close : null,
     maxOrderAmount: money(row.max_order_amount),
@@ -102,10 +123,13 @@ export async function updateRoomOrderSettings(
   if (patch.enabled !== undefined) update.enabled = patch.enabled;
   if (patch.outletId !== undefined) update.outlet_id = patch.outletId;
   if (patch.allowRoomCharge !== undefined) update.allow_room_charge = patch.allowRoomCharge;
-  if (patch.acceptWays !== undefined) {
-    const picked = ROOM_ORDER_WAYS.filter((w) => patch.acceptWays!.includes(w));
-    if (picked.length === 0) return { ok: false, error: "Keep at least one way for guests to sign in." };
-    update.accept_ways = picked;
+  if (patch.acceptWays !== undefined || patch.askPin !== undefined) {
+    const before = await getRoomOrderSettings(supabase, tenantId);
+    const wanted = patch.acceptWays ?? before.acceptWays;
+    const askPin = patch.askPin ?? (patch.acceptWays !== undefined ? patch.acceptWays.includes("pin") : before.askPin);
+    const signIn = (["qr", "link"] as const).filter((w) => wanted.includes(w));
+    if (signIn.length === 0) return { ok: false, error: "Keep at least one way for guests to sign in." };
+    update.accept_ways = ROOM_ORDER_WAYS.filter((w) => (w === "pin" ? askPin : signIn.includes(w)));
   }
   if (patch.hoursOpen !== undefined || patch.hoursClose !== undefined) {
     const open = patch.hoursOpen == null ? null : hhmm(patch.hoursOpen);
