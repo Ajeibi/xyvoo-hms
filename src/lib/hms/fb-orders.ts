@@ -90,6 +90,12 @@ function mapOrder(r: Record<string, unknown>): FbOrderRow {
     notes: (r.notes as string) ?? null,
     created_at: r.created_at as string,
     updated_at: r.updated_at as string,
+    // Room-service columns; missing before those migrations run, which reads as a staff order.
+    source: r.source === "guest_room" ? "guest_room" : "staff",
+    room_unit_id: (r.room_unit_id as string) ?? null,
+    guest_payment: r.guest_payment === "room" || r.guest_payment === "on_delivery" ? r.guest_payment : null,
+    guest_accepted_at: (r.guest_accepted_at as string) ?? null,
+    guest_rejected_reason: (r.guest_rejected_reason as string) ?? null,
   };
 }
 
@@ -216,7 +222,12 @@ export async function recalcOrderSubtotal(supabase: SupabaseClient, orderId: str
 export async function loadOrders(
   supabase: SupabaseClient,
   tenantId: string,
-  opts?: { status?: FbOrderStatus[]; limit?: number; reservationId?: string },
+  opts?: {
+    status?: FbOrderStatus[];
+    limit?: number;
+    reservationId?: string;
+    ids?: string[];
+  },
 ): Promise<FbOrderWithItems[]> {
   let q = supabase
     .schema("hotel")
@@ -231,6 +242,10 @@ export async function loadOrders(
   }
   if (opts?.reservationId) {
     q = q.eq("reservation_id", opts.reservationId);
+  }
+  if (opts?.ids) {
+    if (!opts.ids.length) return [];
+    q = q.in("id", opts.ids);
   }
 
   const { data: orders } = await q;

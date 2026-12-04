@@ -30,6 +30,8 @@ import {
   validateMinorGuest,
 } from "@/components/hms/frontdesk/WalkInGuestDetailFields";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { RoomOrderPinPanel } from "@/components/hms/frontdesk/RoomOrderPinPanel";
 import { BedDouble, ClipboardList, UserRound, Wallet } from "lucide-react";
 import { HmsAlert, HmsCard } from "@/components/hms/hms-ui";
 import type { HmsMeaning } from "@/components/hms/meaning";
@@ -150,6 +152,8 @@ export function FrontDeskCheckInForm({
 
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  /** After check-in: the room-service PIN and "My stay" link, shown once before leaving the page. */
+  const [roomOrderShown, setRoomOrderShown] = useState<{ reservationId: string; pin: string; linkToken: string | null; next: string } | null>(null);
   const [sendToRestaurant, setSendToRestaurant] = useState(false);
   const [discountCode, setDiscountCode] = useState(initialData?.discountCode ?? "");
   const [managerPin, setManagerPin] = useState("");
@@ -621,6 +625,8 @@ export function FrontDeskCheckInForm({
         registrationNumber?: string;
         warnings?: string[];
         reservationId?: string;
+        roomOrderPin?: string;
+        roomOrderLinkToken?: string;
       };
       if (!res.ok) {
         const msg = data.error ?? (mode === "reserve" ? "Could not create reservation." : "Check-in failed.");
@@ -648,12 +654,17 @@ export function FrontDeskCheckInForm({
       if (mode === "reserve") {
         toastSuccess("Reservation created", data.confirmationCode ? `Ref ${data.confirmationCode}` : undefined);
         router.push(`/hms/${slug}/frontdesk?reserved=${encodeURIComponent(data.confirmationCode ?? "1")}`);
-      } else if (existingReservationId) {
-        toastSuccess("Guest checked in", data.confirmationCode ? `Ref ${data.confirmationCode}` : undefined);
-        router.push(`/hms/${slug}/reservations?checkedIn=${encodeURIComponent(data.confirmationCode ?? "1")}`);
       } else {
         toastSuccess("Guest checked in", data.confirmationCode ? `Ref ${data.confirmationCode}` : undefined);
-        router.push(`/hms/${slug}/frontdesk?checkedIn=${encodeURIComponent(data.confirmationCode ?? "1")}`);
+        const next = existingReservationId
+          ? `/hms/${slug}/reservations?checkedIn=${encodeURIComponent(data.confirmationCode ?? "1")}`
+          : `/hms/${slug}/frontdesk?checkedIn=${encodeURIComponent(data.confirmationCode ?? "1")}`;
+        // The room-service PIN is shown only once, so stay here until the desk has seen it.
+        if (data.roomOrderPin && data.reservationId) {
+          setRoomOrderShown({ reservationId: data.reservationId, pin: data.roomOrderPin, linkToken: data.roomOrderLinkToken ?? null, next });
+          return;
+        }
+        router.push(next);
       }
       router.refresh();
     } catch {
@@ -916,6 +927,33 @@ export function FrontDeskCheckInForm({
           Cancel
         </Button>
       </div>
+      <Dialog
+        open={roomOrderShown !== null}
+        onOpenChange={(open) => {
+          if (open || !roomOrderShown) return;
+          const next = roomOrderShown.next;
+          setRoomOrderShown(null);
+          router.push(next);
+          router.refresh();
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="font-heading">Guest checked in</DialogTitle>
+            <DialogDescription>Give the guest their room service PIN before you close this.</DialogDescription>
+          </DialogHeader>
+          {roomOrderShown ? (
+            <RoomOrderPinPanel slug={slug} reservationId={roomOrderShown.reservationId} pin={roomOrderShown.pin} linkToken={roomOrderShown.linkToken} />
+          ) : null}
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button type="button" className="rounded-xl">
+                Done
+              </Button>
+            </DialogClose>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </form>
   );
 }

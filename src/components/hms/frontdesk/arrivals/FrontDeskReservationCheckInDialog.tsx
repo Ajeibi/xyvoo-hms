@@ -18,6 +18,7 @@ import { formatPricingAmount } from "@/lib/hms/room-pricing";
 import { useReservationCheckIn, type CheckInRow, type CheckInStep } from "@/lib/hms/useReservationCheckIn";
 import { BedDouble, CheckCircle2, CreditCard, DoorOpen, UserCheck } from "lucide-react";
 import { HmsAlert, HmsField, HmsIconBadge, hmsInput } from "@/components/hms/hms-ui";
+import { RoomOrderPinPanel } from "@/components/hms/frontdesk/RoomOrderPinPanel";
 
 export type { CheckInRow as ReservationCheckInDialogRow } from "@/lib/hms/useReservationCheckIn";
 
@@ -77,6 +78,7 @@ export function FrontDeskReservationCheckInDialog({
     checkedInByUserId,
     settlementLabel,
     completeCheckIn,
+    roomOrder,
   } = useReservationCheckIn({
     slug,
     row,
@@ -242,6 +244,9 @@ export function FrontDeskReservationCheckInDialog({
             <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden />
             Guest checked in.
           </p>
+        ) : null}
+        {step === "done" && roomOrder ? (
+          <RoomOrderPinPanel slug={slug} reservationId={row.id} pin={roomOrder.pin} linkToken={roomOrder.linkToken} />
         ) : null}
 
         <DialogFooter className="gap-2">

@@ -1,3 +1,5 @@
+import Link from "next/link";
+import { BedDouble } from "lucide-react";
 import HMSLayout from "@/components/hms/HMSLayout";
 import { FbBillRatesSetup } from "@/components/hms/fb/FbBillRatesSetup";
 import { FbCourseSetup } from "@/components/hms/fb/FbCourseSetup";
@@ -30,6 +32,16 @@ export default async function RestaurantBarSettingsPage({
           observerMode={access.canAccessAllDepartments}
           showDepartmentNav={access.canAccessAllDepartments}
         >
+          <Link
+            href={`/hms/${model.slug}/restaurant-bar/settings/room-service`}
+            className="mb-6 flex items-center gap-3 rounded-2xl border border-slate-200/80 bg-white px-4 py-3 shadow-sm hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          >
+            <BedDouble className="h-5 w-5 shrink-0 text-sky-700" aria-hidden />
+            <span>
+              <span className="block font-heading text-base font-semibold text-slate-900">Room service</span>
+              <span className="block text-sm text-slate-600">Let guests order from their room, set the hours and outlet, and print room QR cards.</span>
+            </span>
+          </Link>
           <HotelMenuSetup
             slug={model.slug}
             currency={model.currency}

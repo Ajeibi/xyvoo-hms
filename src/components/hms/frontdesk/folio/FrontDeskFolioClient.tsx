@@ -32,6 +32,7 @@ import { FolioLoyaltyCard } from "@/components/hms/frontdesk/folio/FolioLoyaltyC
 import { RefundForm } from "@/components/hms/frontdesk/folio/RefundForm";
 import { TravelAgentCard, type StayAgent } from "@/components/hms/frontdesk/folio/TravelAgentCard";
 import { CreditLimitBanner, CreditLimitCard, type StayCredit } from "@/components/hms/frontdesk/folio/CreditLimitCard";
+import { CashOnlySwitch } from "@/components/hms/frontdesk/folio/CashOnlySwitch";
 import { WINDOW_LABEL, type WindowSummary } from "@/lib/hms/folio-windows-shared";
 import type { FolioSplitLeg } from "@/lib/hms/folio";
 import type { CardTakings } from "@/lib/hms/folio-refunds";
@@ -565,6 +566,13 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
                 credit={payload.credit}
                 editable={payload.reservation.status === "checked_in" || payload.reservation.status === "confirmed"}
                 onChanged={() => void loadFolio(payload.reservation.id)}
+              />
+
+              <CashOnlySwitch
+                key={`cash-only-${payload.reservation.id}`}
+                slug={slug}
+                reservationId={payload.reservation.id}
+                editable={payload.reservation.status === "checked_in" || payload.reservation.status === "confirmed"}
               />
 
               <FolioWindowsPanel

@@ -105,6 +105,13 @@ export type FbOrderRow = {
   notes: string | null;
   created_at: string;
   updated_at: string;
+  /** "guest_room" when a guest ordered from their room (room service plan); "staff" otherwise. */
+  source?: "staff" | "guest_room";
+  room_unit_id?: string | null;
+  /** The guest's choice: charge to the room, or pay on delivery. */
+  guest_payment?: "room" | "on_delivery" | null;
+  guest_accepted_at?: string | null;
+  guest_rejected_reason?: string | null;
 };
 
 export type FbOrderItemRow = {

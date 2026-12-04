@@ -105,6 +105,40 @@ async function cashierCheck(service: SupabaseClient, tenantId: string, auditDate
   }
 }
 
+/**
+ * Orders guests placed from their room that are still open: waiting to be accepted, cooking, or
+ * delivered but not yet on the bill or paid (room service plan, RS-7). A hotel without the
+ * room-service migrations has none.
+ */
+async function roomOrdersCheck(service: SupabaseClient, tenantId: string, dayEnd: string): Promise<AuditCheck> {
+  const title = "Room service orders still open";
+  const okDetail = "Every order from a room was delivered and settled, or declined.";
+  const { data, error } = await service
+    .schema("hotel")
+    .from("fb_orders")
+    .select("order_number,tab_label,subtotal,status,guest_accepted_at,served_at,guest_payment")
+    .eq("tenant_id", tenantId)
+    .eq("source", "guest_room")
+    .in("status", ["open", "sent_to_kitchen", "ready"])
+    .lt("created_at", dayEnd)
+    .order("created_at")
+    .limit(200);
+  if (error) return { key: "room_orders", title, severity: "ok", count: 0, detail: okDetail, items: [] };
+  const rows = (data ?? []).map((o) => {
+    const where = !o.guest_accepted_at && o.status === "open" ? "never accepted" : o.served_at ? `delivered, ${o.guest_payment === "room" ? "not on the room bill" : "not paid"}` : "not delivered";
+    return `${o.tab_label ?? "A room"} · #${o.order_number} · ${Number(o.subtotal).toLocaleString("en-NG")} · ${where}`;
+  });
+  return build(
+    "room_orders",
+    title,
+    rows,
+    "warning",
+    "These orders from rooms aren't finished, so nothing for them is on a bill or in tonight's revenue. Deliver and settle them, or decline them, under Restaurant & Bar, Orders, From rooms.",
+    okDetail,
+    "restaurant-bar/orders?tab=rooms",
+  );
+}
+
 export type AuditChecksResult = {
   date: string;
   businessDate: string;
@@ -210,6 +244,8 @@ export async function runAuditChecks(service: SupabaseClient, tenantId: string, 
       "restaurant-bar",
     ),
   );
+
+  checks.push(await roomOrdersCheck(service, tenantId, end));
 
   // Stays that left owing money (or being owed), over the last 45 days.
   const left = (recentOut.data ?? []) as unknown as StayRow[];

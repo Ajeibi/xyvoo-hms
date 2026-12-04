@@ -50,8 +50,12 @@ import { cn } from "@/lib/utils";
 import { toastError, toastSuccess } from "@/lib/app-toast";
 import { HmsAlert, HmsEmptyState, HmsField, HmsPageHeader, HmsPill, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { HmsFilterChips } from "@/components/hms/hms-ui-client";
+import { FbRoomOrdersPanel } from "@/components/hms/fb/FbRoomOrdersPanel";
 
 const CLOCK_MS = 15_000;
+
+/** Orders guests placed from their room live in the "From rooms" tab, not in the till's list. */
+const notFromRoom = (order: FbOrderWithItems) => order.source !== "guest_room";
 
 type OrderAction = "charge" | "pos" | "cancel" | "send" | "serve" | "fire" | "split" | "merge" | "line" | "move" | "waive";
 
@@ -127,7 +131,14 @@ export function FbOrdersClient({
   initial: { orders: FbOrderWithItems[] };
   kitchenOverdueMinutes?: number;
 }) {
-  const [orders, setOrders] = useState<FbOrderWithItems[]>(initial.orders);
+  const [orders, setOrders] = useState<FbOrderWithItems[]>(() => initial.orders.filter(notFromRoom));
+  const [view, setView] = useState<"tables" | "rooms">("tables");
+  const [roomWaiting, setRoomWaiting] = useState({ count: 0, late: 0 });
+  const onRoomWaiting = useCallback((count: number, late: number) => setRoomWaiting({ count, late }), []);
+  useEffect(() => {
+    // Links from the front desk and the night audit open straight on the rooms tab.
+    if (new URLSearchParams(window.location.search).get("tab") === "rooms") setView("rooms");
+  }, []);
   const [overdueMinutes, setOverdueMinutes] = useState(initialOverdueMinutes);
   const [busyKeys, setBusyKeys] = useState<Set<string>>(new Set());
   const [capabilities, setCapabilities] = useState<FbRoleCapabilities | null>(null);
@@ -175,7 +186,7 @@ export function FbOrdersClient({
     const res = await fetch(`/api/hotel/fb/orders?slug=${encodeURIComponent(slug)}`);
     const data = await res.json();
     if (res.ok) {
-      setOrders(data.orders ?? []);
+      setOrders(((data.orders ?? []) as FbOrderWithItems[]).filter(notFromRoom));
       if (data.capabilities) setCapabilities(data.capabilities);
       if (typeof data.kitchenOverdueMinutes === "number") {
         setOverdueMinutes(data.kitchenOverdueMinutes);
@@ -1471,6 +1482,48 @@ export function FbOrdersClient({
         </AlertDialogContent>
       </AlertDialog>
 
+      <div role="tablist" aria-label="Which orders" className="flex flex-wrap gap-2 border-b border-slate-200">
+        {(
+          [
+            ["tables", "Tables and counter", orders.length, 0],
+            ["rooms", "From rooms", roomWaiting.count, roomWaiting.late],
+          ] as const
+        ).map(([key, label, count, late]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            id={`fb-orders-tab-${key}`}
+            aria-selected={view === key}
+            aria-controls={`fb-orders-panel-${key}`}
+            onClick={() => setView(key)}
+            className={cn(
+              "-mb-px inline-flex min-h-11 items-center gap-2 border-b-2 px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500",
+              view === key ? "border-xyvoo-blue-deep text-slate-900" : "border-transparent text-slate-600 hover:text-slate-900",
+            )}
+          >
+            {key === "rooms" ? <BedDouble className="h-4 w-4 text-sky-700" aria-hidden /> : null}
+            {label}
+            {count > 0 ? (
+              <span
+                className={cn(
+                  "rounded-full px-2 py-0.5 text-xs font-bold tabular-nums",
+                  late > 0 ? "bg-rose-600 text-white" : key === "rooms" ? "bg-amber-100 text-amber-900" : "bg-slate-100 text-slate-700",
+                )}
+              >
+                {count}
+                <span className="sr-only">{key === "rooms" ? ` waiting to be accepted${late > 0 ? `, ${late} waiting too long` : ""}` : " open"}</span>
+              </span>
+            ) : null}
+          </button>
+        ))}
+      </div>
+
+      <div id="fb-orders-panel-rooms" role="tabpanel" aria-labelledby="fb-orders-tab-rooms" hidden={view !== "rooms"}>
+        <FbRoomOrdersPanel slug={slug} tenantId={tenantId} currency={currency} hidden={view !== "rooms"} onWaitingCount={onRoomWaiting} />
+      </div>
+
+      <div id="fb-orders-panel-tables" role="tabpanel" aria-labelledby="fb-orders-tab-tables" hidden={view !== "tables"} className="space-y-4">
       <HmsFilterChips<OrderStage | "all">
         label="Show orders by stage"
         meaning="food"
@@ -1884,6 +1937,7 @@ export function FbOrdersClient({
             );
           })
         )}
+      </div>
       </div>
     </div>
   );

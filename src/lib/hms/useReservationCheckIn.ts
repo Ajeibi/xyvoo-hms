@@ -45,10 +45,13 @@ export function useReservationCheckIn({
   const [guestRemarks, setGuestRemarks] = useState("");
   const [managerPin, setManagerPin] = useState("");
   const [checkedInByUserId, setCheckedInByUserId] = useState("");
+  /** The room-service PIN and "My stay" link made at check-in; shown once on the done step. */
+  const [roomOrder, setRoomOrder] = useState<{ pin: string; linkToken: string | null } | null>(null);
 
   useEffect(() => {
     if (!active || !row) return;
     setStep("verify");
+    setRoomOrder(null);
     setError(null);
     setManagerPin("");
     const staffDefault =
@@ -136,6 +139,7 @@ export function useReservationCheckIn({
       return;
     }
     toastSuccess("Guest checked in", row.confirmationCode);
+    setRoomOrder(typeof data.roomOrderPin === "string" ? { pin: data.roomOrderPin, linkToken: typeof data.roomOrderLinkToken === "string" ? data.roomOrderLinkToken : null } : null);
     setStep("done");
     onSuccess();
   }
@@ -157,5 +161,6 @@ export function useReservationCheckIn({
     checkedInByUserId,
     settlementLabel,
     completeCheckIn,
+    roomOrder,
   };
 }
