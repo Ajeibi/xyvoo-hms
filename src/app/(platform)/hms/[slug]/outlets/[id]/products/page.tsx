@@ -9,6 +9,7 @@ import { getHotelTenantBySlug } from "@/lib/hms/data";
 import { canManageOutlet, outletForPage } from "@/lib/hms/outlet-access";
 import { outletHomePath } from "@/lib/hms/outlet-keys";
 import { listOutletCatalog } from "@/lib/hms/outlet-products";
+import { loadServiceSetups } from "@/lib/hms/outlet-services";
 import { normalizePricingSetup } from "@/lib/hms/room-pricing";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 
@@ -23,7 +24,11 @@ export default async function OutletProductsPage({ params }: { params: Promise<{
   if (!outlet || !tenant) redirect(access.homePath);
   // A bar / food outlet keeps its menu in the restaurant and bar system.
   if (outlet.template === "fnb") redirect(outletHomePath(slug, outlet.id));
-  const { products, categories, available } = await listOutletCatalog(createServerSupabaseClient(), tenant.id, outlet.id);
+  const service = createServerSupabaseClient();
+  const [{ products, categories, available }, services] = await Promise.all([
+    listOutletCatalog(service, tenant.id, outlet.id),
+    loadServiceSetups(service, tenant.id, outlet.id),
+  ]);
   const currency = normalizePricingSetup(tenant.pricing_setup).currency;
 
   return (
@@ -44,6 +49,8 @@ export default async function OutletProductsPage({ params }: { params: Promise<{
             currency={currency}
             initialProducts={products}
             initialCategories={categories}
+            initialSetups={services.setups}
+            servicesAvailable={services.available}
           />
         ) : (
           <HmsAlert message="Products aren't switched on yet. The database update (20261229110000_hms_outlet_products) hasn't been run." />

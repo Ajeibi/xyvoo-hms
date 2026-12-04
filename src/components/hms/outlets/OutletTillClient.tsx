@@ -18,6 +18,7 @@ import {
   type Shift,
   type TillProduct,
 } from "@/lib/hms/outlet-till-rules";
+import { basketMinutes, formatMinutes } from "@/lib/hms/outlet-service-rules";
 
 type CartLine = { productId: string; qty: number };
 type PayRow = { key: number; method: PaymentMethod; amount: string; tendered: string; guest: GuestHit | null };
@@ -132,6 +133,8 @@ export function OutletTillClient({
   };
 
   const short = lines.filter((l) => l.product.kind === "stock" && l.product.onHand != null && l.qty > l.product.onHand);
+  // Time items (Phase 8): the time this sale buys, so the attendant can set the PC for it.
+  const timeSold = basketMinutes(lines.map((l) => ({ qty: l.qty, minutes: l.product.minutes ?? null })));
 
   const startPaying = () => {
     setError("");
@@ -303,6 +306,7 @@ export function OutletTillClient({
                       <span className="mt-1 flex items-center justify-between gap-1">
                         <span className="font-semibold tabular-nums text-slate-900">{money(p.price)}</span>
                         {p.kind === "stock" ? <span className={`text-xs ${out ? "text-red-700" : "text-slate-500"}`}>{out ? "None left" : `${fmtQty(p.onHand ?? 0)} left`}</span> : null}
+                        {p.minutes ? <span className="text-xs text-slate-500">{formatMinutes(p.minutes)}</span> : null}
                       </span>
                     </button>
                   );
@@ -318,6 +322,10 @@ export function OutletTillClient({
             <HmsCard title={`Sale ${receiptNo(done.sale.number)} done`} icon={CheckCircle2} meaning="money">
               <div className="space-y-3 text-sm">
                 <p className="text-2xl font-semibold tabular-nums text-slate-900">{money(done.sale.total)}</p>
+                {(() => {
+                  const m = basketMinutes(done.sale.lines.map((l) => ({ qty: l.qty, minutes: products.find((p) => p.id === l.productId)?.minutes ?? null })));
+                  return m > 0 ? <p className="rounded-lg bg-blue-50 px-3 py-2 text-base font-semibold text-blue-900">Time bought: {formatMinutes(m)}</p> : null;
+                })()}
                 {done.change > 0 ? (
                   <p className="rounded-lg bg-amber-50 px-3 py-2 text-base font-semibold text-amber-900">Give change: {money(done.change)}</p>
                 ) : null}
@@ -362,6 +370,9 @@ export function OutletTillClient({
                     </li>
                   ))}
                 </ul>
+                {timeSold > 0 ? (
+                  <p className="rounded-lg bg-blue-50 px-3 py-2 text-sm font-medium text-blue-900">Time bought: {formatMinutes(timeSold)}</p>
+                ) : null}
                 {short.length ? (
                   <HmsAlert message={`Not enough on the shelf: ${short.map((l) => `${l.product.name} (${fmtQty(l.product.onHand ?? 0)} left)`).join(", ")}.`} />
                 ) : null}

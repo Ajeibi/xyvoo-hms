@@ -50,6 +50,8 @@ export type TillProduct = {
   categoryId: string | null;
   price: number;
   onHand: number | null;
+  /** A time item's length in minutes ("1 hour browsing" = 60), else null (outlets plan, Phase 8). */
+  minutes?: number | null;
 };
 
 export type SaleLine = { productId: string; name: string; kind: string; qty: number; unitPrice: number; lineTotal: number };

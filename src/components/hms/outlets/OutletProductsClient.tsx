@@ -19,8 +19,14 @@ import {
   type OutletProduct,
   type OutletProductKind,
 } from "@/lib/hms/outlet-product-rules";
+import { EMPTY_SETUP, MAX_USES, TIME_PRESETS, formatMinutes, serviceCost, type ServiceSetup } from "@/lib/hms/outlet-service-rules";
+
+type UseDraft = { consumableId: string; qty: string };
 
 type Draft = {
+  /** Service set-up (Phase 8): the time it sells and what it uses up each time. */
+  minutes: string;
+  uses: UseDraft[];
   name: string;
   kind: OutletProductKind;
   categoryId: string;
@@ -35,7 +41,9 @@ type Draft = {
   safetyDays: string;
 };
 
-const draftFrom = (p: OutletProduct): Draft => ({
+const draftFrom = (p: OutletProduct, setup: ServiceSetup = EMPTY_SETUP): Draft => ({
+  minutes: setup.minutes == null ? "" : String(setup.minutes),
+  uses: setup.uses.map((u) => ({ consumableId: u.consumableId, qty: String(u.qty) })),
   name: p.name,
   kind: p.kind,
   categoryId: p.categoryId ?? "",
@@ -51,6 +59,8 @@ const draftFrom = (p: OutletProduct): Draft => ({
 });
 
 const emptyDraft = (kind: OutletProductKind, barcode = ""): Draft => ({
+  minutes: "",
+  uses: [],
   name: "",
   kind,
   categoryId: "",
@@ -87,6 +97,8 @@ export function OutletProductsClient({
   currency,
   initialProducts,
   initialCategories,
+  initialSetups = {},
+  servicesAvailable = false,
 }: {
   slug: string;
   outlet: { id: string; name: string; template: OutletTemplate; paused: boolean };
@@ -94,9 +106,14 @@ export function OutletProductsClient({
   currency: string;
   initialProducts: OutletProduct[];
   initialCategories: OutletCategory[];
+  /** Service set-ups by product id (outlets plan, Phase 8). */
+  initialSetups?: Record<string, ServiceSetup>;
+  /** False until migration 20270107100000 has run. */
+  servicesAvailable?: boolean;
 }) {
   const api = `/api/hotel/outlets/${outlet.id}`;
   const [products, setProducts] = useState(initialProducts);
+  const [setups, setSetups] = useState(initialSetups);
   const [categories, setCategories] = useState(initialCategories);
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("");
@@ -121,6 +138,11 @@ export function OutletProductsClient({
   useEffect(() => setCameraSupported(typeof window !== "undefined" && "BarcodeDetector" in window), []);
 
   const catName = useMemo(() => new Map(categories.map((c) => [c.id, c.name])), [categories]);
+  const productById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
+  const avgCost = useMemo(() => new Map(products.map((p) => [p.id, p.avgCost])), [products]);
+  /** What a service can use up: stock items and used-up items still on the list. */
+  const usable = useMemo(() => products.filter((p) => p.active && p.kind !== "service"), [products]);
+  const setupOf = (id: string) => setups[id] ?? EMPTY_SETUP;
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
     return products.filter(
@@ -150,7 +172,7 @@ export function OutletProductsClient({
     if (found) {
       setHighlight(found.id);
       setShowArchived((s) => s || !found.active);
-      if (writable) setEditing({ id: found.id, draft: draftFrom(found) });
+      if (writable) setEditing({ id: found.id, draft: draftFrom(found, setupOf(found.id)) });
       document.getElementById(`product-${found.id}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
       return;
     }
@@ -221,6 +243,26 @@ export function OutletProductsClient({
         ? await call<{ product: OutletProduct }>("/products", "PATCH", { action: "update", productId: editing.id, ...payload })
         : await call<{ product: OutletProduct }>("/products", "POST", payload);
       upsert(data.product);
+      // The service set-up is saved next (a new product needs its id first). A product that stops being a
+      // service drops its set-up.
+      const had = editing.id ? setupOf(editing.id) : EMPTY_SETUP;
+      const hadSetup = had.minutes != null || had.uses.length > 0;
+      const wantSetup = d.kind === "service" && (d.minutes.trim() !== "" || d.uses.some((u) => u.consumableId));
+      if (servicesAvailable && (wantSetup || hadSetup)) {
+        const setupBody =
+          d.kind === "service"
+            ? { minutes: d.minutes.trim(), uses: d.uses.filter((u) => u.consumableId).map((u) => ({ consumableId: u.consumableId, qty: u.qty || "1" })) }
+            : { minutes: "", uses: [] };
+        try {
+          const saved = await call<{ setup: ServiceSetup }>("/products/service", "POST", { productId: data.product.id, ...setupBody });
+          setSetups((s) => ({ ...s, [data.product.id]: saved.setup }));
+        } catch (err) {
+          // The product itself is saved: keep the form open on it so the set-up can be fixed.
+          setEditing({ id: data.product.id, draft: { ...d } });
+          setFormError(`Saved ${data.product.name}, but not its time or used-up items: ${(err as Error).message}`);
+          return;
+        }
+      }
       setHighlight(data.product.id);
       setEditing(null);
       toastSuccess(editing.id ? "Saved" : `${data.product.name} added`);
@@ -461,6 +503,98 @@ export function OutletProductsClient({
                 </HmsField>
               </div>
             ) : null}
+            {d.kind === "service" ? (
+              servicesAvailable ? (
+                <div className="space-y-4 rounded-xl border border-slate-200 p-3">
+                  <HmsField id="p-minutes" label="Time it sells, in minutes" optional hint="For a time item such as 1 hour browsing. The till adds up the time sold. No running clock.">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        id="p-minutes"
+                        inputMode="numeric"
+                        className={`${hmsInput} max-w-32`}
+                        value={d.minutes}
+                        onChange={(e) => setD({ minutes: e.target.value })}
+                      />
+                      {TIME_PRESETS.map((m) => (
+                        <button key={m} type="button" className={hmsButton.small} aria-pressed={d.minutes === String(m)} onClick={() => setD({ minutes: String(m) })}>
+                          {formatMinutes(m)}
+                        </button>
+                      ))}
+                    </div>
+                  </HmsField>
+                  <div>
+                    <p className="text-sm font-medium text-slate-800">Uses up each time <span className="font-normal text-slate-500">(optional)</span></p>
+                    <p className="mb-2 text-sm text-slate-600">Stock taken off the shelf every time this is sold, such as 1 sheet of paper for printing a page.</p>
+                    {d.uses.length ? (
+                      <ul className="mb-2 space-y-2">
+                        {d.uses.map((u, i) => {
+                          const used = productById.get(u.consumableId);
+                          return (
+                            <li key={i} className="flex flex-wrap items-center gap-2">
+                              <select
+                                className={`${hmsInput} min-w-48 flex-1`}
+                                aria-label="Item used up"
+                                value={u.consumableId}
+                                onChange={(e) => setD({ uses: d.uses.map((x, j) => (j === i ? { ...x, consumableId: e.target.value } : x)) })}
+                              >
+                                <option value="">Pick an item</option>
+                                {usable
+                                  .filter((p) => p.id === u.consumableId || !d.uses.some((x) => x.consumableId === p.id))
+                                  .map((p) => (
+                                    <option key={p.id} value={p.id}>
+                                      {p.name}
+                                    </option>
+                                  ))}
+                              </select>
+                              <input
+                                inputMode="decimal"
+                                className={`${hmsInput} w-24`}
+                                aria-label="How many each time"
+                                value={u.qty}
+                                onChange={(e) => setD({ uses: d.uses.map((x, j) => (j === i ? { ...x, qty: e.target.value } : x)) })}
+                              />
+                              <span className="text-sm text-slate-600">{used?.unit ?? ""}</span>
+                              <button type="button" className={hmsButton.quiet} aria-label="Remove" onClick={() => setD({ uses: d.uses.filter((_, j) => j !== i) })}>
+                                <X className="h-4 w-4" aria-hidden />
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    ) : null}
+                    {usable.length ? (
+                      <button
+                        type="button"
+                        className={hmsButton.small}
+                        disabled={d.uses.length >= MAX_USES}
+                        onClick={() => setD({ uses: [...d.uses, { consumableId: "", qty: "1" }] })}
+                      >
+                        <Plus className="h-4 w-4" aria-hidden /> Add an item
+                      </button>
+                    ) : (
+                      <p className="text-sm text-slate-600">Add the stock it uses (as a &ldquo;Used up, not sold&rdquo; product) first, then pick it here.</p>
+                    )}
+                    {d.uses.some((u) => u.consumableId) ? (
+                      <p className="mt-2 text-sm text-slate-700">
+                        Costs about{" "}
+                        {formatMoney(
+                          serviceCost(
+                            d.uses.filter((u) => u.consumableId).map((u) => ({ consumableId: u.consumableId, qty: Number(u.qty) || 0 })),
+                            avgCost,
+                          ),
+                          currency,
+                        )}{" "}
+                        each time, at today&apos;s cost prices.
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+              ) : (
+                <p className="rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-600">
+                  Time items and stock used up per service come with a database update (20270107100000) that hasn&apos;t been run yet.
+                </p>
+              )
+            ) : null}
             {formError ? <HmsAlert message={formError} /> : null}
             <div className="flex flex-wrap gap-2">
               <button type="button" className={hmsButton.primary} disabled={saving || !d.name.trim()} onClick={save}>
@@ -659,6 +793,20 @@ export function OutletProductsClient({
                     <td className="py-2 pr-3">
                       <span className="font-medium text-slate-900">{p.name}</span>
                       {p.categoryId ? <span className="block text-xs text-slate-500">{catName.get(p.categoryId)}</span> : null}
+                      {p.kind === "service" && (setupOf(p.id).minutes != null || setupOf(p.id).uses.length) ? (
+                        <span className="block text-xs text-slate-500">
+                          {[
+                            setupOf(p.id).minutes != null ? formatMinutes(setupOf(p.id).minutes!) : null,
+                            setupOf(p.id).uses.length
+                              ? `uses ${setupOf(p.id)
+                                  .uses.map((u) => `${productById.get(u.consumableId)?.name ?? "an item"} × ${u.qty}`)
+                                  .join(", ")}`
+                              : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </span>
+                      ) : null}
                       {!p.active ? <HmsPill tone="amber">Archived</HmsPill> : null}
                     </td>
                     <td className="py-2 pr-3 font-mono text-xs">{p.barcode ?? <span className="text-slate-400">none</span>}</td>
@@ -675,7 +823,7 @@ export function OutletProductsClient({
                             className={hmsButton.quiet}
                             onClick={() => {
                               setFormError("");
-                              setEditing({ id: p.id, draft: draftFrom(p) });
+                              setEditing({ id: p.id, draft: draftFrom(p, setupOf(p.id)) });
                               window.scrollTo({ top: 0, behavior: "smooth" });
                             }}
                           >

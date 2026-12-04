@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { postingDate } from "@/lib/hms/business-date";
 import { bookOutletEventsSoon } from "@/lib/hms/outlet-accounting";
 import { checkOutletLowStockSoon } from "@/lib/hms/outlet-cover";
+import { loadTimeMinutes } from "@/lib/hms/outlet-services";
 import { tillErrorMessage, type GuestHit, type PaymentMethod, type Sale, type SaleInput, type Shift, type ShiftSummary, type TillProduct } from "@/lib/hms/outlet-till-rules";
 import type { Actor } from "@/lib/hms/outlet-stock";
 
@@ -39,7 +40,7 @@ const toShift = (r: Record<string, unknown>): Shift => ({
 
 /** What can be sold: active stock items and services, with what is on the shelf for stock items. */
 export async function loadTillProducts(service: SupabaseClient, tenantId: string, outletId: string): Promise<TillProduct[]> {
-  const [products, stock] = await Promise.all([
+  const [products, stock, minutes] = await Promise.all([
     service
       .schema("hotel")
       .from("outlet_products")
@@ -51,6 +52,7 @@ export async function loadTillProducts(service: SupabaseClient, tenantId: string
       .order("name")
       .limit(5000),
     service.schema("hotel").from("outlet_stock").select("product_id, on_hand").eq("tenant_id", tenantId).eq("outlet_id", outletId).limit(5000),
+    loadTimeMinutes(service, tenantId, outletId),
   ]);
   const onHand = new Map((stock.data ?? []).map((r) => [String(r.product_id), num(r.on_hand)]));
   return (products.data ?? []).map((p) => ({
@@ -62,6 +64,7 @@ export async function loadTillProducts(service: SupabaseClient, tenantId: string
     categoryId: (p.category_id as string | null) ?? null,
     price: num(p.sell_price),
     onHand: p.kind === "stock" ? (onHand.get(String(p.id)) ?? 0) : null,
+    minutes: p.kind === "service" ? (minutes.get(String(p.id)) ?? null) : null,
   }));
 }
 
