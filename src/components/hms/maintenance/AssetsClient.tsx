@@ -79,7 +79,6 @@ export function AssetForm({
   return (
     <HmsCard id="asset-form" title={asset ? `Edit ${asset.name}` : "Add equipment"} description="Anything you service or repair: air conditioners, pumps, generators, lifts, door locks.">
       <form onSubmit={submit} className="space-y-4">
-        <HmsAlert message={error} />
         <div className="grid gap-4 sm:grid-cols-2">
           <HmsField id="a-name" label="Name">
             <input id="a-name" className={hmsInput} value={f.name} onChange={(e) => set("name", e.target.value)} maxLength={160} placeholder="Split AC, Room 204" />
@@ -146,6 +145,8 @@ export function AssetForm({
         <HmsField id="a-notes" label="Notes" optional>
           <textarea id="a-notes" className={hmsInput} rows={2} value={f.notes} onChange={(e) => set("notes", e.target.value)} maxLength={2000} />
         </HmsField>
+        {/* Next to the button, so the message is in sight when the save is refused. */}
+        <HmsAlert message={error} />
         <div className="flex gap-2">
           <button type="submit" disabled={busy} className={hmsButton.primary}>
             {busy ? "Saving…" : "Save"}

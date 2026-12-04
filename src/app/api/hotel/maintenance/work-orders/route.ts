@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { authMaintenance, fail, isFailure } from "@/lib/hms/maintenance-api";
 import { createWorkOrder, listWorkOrders } from "@/lib/hms/maintenance-orders";
-import { takeRoomOutOfOrder } from "@/lib/hms/maintenance-rooms";
+import { adoptBlock, takeRoomOutOfOrder } from "@/lib/hms/maintenance-rooms";
 import { WO_PRIORITIES, WO_SOURCES, WO_STATUSES } from "@/lib/hms/maintenance-shared";
 import { MT_MAX_ACTION_AGE_HOURS, mtMetaSchema, mtPhotosSchema, storeMaintenancePhotos } from "@/lib/hms/maintenance-offline";
 import { addEvent } from "@/lib/hms/maintenance-orders";
@@ -29,6 +29,8 @@ const PostSchema = z.object({
   technicianId: z.string().uuid().optional(),
   externalRef: z.string().max(120).optional(),
   takeRoomOutOfOrder: z.boolean().optional(),
+  /** The room is already blocked by the front desk: this order holds that block, and finishing it lifts it. */
+  adoptBlockId: z.string().uuid().optional(),
   expectedBackAt: z.string().optional(),
   /** A fault logged on a device and sent later: the queued contract (clientRef, offlineAt, photos). */
   photos: mtPhotosSchema,
@@ -58,13 +60,16 @@ export async function POST(req: Request) {
     const a = await authMaintenance(body.slug);
     if (isFailure(a)) return a;
     const { auth, caps, actor } = a;
-    if ((body.technicianId || body.takeRoomOutOfOrder) && !caps.canManage) {
+    if ((body.technicianId || body.takeRoomOutOfOrder || body.adoptBlockId) && !caps.canManage) {
       return fail("Only the head of Maintenance or a manager can assign a technician or take a room out of order.", 403);
+    }
+    if (body.takeRoomOutOfOrder && body.adoptBlockId) {
+      return fail("This room is already out of order. Link the front desk block instead of adding a second one.");
     }
 
     if (body.clientRef) {
       // A queued fault. Assigning and room blocks stay online only (plan 7), so they are refused here.
-      if (body.technicianId || body.takeRoomOutOfOrder) {
+      if (body.technicianId || body.takeRoomOutOfOrder || body.adoptBlockId) {
         return fail("Assigning a technician or taking a room out of order needs a connection. Raise the fault, then do it from the order.");
       }
       const clientRef = body.clientRef;
@@ -141,6 +146,9 @@ export async function POST(req: Request) {
     let roomError: string | null = null;
     if (body.takeRoomOutOfOrder && !result.existing) {
       const r = await takeRoomOutOfOrder(auth.service, auth.tenant.id, result.workOrder.id, actor, { expectedBackAt: body.expectedBackAt });
+      roomError = r.error;
+    } else if (body.adoptBlockId && !result.existing) {
+      const r = await adoptBlock(auth.service, auth.tenant.id, result.workOrder.id, body.adoptBlockId, actor);
       roomError = r.error;
     }
     return NextResponse.json(

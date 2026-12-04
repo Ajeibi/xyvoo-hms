@@ -21,7 +21,7 @@ export default async function HMSLayout({
 }) {
   const access = await getHmsAccessContext(slug);
 
-  if (!access.userId) {
+  if (!access.userId || access.notMember) {
     redirect(access.homePath);
   }
 

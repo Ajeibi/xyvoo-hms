@@ -10,7 +10,8 @@ import { useOffline } from "@/components/hms/pwa/offline/offline-context";
 import { faultAction } from "@/lib/hms/pwa/offline/maintenance-actions";
 import { PRIORITY_LABEL, WO_PRIORITIES, type CategoryRow, type Technician, type WoPriority } from "@/lib/hms/maintenance-shared";
 
-export type RoomChoice = { id: string; code: string };
+/** `block`: the room is out of sale now (a front desk block), and which order holds it, if any. */
+export type RoomChoice = { id: string; code: string; block?: { blockId: string; reason: string; heldBy: string | null } | null };
 export type AssetChoice = { id: string; label: string; roomUnitId: string | null };
 
 /** The "Report a fault" form. Anyone on staff can use it; assigning and room blocking need Maintenance access. */
@@ -46,6 +47,7 @@ export function WorkOrderForm({
   const [priority, setPriority] = useState<WoPriority>("normal");
   const [technicianId, setTechnicianId] = useState("");
   const [outOfOrder, setOutOfOrder] = useState(false);
+  const [linkBlock, setLinkBlock] = useState(true);
   const [backAt, setBackAt] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -56,6 +58,9 @@ export function WorkOrderForm({
 
   const activeTechs = technicians.filter((t) => t.active);
   const roomChosen = where === "room" ? roomUnitId : where === "asset" ? (assets.find((a) => a.id === assetId)?.roomUnitId ?? "") : "";
+  // Already out of sale: the order takes over the front desk's block instead of adding a second one.
+  const roomBlock = roomChosen ? (rooms.find((r) => r.id === roomChosen)?.block ?? null) : null;
+  const adoptBlockId = canManage && roomBlock && !roomBlock.heldBy && linkBlock ? roomBlock.blockId : undefined;
 
   function pickCategory(name: string) {
     setCategory(name);
@@ -115,14 +120,19 @@ export function WorkOrderForm({
       locationText: where === "area" ? area.trim() : undefined,
       assetId: where === "asset" ? assetId : undefined,
       technicianId: canManage && technicianId ? technicianId : undefined,
-      takeRoomOutOfOrder: canManage && outOfOrder && Boolean(roomChosen) ? true : undefined,
-      expectedBackAt: canManage && outOfOrder && backAt ? new Date(backAt).toISOString() : undefined,
+      takeRoomOutOfOrder: canManage && outOfOrder && Boolean(roomChosen) && !roomBlock ? true : undefined,
+      expectedBackAt: canManage && outOfOrder && backAt && !roomBlock ? new Date(backAt).toISOString() : undefined,
+      adoptBlockId,
     });
     setBusy(false);
     if (err) return setError(err);
     if (data?.roomError) {
       // The order was saved; only the room block failed. Say so and open the order.
-      alert(`The work order was saved, but the room could not be taken out of order: ${data.roomError}`);
+      alert(
+        adoptBlockId
+          ? `The work order was saved, but the front desk block could not be linked: ${data.roomError}`
+          : `The work order was saved, but the room could not be taken out of order: ${data.roomError}`,
+      );
     }
     onDone?.();
     if (data?.workOrder?.id) router.push(`/hms/${slug}/maintenance/orders/${data.workOrder.id}`);
@@ -132,7 +142,6 @@ export function WorkOrderForm({
   return (
     <HmsCard id="new-work-order" title="Report a fault" description="Describe the problem and where it is. Maintenance will see it straight away.">
       <form onSubmit={submit} className="space-y-4">
-        <HmsAlert message={error} />
         {savedOffline ? (
           <p role="status" className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
             Fault saved on this device. It will be sent when the connection is back. You can log another.
@@ -219,7 +228,19 @@ export function WorkOrderForm({
                 ))}
               </select>
             </HmsField>
-            {roomChosen ? (
+            {roomBlock?.heldBy ? (
+              <p className="text-sm text-slate-700">
+                This room is already out of order{roomBlock.reason ? ` (${roomBlock.reason})` : ""}, held by {roomBlock.heldBy}.
+              </p>
+            ) : roomBlock ? (
+              <label className="flex items-start gap-2 text-sm text-slate-800">
+                <input type="checkbox" className="mt-1" checked={linkBlock} onChange={(e) => setLinkBlock(e.target.checked)} />
+                <span>
+                  The front desk has already taken this room out of order{roomBlock.reason ? ` (${roomBlock.reason})` : ""}. Link that block to this
+                  order, so finishing the job puts the room back for cleaning.
+                </span>
+              </label>
+            ) : roomChosen ? (
               <div className="space-y-2">
                 <label className="flex items-start gap-2 text-sm text-slate-800">
                   <input type="checkbox" className="mt-1" checked={outOfOrder} onChange={(e) => setOutOfOrder(e.target.checked)} />
@@ -236,6 +257,8 @@ export function WorkOrderForm({
             ) : null}
           </div>
         ) : null}
+        {/* Next to the button, so the message is in sight when the save is refused. */}
+        <HmsAlert message={error} />
         <div className="flex flex-wrap gap-2">
           <button type="submit" disabled={busy} className={hmsButton.primary}>
             {busy ? "Saving…" : "Raise work order"}

@@ -16,6 +16,7 @@ import {
   type HmsSectionKey,
 } from "@/lib/hms/department-access";
 import { loadOutlets, outletInfos } from "@/lib/hms/outlets";
+import { getUserHotelDashboardPath } from "@/lib/auth/redirects";
 import { isOutletKey, outletIdFromKey, type OutletInfo } from "@/lib/hms/outlet-keys";
 
 export type HmsAccessContext = {
@@ -49,6 +50,8 @@ export type HmsAccessContext = {
   supportUntil?: string | null;
   /** The points of sale among departmentRoles (name, template, status), for labels and the outlet pages. */
   outlets?: OutletInfo[];
+  /** Signed in, but with no membership at this hotel: every page sends them to homePath. */
+  notMember?: boolean;
 };
 
 export async function getHotelRoleAccess(slug: string) {
@@ -132,6 +135,30 @@ export const getHmsAccessContext = cache(async (slug: string): Promise<HmsAccess
       .eq("user_id", actingId)
       .maybeSingle(),
   ]);
+
+  // No membership here (or support time is up): nothing of this hotel is open to them, not even its alerts.
+  // They go to their own hotel instead. Without this, a login's own department_role metadata opened that
+  // department at any hotel, and everyone else fell through to this hotel's notifications page.
+  if (!membership) {
+    const ownHome = await getUserHotelDashboardPath(user.id).catch(() => null);
+    return {
+      userId: user.id,
+      role: null,
+      departmentRole: null,
+      departmentRoles: [],
+      isOwnerOrAdmin: false,
+      canAccessAllDepartments: false,
+      roleLabel: "No access",
+      currentUserName: fullNameFromMetadata || user.email || "Hotel User",
+      hotelDisplayName: slug,
+      logoUrl: null,
+      homePath: ownHome || "/register",
+      settingsPath: ownHome || "/register",
+      navItems: [],
+      allowedSections: [],
+      notMember: true,
+    };
+  }
 
   const role = membership?.role || null;
   const standing = {

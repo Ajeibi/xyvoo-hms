@@ -207,6 +207,40 @@ export async function listBlockedRoomsWithoutOrder(service: SupabaseClient, tena
     .sort((a, b) => a.roomCode.localeCompare(b.roomCode, undefined, { numeric: true }));
 }
 
+/** A room's active front desk block, as the Report a fault form shows it. */
+export type RoomBlockInfo = { blockId: string; reason: string; heldBy: string | null };
+
+/**
+ * Each room that is out of sale now, keyed by room id: a block no order holds comes first (the form offers
+ * to link it), otherwise the order number that already holds one.
+ */
+export async function listActiveRoomBlocks(service: SupabaseClient, tenantId: string): Promise<Record<string, RoomBlockInfo>> {
+  const { data: blocks } = await service
+    .schema("hotel")
+    .from("room_blocks")
+    .select("id, room_unit_id, reason, start_at")
+    .eq("tenant_id", tenantId)
+    .eq("active", true)
+    .neq("block_type", "soft")
+    .order("start_at", { ascending: true });
+  const list = (blocks ?? []) as any[];
+  if (list.length === 0) return {};
+  const { data: linked } = await service
+    .schema("hotel")
+    .from("maintenance_work_orders")
+    .select("room_block_id, wo_number")
+    .eq("tenant_id", tenantId)
+    .in("room_block_id", list.map((b) => b.id));
+  const holder = new Map((linked ?? []).map((l: any) => [l.room_block_id as string, l.wo_number as string]));
+  const out: Record<string, RoomBlockInfo> = {};
+  for (const b of list) {
+    const info: RoomBlockInfo = { blockId: b.id, reason: b.reason ?? "", heldBy: holder.get(b.id) ?? null };
+    const current = out[b.room_unit_id];
+    if (!current || (current.heldBy && !info.heldBy)) out[b.room_unit_id] = info;
+  }
+  return out;
+}
+
 /**
  * The front desk lifted a block that one or more work orders hold. Each order lets go of the
  * block (so the dashboard stops counting the room as out of order) but keeps

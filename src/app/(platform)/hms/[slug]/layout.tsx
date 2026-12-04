@@ -62,7 +62,7 @@ export default async function HmsSlugLayout({
   const { slug } = await params;
   const access = await getHmsAccessContext(slug);
 
-  if (!access.userId) {
+  if (!access.userId || access.notMember) {
     redirect(access.homePath);
   }
   // A suspended login is shut out at once; a new one must replace its temporary password first.

@@ -179,7 +179,10 @@ export function createOfflineManager(cfg: { slug: string; userId: string; app: s
   }
 
   function evaluateUpdate() {
-    set({ updateBlocked: state.updateReady || state.updateRequired ? updateBlockedReason() : null });
+    // Only tell subscribers when the reason changes: this runs on every keystroke, and a needless
+    // re-render there resets controlled inputs before React sees the typed character.
+    const updateBlocked = state.updateReady || state.updateRequired ? updateBlockedReason() : null;
+    if (updateBlocked !== state.updateBlocked) set({ updateBlocked });
     // Idle with nothing waiting: apply quietly.
     if (state.updateReady && !state.updateBlocked && document.visibilityState === "hidden") applyUpdate();
   }

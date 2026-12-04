@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { listAssets } from "@/lib/hms/maintenance-assets";
-import { listBlockedRoomsWithoutOrder, type BlockedRoomWithoutOrder } from "@/lib/hms/maintenance-rooms";
+import { listActiveRoomBlocks, listBlockedRoomsWithoutOrder, type BlockedRoomWithoutOrder } from "@/lib/hms/maintenance-rooms";
 import { listCategories, listTechnicians, getMaintenanceSettings } from "@/lib/hms/maintenance-settings";
 import { listSchedules } from "@/lib/hms/maintenance-schedules";
 import { OPEN_STATUSES, isOverdue, type CategoryRow, type MaintenanceSchedule, type Technician, type WorkOrder } from "@/lib/hms/maintenance-shared";
@@ -16,15 +16,16 @@ const num = (v: unknown) => {
 
 /** The pick-lists every Maintenance form needs. */
 export async function loadChoices(service: SupabaseClient, tenantId: string) {
-  const [rooms, categories, technicians, settings] = await Promise.all([
+  const [rooms, categories, technicians, settings, blocks] = await Promise.all([
     listRoomUnitsForTenant(tenantId),
     listCategories(service, tenantId, { activeOnly: true }),
     listTechnicians(service, tenantId),
     getMaintenanceSettings(service, tenantId),
+    listActiveRoomBlocks(service, tenantId),
   ]);
   const assets = await listAssets(service, tenantId, { repeatThreshold: settings.repeatFaultThreshold });
   return {
-    rooms: rooms.map((r) => ({ id: r.id, code: r.room_code })),
+    rooms: rooms.map((r) => ({ id: r.id, code: r.room_code, block: blocks[r.id] ?? null })),
     assets: assets
       .filter((a) => a.status !== "retired")
       .map((a) => ({ id: a.id, label: `${a.assetTag} · ${a.name}${a.roomCode ? ` (Room ${a.roomCode})` : a.locationText ? ` (${a.locationText})` : ""}`, roomUnitId: a.roomUnitId })),

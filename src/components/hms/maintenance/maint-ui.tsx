@@ -80,5 +80,10 @@ export function DueText({ wo }: { wo: Pick<WorkOrder, "status" | "slaDueAt"> }) 
   if (wo.status === "completed" || wo.status === "cancelled") return null;
   if (wo.status === "on_hold") return <span className="text-xs text-slate-500">Clock paused</span>;
   const late = isOverdue(wo);
-  return <span className={`text-xs ${late ? "font-semibold text-red-700" : "text-slate-500"}`}>{describeDue(wo.slaDueAt)}</span>;
+  // Worked out from the clock, so the server and the browser can land either side of a minute: that is expected.
+  return (
+    <span suppressHydrationWarning className={`text-xs ${late ? "font-semibold text-red-700" : "text-slate-500"}`}>
+      {describeDue(wo.slaDueAt)}
+    </span>
+  );
 }

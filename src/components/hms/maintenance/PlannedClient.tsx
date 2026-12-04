@@ -91,7 +91,6 @@ function ScheduleForm({
   return (
     <HmsCard id="schedule-form" title={schedule ? "Edit planned job" : "New planned job"} description="A work order is raised for you before each due date.">
       <form onSubmit={submit} className="space-y-4">
-        <HmsAlert message={error} />
         <HmsField id="s-title" label="Job">
           <input id="s-title" className={hmsInput} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} placeholder="Service the generator" />
         </HmsField>
@@ -185,6 +184,8 @@ function ScheduleForm({
         <label className="flex items-center gap-2 text-sm text-slate-800">
           <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> Active (untick to pause)
         </label>
+        {/* Next to the button, so the message is in sight when the save is refused. */}
+        <HmsAlert message={error} />
         <div className="flex gap-2">
           <button type="submit" disabled={busy} className={hmsButton.primary}>
             {busy ? "Saving…" : "Save"}

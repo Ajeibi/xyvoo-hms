@@ -32,7 +32,7 @@ export async function badgeCountFor(service: SupabaseClient, tenantId: string, a
     );
   }
   if (appId === "maintenance") {
-    let q = hotel().from("maintenance_work_orders").select("id", head).eq("tenant_id", tenantId).in("status", ["open", "assigned", "in_progress"]);
+    let q = hotel().from("maintenance_work_orders").select("id", head).eq("tenant_id", tenantId).in("status", ["open", "assigned", "in_progress", "on_hold"]);
     if (who.staffLevel === "staff" && !who.isOwnerOrAdmin) {
       const mine = await technicianIdForUser(service, tenantId, who.userId);
       if (mine) q = q.eq("technician_id", mine);
