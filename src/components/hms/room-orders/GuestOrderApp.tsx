@@ -80,6 +80,8 @@ export default function GuestOrderApp({ hotel, entry }: Props) {
   const [placing, setPlacing] = useState(false);
   const [placeError, setPlaceError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // Set when a phone signed in to one room opens another room's QR card: the room it is signed in to.
+  const [otherRoom, setOtherRoom] = useState<string | null>(null);
   // One reference per basket: a second tap, or a retry after a lost answer, makes one order.
   const clientRef = useRef<string | null>(null);
   const triedLink = useRef(false);
@@ -104,9 +106,14 @@ export default function GuestOrderApp({ hotel, entry }: Props) {
     clientRef.current = null;
   }, [basket, hotel.slug]);
 
-  const loadContext = useCallback(async () => {
-    const res = await fetch(ROOM_ORDERS_ENDPOINT, { cache: "no-store", credentials: "same-origin" });
+  const loadContext = useCallback(async (qr?: string) => {
+    const res = await fetch(qr ? `${ROOM_ORDERS_ENDPOINT}?qr=${encodeURIComponent(qr)}` : ROOM_ORDERS_ENDPOINT, { cache: "no-store", credentials: "same-origin" });
     if (res.status === 401) return "signed_out" as const;
+    if (res.status === 409) {
+      const body = (await res.json().catch(() => ({}))) as { otherRoom?: string };
+      setOtherRoom(body.otherRoom ?? "");
+      return "other_room" as const;
+    }
     if (!res.ok) return "failed" as const;
     const body = (await res.json()) as GuestOrderingContext;
     setCtx(body);
@@ -133,6 +140,7 @@ export default function GuestOrderApp({ hotel, entry }: Props) {
         }
         // Keep the QR code and link token out of the address bar and history.
         window.history.replaceState(null, "", hotel.basePath);
+        setOtherRoom(null);
         const loaded = await loadContext();
         if (loaded !== "ok") {
           setSignInError("Signed in, but the menu didn't load. Please refresh the page.");
@@ -153,8 +161,12 @@ export default function GuestOrderApp({ hotel, entry }: Props) {
     let stop = false;
     (async () => {
       try {
-        const loaded = await loadContext();
+        const loaded = await loadContext(entry.way === "qr" ? entry.code : undefined);
         if (stop || loaded === "ok") return;
+        if (loaded === "other_room") {
+          setPhase("signin");
+          return;
+        }
         if (loaded === "failed") {
           setPhase("failed");
           return;
@@ -308,9 +320,17 @@ export default function GuestOrderApp({ hotel, entry }: Props) {
   };
 
   const signOut = async () => {
-    await fetch(ROOM_ORDERS_SESSION_ENDPOINT, { method: "DELETE", credentials: "same-origin" }).catch(() => undefined);
+    // Show it straight away: on a slow connection the tap used to look like it did nothing.
+    setPhase("loading");
+    const res = await fetch(ROOM_ORDERS_SESSION_ENDPOINT, { method: "DELETE", credentials: "same-origin" }).catch(() => null);
+    if (!res?.ok) {
+      setNotice("We couldn't sign you out. Check your connection and try again.");
+      setPhase("ready");
+      return;
+    }
     setCtx(null);
     setBasket([]);
+    setOtherRoom(null);
     setSignInError(null);
     setPhase("signin");
   };
@@ -337,6 +357,27 @@ export default function GuestOrderApp({ hotel, entry }: Props) {
             Try again
           </button>
         </Centered>
+      ) : null}
+
+      {phase === "signin" && otherRoom !== null ? (
+        <div className="mx-4 mb-2 rounded-xl border border-[var(--ro-line)] bg-[var(--ro-surface)] p-4 text-sm">
+          <p>
+            This phone is signed in to {otherRoom ? `Room ${otherRoom}` : "another room"}. To order for this room, sign in below.
+          </p>
+          <button
+            type="button"
+            className={`${btnQuiet} mt-3`}
+            onClick={async () => {
+              setOtherRoom(null);
+              setPhase("loading");
+              window.history.replaceState(null, "", hotel.basePath);
+              const loaded = await loadContext().catch(() => "failed" as const);
+              if (loaded !== "ok") setPhase(loaded === "failed" ? "failed" : "signin");
+            }}
+          >
+            Back to {otherRoom ? `Room ${otherRoom}` : "my room"}
+          </button>
+        </div>
       ) : null}
 
       {phase === "signin" ? (

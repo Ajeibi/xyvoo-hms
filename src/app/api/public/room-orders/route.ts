@@ -31,6 +31,7 @@ import { createServerSupabaseClient } from "@/lib/supabase/server";
  *
  * GET  /api/public/room-orders            the menu, payment choices and "My orders".
  * GET  /api/public/room-orders?only=orders "My orders" alone (the page asks every 20s).
+ * GET  /api/public/room-orders?qr=<code>  as GET, but 409 when the session is for another room's QR.
  * POST /api/public/room-orders            places an order. Priced here from the menu; the same
  *                                          `clientRef` twice makes one order.
  *
@@ -87,6 +88,16 @@ export async function GET(request: Request) {
     if (!limit.ok) return NextResponse.json({ error: "Too many refreshes. Please wait a minute." }, { status: 429, headers: { ...noStore, "Retry-After": String(limit.retryAfterSeconds) } });
 
     const db = createServerSupabaseClient();
+
+    // Opened from a room's QR card: a phone signed in to another room must not land on that room's menu.
+    const qr = new URL(request.url).searchParams.get("qr")?.toLowerCase();
+    if (qr) {
+      const { data: key } = await db.schema("hotel").from("room_order_keys").select("public_code").eq("tenant_id", tenantId).eq("room_unit_id", session.roomUnitId).maybeSingle();
+      if ((key?.public_code as string | undefined)?.toLowerCase() !== qr) {
+        return NextResponse.json({ error: "This phone is signed in to another room.", otherRoom: session.roomCode }, { status: 409, headers: noStore });
+      }
+    }
+
     const orders = await listGuestOrders(db, tenantId, session.reservationId);
     if (new URL(request.url).searchParams.get("only") === "orders") {
       return renewCookie(NextResponse.json({ orders }, { headers: noStore }), request, session);
