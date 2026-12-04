@@ -5,6 +5,7 @@ import { MaintenanceSubNav } from "@/components/hms/maintenance/maint-ui";
 import { getHmsAccessContext } from "@/lib/hms/access";
 import { getHotelTenantBySlug, listRoomUnitsForTenant } from "@/lib/hms/data";
 import { listAssets, listFixedAssetChoices } from "@/lib/hms/maintenance-assets";
+import { sortRoomsByCode } from "@/lib/hms/maintenance-page";
 import { getMaintenanceCapabilities } from "@/lib/hms/maintenance-rbac";
 import { getMaintenanceSettings, listCategories } from "@/lib/hms/maintenance-settings";
 import { normalizePricingSetup } from "@/lib/hms/room-pricing";
@@ -41,7 +42,7 @@ export default async function MaintenanceAssetsPage({ params }: { params: Promis
         <AssetsClient
           slug={slug}
           assets={assets}
-          rooms={rooms.map((r) => ({ id: r.id, code: r.room_code }))}
+          rooms={sortRoomsByCode(rooms).map((r) => ({ id: r.id, code: r.room_code }))}
           fixedAssets={fixed}
           categories={categories.map((c) => c.name)}
           currency={normalizePricingSetup(tenant.pricing_setup).currency}

@@ -64,6 +64,10 @@ function ScheduleForm({
     if (where === "asset" && !assetId) return setError("Pick the equipment.");
     if (where === "room" && !roomUnitId) return setError("Pick the room.");
     if (where === "area" && !area.trim()) return setError("Say which area it covers.");
+    const lead = leadDays.trim() === "" ? 0 : Number(leadDays);
+    if (!Number.isInteger(lead)) return setError("Lead days must be a whole number.");
+    if (lead < 0) return setError("Lead days can't be below 0.");
+    if (lead > 90) return setError("Lead days can't be more than 90.");
     setBusy(true);
     const { error: err } = await callApi("/api/hotel/maintenance/schedules", "POST", {
       slug,
@@ -76,7 +80,7 @@ function ScheduleForm({
       everyN: n,
       unit,
       nextDue,
-      leadDays: Number(leadDays) || 0,
+      leadDays: lead,
       assetId: where === "asset" ? assetId : null,
       roomUnitId: where === "room" ? roomUnitId : null,
       locationText: where === "area" ? area : null,
@@ -144,7 +148,7 @@ function ScheduleForm({
             </HmsField>
           )}
           <HmsField id="s-lead" label="Raise it this many days early">
-            <input id="s-lead" inputMode="numeric" className={hmsInput} value={leadDays} onChange={(e) => setLeadDays(e.target.value)} />
+            <input id="s-lead" type="number" min={0} max={90} step={1} inputMode="numeric" className={hmsInput} value={leadDays} onChange={(e) => setLeadDays(e.target.value)} />
           </HmsField>
           <HmsField id="s-cat" label="Type" optional>
             <select id="s-cat" className={hmsInput} value={category} onChange={(e) => setCategory(e.target.value)}>

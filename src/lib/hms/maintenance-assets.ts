@@ -120,6 +120,9 @@ export async function saveAsset(
   const name = input.name.trim();
   if (!name) return { error: "Give the equipment a name." };
   if (!isDate(input.installedOn) || !isDate(input.warrantyUntil)) return { error: "Dates must look like 2026-11-30." };
+  if (input.installedOn && input.warrantyUntil && input.warrantyUntil < input.installedOn) {
+    return { error: "The warranty can't end before the equipment was installed." };
+  }
   if (input.roomUnitId) {
     const { data: unit } = await service.schema("hotel").from("room_units").select("id").eq("tenant_id", tenantId).eq("id", input.roomUnitId).maybeSingle();
     if (!unit) return { error: "That room is not in this hotel." };

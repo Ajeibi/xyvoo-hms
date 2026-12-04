@@ -53,6 +53,9 @@ export function AssetForm({
     e.preventDefault();
     setError("");
     if (!f.name.trim()) return setError("Give the equipment a name.");
+    if (f.installedOn && f.warrantyUntil && f.warrantyUntil < f.installedOn) {
+      return setError("The warranty can't end before the equipment was installed.");
+    }
     setBusy(true);
     const { error: err } = await callApi("/api/hotel/maintenance/assets", "POST", {
       slug,
@@ -127,7 +130,7 @@ export function AssetForm({
             <input id="a-installed" type="date" className={hmsInput} value={f.installedOn} onChange={(e) => set("installedOn", e.target.value)} />
           </HmsField>
           <HmsField id="a-warranty" label="Warranty ends" optional>
-            <input id="a-warranty" type="date" className={hmsInput} value={f.warrantyUntil} onChange={(e) => set("warrantyUntil", e.target.value)} />
+            <input id="a-warranty" type="date" className={hmsInput} value={f.warrantyUntil} min={f.installedOn || undefined} onChange={(e) => set("warrantyUntil", e.target.value)} />
           </HmsField>
           {fixedAssets.length > 0 ? (
             <HmsField id="a-fixed" label="Fixed asset in Accounts" optional hint="Links the equipment to the asset register that is depreciated.">

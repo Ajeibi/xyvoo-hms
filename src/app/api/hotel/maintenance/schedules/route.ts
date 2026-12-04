@@ -15,7 +15,12 @@ const Save = z.object({
   everyN: z.number().int().min(1).max(520),
   unit: z.enum(["day", "week", "month", "year"]),
   nextDue: z.string(),
-  leadDays: z.number().int().min(0).max(90).optional(),
+  leadDays: z
+    .number({ message: "Lead days must be a whole number." })
+    .int({ message: "Lead days must be a whole number." })
+    .min(0, { message: "Lead days can't be below 0." })
+    .max(90, { message: "Lead days can't be more than 90." })
+    .optional(),
   assetId: z.string().uuid().nullable().optional(),
   roomUnitId: z.string().uuid().nullable().optional(),
   locationText: z.string().max(200).nullable().optional(),

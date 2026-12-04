@@ -14,6 +14,11 @@ const num = (v: unknown) => {
   return Number.isFinite(x) ? x : 0;
 };
 
+/** Rooms in number order (50, 67, 216), not text order (216, 50, 67). */
+export function sortRoomsByCode<T extends { room_code: string }>(rooms: T[]): T[] {
+  return rooms.slice().sort((a, b) => String(a.room_code ?? "").localeCompare(String(b.room_code ?? ""), undefined, { numeric: true }));
+}
+
 /** The pick-lists every Maintenance form needs. */
 export async function loadChoices(service: SupabaseClient, tenantId: string) {
   const [rooms, categories, technicians, settings, blocks] = await Promise.all([
@@ -25,7 +30,7 @@ export async function loadChoices(service: SupabaseClient, tenantId: string) {
   ]);
   const assets = await listAssets(service, tenantId, { repeatThreshold: settings.repeatFaultThreshold });
   return {
-    rooms: rooms.map((r) => ({ id: r.id, code: r.room_code, block: blocks[r.id] ?? null })),
+    rooms: sortRoomsByCode(rooms).map((r) => ({ id: r.id, code: r.room_code, block: blocks[r.id] ?? null })),
     assets: assets
       .filter((a) => a.status !== "retired")
       .map((a) => ({ id: a.id, label: `${a.assetTag} · ${a.name}${a.roomCode ? ` (Room ${a.roomCode})` : a.locationText ? ` (${a.locationText})` : ""}`, roomUnitId: a.roomUnitId })),
@@ -277,6 +282,6 @@ export async function loadOfflineBundle(
     assets: assets
       .filter((a) => a.status !== "retired")
       .map((a) => ({ id: a.id, tag: a.assetTag, name: a.name, roomCode: a.roomCode, locationText: a.locationText, make: a.make, model: a.model, serial: a.serialNumber, warrantyUntil: a.warrantyUntil, status: a.status })),
-    rooms: rooms.map((r: any) => ({ id: r.id, code: r.room_code })),
+    rooms: sortRoomsByCode(rooms).map((r: any) => ({ id: r.id, code: r.room_code })),
   };
 }

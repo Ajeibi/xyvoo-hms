@@ -262,17 +262,26 @@ export async function returnPart(service: SupabaseClient, tenantId: string, part
   }
   const value = round2(num(part.qty) * num(part.unit_cost));
   if (value > 0) {
-    const je = await postJournalEntry(service, {
-      tenantId,
-      entryDate: new Date().toISOString().slice(0, 10),
-      memo: "Maintenance parts returned to stock",
-      reference: part.work_order_id as string,
-      createdBy: actor.userId ?? "system",
-      lines: [
-        { accountId: inventoryId, department: "Engineering", debit: value, credit: 0 },
-        { accountId: expenseId, department: "Engineering", debit: 0, credit: value },
-      ],
-    });
+    // Reverse the issue entry itself (linked both ways), like a bought part. Only a part
+    // with no issue entry on record gets a plain opposite entry.
+    const je = part.journal_entry_id
+      ? await reverseJournalEntry(service, {
+          tenantId,
+          journalEntryId: part.journal_entry_id as string,
+          actorUserId: actor.userId ?? "system",
+          memo: `Maintenance part returned to stock: ${part.description}`,
+        })
+      : await postJournalEntry(service, {
+          tenantId,
+          entryDate: new Date().toISOString().slice(0, 10),
+          memo: "Maintenance parts returned to stock",
+          reference: part.work_order_id as string,
+          createdBy: actor.userId ?? "system",
+          lines: [
+            { accountId: inventoryId, department: "Engineering", debit: value, credit: 0 },
+            { accountId: expenseId, department: "Engineering", debit: 0, credit: value },
+          ],
+        });
     if (!je.ok) {
       if (part.item_id && part.location_id) {
         await postStockMovement(service, {
