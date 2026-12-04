@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { CalendarDays, ClipboardList, Filter, ShieldCheck, Users } from "lucide-react";
+import { CalendarDays, ClipboardList, Filter, ShieldAlert, ShieldCheck, Users } from "lucide-react";
 import HMSLayout from "@/components/hms/HMSLayout";
 import { HmsCard, HmsEmptyState, HmsPage, HmsPageHeader, HmsStatStrip, HmsStatTile, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { getHmsAccessContext } from "@/lib/hms/access";
@@ -10,6 +10,7 @@ import { CREATABLE_DEPARTMENT_ROLES } from "@/lib/hms/role-sections";
 import { loadOutlets, outletInfos } from "@/lib/hms/outlets";
 import { departmentLabel, outletKey, type OutletInfo } from "@/lib/hms/outlet-keys";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { ROOM_ORDER_ABUSE_ACTIONS, ROOM_ORDER_ACTION_LABELS, roomOrderAuditDetail } from "@/lib/hms/room-orders/abuse";
 
 export const metadata: Metadata = { title: "Activity" };
 
@@ -27,7 +28,10 @@ type Row = {
   after_state: Record<string, unknown> | null;
 };
 
-const label = (s: string) => s.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+const plainLabel = (s: string) => s.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+const label = (s: string) => ROOM_ORDER_ACTION_LABELS[s] ?? plainLabel(s);
+const ENTITY_LABELS: Record<string, string> = { room_unit: "Room", fb_order: "Order", room_order: "Room ordering" };
+const entityLabel = (s: string) => ENTITY_LABELS[s] ?? plainLabel(s);
 
 /** Who did what, when, and who approved it. Owners and admins see everyone; a head of department their own department. */
 export default async function ActivityPage({
@@ -49,6 +53,8 @@ export default async function ActivityPage({
   const department = isAdmin ? one("department") : (access.departmentRole ?? "");
   const person = one("person");
   const action = one("action");
+  // "Abuse checks": room ordering locks and rate-limit hits together (owners and admins only).
+  const abuse = isAdmin && one("abuse") === "1";
   const from = one("from");
   const to = one("to");
 
@@ -56,6 +62,7 @@ export default async function ActivityPage({
   let actions: string[] = [];
   let people: { userId: string; fullName: string; departmentRole: string }[] = [];
   let outlets: OutletInfo[] = [];
+  let abuseWeek = 0;
   if (tenant) {
     outlets = outletInfos(await loadOutlets(tenant.id));
     const service = createServerSupabaseClient();
@@ -68,7 +75,8 @@ export default async function ActivityPage({
       if (byDepartment && !isAdmin && access.departmentRoles.length > 1) q = q.in("department", access.departmentRoles);
       else if (byDepartment && department) q = q.eq("department", department);
       if (person) q = q.eq("actor_user_id", person);
-      if (action) q = q.eq("action", action);
+      if (abuse) q = q.in("action", [...ROOM_ORDER_ABUSE_ACTIONS]);
+      else if (action) q = q.eq("action", action);
       if (from) q = q.gte("created_at", `${from}T00:00:00`);
       if (to) q = q.lte("created_at", `${to}T23:59:59`);
       return q.order("created_at", { ascending: false }).limit(200);
@@ -91,16 +99,32 @@ export default async function ActivityPage({
       .order("created_at", { ascending: false })
       .limit(1000);
     actions = [...new Set((recent.data ?? []).map((r) => r.action as string))].sort();
+    if (isAdmin) {
+      const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
+      const { count } = await service
+        .schema("hotel")
+        .from("audit_logs")
+        .select("id", { count: "exact", head: true })
+        .eq("tenant_id", tenant.id)
+        .in("action", [...ROOM_ORDER_ABUSE_ACTIONS])
+        .gte("created_at", since);
+      abuseWeek = count ?? 0;
+    }
   }
   const nameOf = new Map(people.map((p) => [p.userId, p.fullName]));
   const who = (r: Row) =>
-    r.actor_name || (r.actor_user_id ? nameOf.get(r.actor_user_id) : null) || (r.after_state?._actor_name as string | undefined) || "";
+    r.actor_name ||
+    (r.actor_user_id ? nameOf.get(r.actor_user_id) : null) ||
+    (r.after_state?._actor_name as string | undefined) ||
+    (!r.actor_user_id && r.action === "room_order_placed" ? "Guest (in-room ordering)" : "") ||
+    (!r.actor_user_id && (ROOM_ORDER_ABUSE_ACTIONS as readonly string[]).includes(r.action) ? "Unknown visitor" : "") ||
+    "";
   const approver = (r: Row) => r.approver_name || (r.after_state?._approver_name as string | undefined) || "";
   const today = new Date().toDateString();
   const todayCount = rows.filter((r) => new Date(r.created_at).toDateString() === today).length;
   const peopleCount = new Set(rows.map(who).filter(Boolean)).size;
   const approvals = rows.filter((r) => approver(r)).length;
-  const filtered = Boolean(person || action || from || to || (isAdmin && department));
+  const filtered = Boolean(person || action || abuse || from || to || (isAdmin && department));
   const initials = (name: string) =>
     name
       .split(/\s+/)
@@ -123,7 +147,30 @@ export default async function ActivityPage({
           <HmsStatTile label="Today" value={todayCount} hint="Actions taken since midnight" icon={CalendarDays} meaning="guests" />
           <HmsStatTile label="People" value={peopleCount} hint="Different people in this list" icon={Users} meaning="care" />
           <HmsStatTile label="Approved by a manager" value={approvals} hint="Voids, refunds and discounts signed off" icon={ShieldCheck} meaning="money" />
+          {isAdmin ? (
+            <HmsStatTile
+              label="Room ordering alerts"
+              value={abuseWeek}
+              hint="Locked rooms and rate-limit hits, last 7 days"
+              icon={ShieldAlert}
+              meaning="care"
+            />
+          ) : null}
         </HmsStatStrip>
+        {isAdmin ? (
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="text-slate-600">Abuse checks:</span>
+            {abuse ? (
+              <a href={`/hms/${slug}/activity`} className={hmsButton.secondary}>
+                Show everything
+              </a>
+            ) : (
+              <a href={`/hms/${slug}/activity?abuse=1`} className={hmsButton.secondary}>
+                Locked rooms and rate-limit hits
+              </a>
+            )}
+          </div>
+        ) : null}
         <HmsCard title="Filter" icon={Filter} meaning="team">
         <form method="get" className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
           <label className="text-sm">
@@ -217,7 +264,10 @@ export default async function ActivityPage({
                       <td data-label="Department" className="px-4 py-2.5 text-slate-700">{r.department ? departmentLabel(r.department, outlets) : "—"}</td>
                       <td data-label="What" className="px-4 py-2.5 text-slate-900">
                         <span className="font-medium">{label(r.action)}</span>
-                        <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{label(r.entity_type)}</span>
+                        <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{entityLabel(r.entity_type)}</span>
+                        {roomOrderAuditDetail(r.action, r.after_state) ? (
+                          <span className="mt-0.5 block text-xs text-slate-600">{roomOrderAuditDetail(r.action, r.after_state)}</span>
+                        ) : null}
                       </td>
                       <td data-label="Approved by" className="px-4 py-2.5 text-slate-700">
                         {approver(r) || "—"}

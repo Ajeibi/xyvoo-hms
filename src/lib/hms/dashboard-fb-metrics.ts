@@ -21,6 +21,8 @@ export type DashboardFbOrderRow = {
   kitchen_ready_at: string | null;
   created_at: string;
   voided_at: string | null;
+  /** "guest_room" when the guest ordered from their room (RS-4), else "staff". Older callers may leave it out. */
+  source?: string | null;
 };
 
 export type DashboardFbOutletRow = {
@@ -220,6 +222,32 @@ export function buildDashboardFbSections(params: {
         value: formatPricingAmount(value, currency),
         tone: value > 0 ? ("info" as const) : ("info" as const),
       };
+    },
+  );
+
+  // Who started the order: the guest from their room (in-room ordering) or staff at the outlet.
+  const fromRooms = closedInPeriod.filter((o) => o.source === "guest_room");
+  const byStaff = closedInPeriod.filter((o) => o.source !== "guest_room");
+  const sumOf = (list: DashboardFbOrderRow[]) => Math.round(list.reduce((s, o) => s + num(o.subtotal), 0) * 100) / 100;
+  const tickets = (count: number) => `${count} ticket${count === 1 ? "" : "s"}`;
+  outletBreakdownItems.push(
+    {
+      title: "Ordered by guests from their room",
+      detail:
+        fromRooms.length > 0
+          ? `${tickets(fromRooms.length)} placed on the in-room ordering page, closed ${periodNoun}.`
+          : `No in-room orders closed ${periodNoun}.`,
+      value: formatPricingAmount(sumOf(fromRooms), currency),
+      tone: "info" as const,
+    },
+    {
+      title: "Taken by staff",
+      detail:
+        byStaff.length > 0
+          ? `${tickets(byStaff.length)} rung up by staff at the outlets, closed ${periodNoun}.`
+          : `No staff tickets closed ${periodNoun}.`,
+      value: formatPricingAmount(sumOf(byStaff), currency),
+      tone: "info" as const,
     },
   );
 

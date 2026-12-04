@@ -424,7 +424,7 @@ export async function getHotelDashboardMetrics(params: {
           .schema("hotel")
           .from("fb_orders")
           .select(
-            "id,outlet_id,status,settlement_method,subtotal,closed_at,sent_to_kitchen_at,kitchen_ready_at,created_at,voided_at",
+            "id,outlet_id,status,settlement_method,subtotal,closed_at,sent_to_kitchen_at,kitchen_ready_at,created_at,voided_at,source",
           )
           .eq("tenant_id", tenantId)
           .or(`created_at.gte.${fbSince},closed_at.is.null`)

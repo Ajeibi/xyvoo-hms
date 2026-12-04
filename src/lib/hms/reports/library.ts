@@ -829,6 +829,199 @@ const FB_SALES: ReportDef = {
   },
 };
 
+const ROOM_SERVICE_ORDERS: ReportDef = {
+  key: "room-service-orders",
+  title: "Room service orders",
+  description: "Orders guests placed from their room: how many, their value, how long from accepted to delivered, and which were declined and why.",
+  group: "Sales",
+  audience: "finance",
+  period: "range",
+  async build(ctx, params) {
+    const p = clampParams(params);
+    const from = hotelDayStart(p.from, ctx.timeZone);
+    const to = hotelDayStart(addDays(p.to, 1), ctx.timeZone);
+    type O = {
+      id: string;
+      order_number: number | string | null;
+      tab_label: string | null;
+      status: string;
+      subtotal: number | string;
+      created_at: string;
+      guest_accepted_at: string | null;
+      served_at: string | null;
+      guest_rejected_reason: string | null;
+      guest_payment: string | null;
+      settlement_method: string | null;
+    };
+    let orders: O[] = [];
+    let readFailed = false;
+    try {
+      orders = await fetchAll<O>((a, b) =>
+        ctx.service
+          .schema("hotel")
+          .from("fb_orders")
+          .select("id,order_number,tab_label,status,subtotal,created_at,guest_accepted_at,served_at,guest_rejected_reason,guest_payment,settlement_method")
+          .eq("tenant_id", ctx.tenantId)
+          .eq("source", "guest_room")
+          .gte("created_at", from)
+          .lt("created_at", to)
+          .order("created_at", { ascending: true })
+          .range(a, b),
+      );
+    } catch {
+      readFailed = true;
+    }
+
+    // Who accepted or declined each order, and when, from the activity log.
+    type Log = { action: string; entity_id: string | null; actor_name: string | null; created_at: string; after_state: Record<string, unknown> | null };
+    const logs = new Map<string, { accepted?: Log; declined?: Log }>();
+    for (let i = 0; i < orders.length; i += 100) {
+      const rows = await fetchAll<Log>((a, b) =>
+        ctx.service
+          .schema("hotel")
+          .from("audit_logs")
+          .select("action,entity_id,actor_name,created_at,after_state")
+          .eq("tenant_id", ctx.tenantId)
+          .in("action", ["room_order_accepted", "room_order_declined"])
+          .in("entity_id", orders.slice(i, i + 100).map((o) => o.id))
+          .order("created_at", { ascending: true })
+          .range(a, b),
+      ).catch(() => [] as Log[]);
+      for (const l of rows) {
+        if (!l.entity_id) continue;
+        const x = logs.get(l.entity_id) ?? {};
+        if (l.action === "room_order_accepted") x.accepted ??= l;
+        else x.declined ??= l;
+        logs.set(l.entity_id, x);
+      }
+    }
+
+    const minutesBetween = (a: string | null | undefined, b: string | null | undefined) => {
+      if (!a || !b) return null;
+      const m = (new Date(b).getTime() - new Date(a).getTime()) / 60_000;
+      return Number.isFinite(m) && m >= 0 && m < 24 * 60 ? m : null;
+    };
+    const average = (xs: number[]) => (xs.length ? Math.round(xs.reduce((s, m) => s + m, 0) / xs.length) : null);
+    const acceptedAt = (o: O) => o.guest_accepted_at ?? logs.get(o.id)?.accepted?.created_at ?? null;
+    const declined = orders.filter((o) => o.status === "voided");
+    const live = orders.filter((o) => o.status !== "voided");
+    const delivered = live.filter((o) => o.served_at);
+    const value = (list: O[]) => round2(list.reduce((s, o) => s + n(o.subtotal), 0));
+    const toAccept = orders.map((o) => minutesBetween(o.created_at, acceptedAt(o))).filter((m): m is number => m != null);
+    const toDeliver = delivered.map((o) => minutesBetween(acceptedAt(o), o.served_at)).filter((m): m is number => m != null);
+    const minutesText = (m: number | null) => (m == null ? "None yet" : `${m} minute${m === 1 ? "" : "s"}`);
+
+    const byDay = new Map<string, { orders: number; value: number; delivered: number; declined: number }>();
+    for (const o of orders) {
+      const d = hotelDate(o.created_at, ctx.timeZone);
+      const day = byDay.get(d) ?? { orders: 0, value: 0, delivered: 0, declined: 0 };
+      day.orders += 1;
+      if (o.status === "voided") day.declined += 1;
+      else day.value += n(o.subtotal);
+      if (o.served_at && o.status !== "voided") day.delivered += 1;
+      byDay.set(d, day);
+    }
+
+    const reasons = new Map<string, number>();
+    for (const o of declined) {
+      const r = o.guest_rejected_reason?.trim() || "No reason recorded";
+      reasons.set(r, (reasons.get(r) ?? 0) + 1);
+    }
+
+    const PAYMENT: Record<string, string> = { room: "Charge to room", on_delivery: "Pay on delivery" };
+    const byPayment = new Map<string, { orders: number; value: number }>();
+    for (const o of live) {
+      const k = PAYMENT[o.guest_payment ?? ""] ?? "Not recorded";
+      const x = byPayment.get(k) ?? { orders: 0, value: 0 };
+      x.orders += 1;
+      x.value += n(o.subtotal);
+      byPayment.set(k, x);
+    }
+
+    const stillOpen = live.filter((o) => !o.served_at).length;
+    return doc(
+      ROOM_SERVICE_ORDERS,
+      ctx,
+      rangeText(p),
+      [
+        {
+          title: "Summary",
+          columns: [
+            { key: "measure", label: "Measure", kind: "text" },
+            { key: "value", label: "In this period", kind: "text" },
+          ],
+          rows: [
+            { measure: "Orders placed from rooms", value: String(orders.length) },
+            { measure: "Value of orders (declined left out)", value: value(live).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) },
+            { measure: "Delivered", value: String(delivered.length) },
+            { measure: "Not delivered yet", value: String(stillOpen) },
+            { measure: "Declined", value: String(declined.length) },
+            { measure: "Average wait for staff to accept", value: minutesText(average(toAccept)) },
+            { measure: "Average time from accepted to delivered", value: minutesText(average(toDeliver)) },
+          ],
+        },
+        {
+          title: "By day",
+          columns: [
+            { key: "date", label: "Date", kind: "date" },
+            { key: "orders", label: "Orders", kind: "number" },
+            { key: "delivered", label: "Delivered", kind: "number" },
+            { key: "declined", label: "Declined", kind: "number" },
+            { key: "value", label: "Value", kind: "money" },
+          ],
+          rows: [...byDay.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, d]) => ({ date, orders: num(d.orders), delivered: num(d.delivered), declined: num(d.declined), value: money(round2(d.value)) })),
+          totals: orders.length ? { date: "Total", orders: num(orders.length), delivered: num(delivered.length), declined: num(declined.length), value: money(value(live)) } : undefined,
+          emptyMessage: "No orders were placed from rooms in this period.",
+        },
+        {
+          title: "How guests chose to pay",
+          columns: [
+            { key: "how", label: "Payment choice", kind: "text" },
+            { key: "orders", label: "Orders", kind: "number" },
+            { key: "value", label: "Value", kind: "money" },
+          ],
+          rows: [...byPayment.entries()].sort((a, b) => b[1].value - a[1].value).map(([how, x]) => ({ how, orders: num(x.orders), value: money(round2(x.value)) })),
+          emptyMessage: "No orders were placed from rooms in this period.",
+        },
+        {
+          title: "Why orders were declined",
+          columns: [
+            { key: "reason", label: "Reason given to the guest", kind: "text" },
+            { key: "count", label: "Orders", kind: "number" },
+          ],
+          rows: [...reasons.entries()].sort((a, b) => b[1] - a[1]).map(([reason, count]) => ({ reason, count: num(count) })),
+          emptyMessage: "No orders were declined in this period.",
+        },
+        {
+          title: "Declined orders",
+          columns: [
+            { key: "when", label: "Placed", kind: "text" },
+            { key: "order", label: "Order", kind: "text" },
+            { key: "room", label: "Room", kind: "text" },
+            { key: "value", label: "Value", kind: "money" },
+            { key: "reason", label: "Reason", kind: "text" },
+            { key: "by", label: "Declined by", kind: "text" },
+          ],
+          rows: declined.map((o) => ({
+            when: `${hotelDate(o.created_at, ctx.timeZone)} ${new Date(o.created_at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: ctx.timeZone })}`,
+            order: o.order_number != null ? `#${o.order_number}` : "—",
+            room: o.tab_label ?? "—",
+            value: money(n(o.subtotal)),
+            reason: o.guest_rejected_reason?.trim() || "No reason recorded",
+            by: logs.get(o.id)?.declined?.actor_name || "Not recorded",
+          })),
+          emptyMessage: "No orders were declined in this period.",
+        },
+      ],
+      [
+        "Orders are counted on the day the guest placed them. Value is the order total before any service charge or tax on the bill; declined orders are left out of it.",
+        "Accepted to delivered runs from when staff accepted the order (or when it went straight to the kitchen) to when it was marked delivered.",
+        ...(readFailed ? ["Room orders could not be read. The room service migrations may not have run yet."] : []),
+      ],
+    );
+  },
+};
+
 const CANCELLATIONS: ReportDef = {
   key: "cancellations",
   title: "Cancellations and no-shows",
@@ -1164,6 +1357,7 @@ export const REPORTS: ReportDef[] = [
   CASHIER,
   TAX,
   FB_SALES,
+  ROOM_SERVICE_ORDERS,
   PRODUCTION,
   CANCELLATIONS,
 ];

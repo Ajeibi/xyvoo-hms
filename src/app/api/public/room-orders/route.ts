@@ -3,6 +3,7 @@ import { z } from "zod";
 import { loadPricingNow } from "@/lib/hms/fb-pricing";
 import { getTenantFbSettings } from "@/lib/hms/fb-settings";
 import { normalizePricingSetup } from "@/lib/hms/room-pricing";
+import { recordRoomOrderLimitHit } from "@/lib/hms/room-orders/abuse";
 import { type RoomSession, readCookie, readRoomSession, ROOM_ORDER_COOKIE, roomSessionCookie } from "@/lib/hms/room-orders/access";
 import {
   listGuestOrders,
@@ -82,6 +83,7 @@ export async function GET(request: Request) {
     if (!auth.ok) return auth.response;
     const { tenantId, session } = auth;
     const limit = await rateLimitShared(`room-order-read:${session.sessionId}`, 120, 10 * 60 * 1000);
+    if (!limit.ok) await recordRoomOrderLimitHit({ tenantId, kind: "refresh_session", key: session.sessionId, ip: clientIp(request), roomCode: session.roomCode, roomUnitId: session.roomUnitId, retryAfterSeconds: limit.retryAfterSeconds });
     if (!limit.ok) return NextResponse.json({ error: "Too many refreshes. Please wait a minute." }, { status: 429, headers: { ...noStore, "Retry-After": String(limit.retryAfterSeconds) } });
 
     const db = createServerSupabaseClient();
@@ -131,14 +133,20 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const ipLimit = await rateLimitShared(`room-order-place:ip:${clientIp(request)}`, 30, 10 * 60 * 1000);
-    if (!ipLimit.ok) return NextResponse.json({ error: "Too many orders. Please wait a few minutes or call the front desk." }, { status: 429, headers: { ...noStore, "Retry-After": String(ipLimit.retryAfterSeconds) } });
+    const ip = clientIp(request);
+    const ipLimit = await rateLimitShared(`room-order-place:ip:${ip}`, 30, 10 * 60 * 1000);
+    if (!ipLimit.ok) {
+      const hotel = await resolveWebHotel(request).catch(() => null);
+      if (hotel?.ok) await recordRoomOrderLimitHit({ tenantId: hotel.ctx.tenant.id, kind: "order_ip", key: ip, ip, retryAfterSeconds: ipLimit.retryAfterSeconds });
+      return NextResponse.json({ error: "Too many orders. Please wait a few minutes or call the front desk." }, { status: 429, headers: { ...noStore, "Retry-After": String(ipLimit.retryAfterSeconds) } });
+    }
 
     const auth = await signedIn(request);
     if (!auth.ok) return auth.response;
     const { tenantId, session } = auth;
 
     const limit = await rateLimitShared(`room-order-place:${session.sessionId}`, 10, 10 * 60 * 1000);
+    if (!limit.ok) await recordRoomOrderLimitHit({ tenantId, kind: "order_session", key: session.sessionId, ip, roomCode: session.roomCode, roomUnitId: session.roomUnitId, retryAfterSeconds: limit.retryAfterSeconds });
     if (!limit.ok) return NextResponse.json({ error: "Too many orders. Please wait a few minutes or call the front desk." }, { status: 429, headers: { ...noStore, "Retry-After": String(limit.retryAfterSeconds) } });
 
     const parsed = PlaceBody.safeParse(await request.json().catch(() => null));

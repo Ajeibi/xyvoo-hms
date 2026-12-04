@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomInt, timingSafeEqual } from "crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { emitNotification, writeAuditLog } from "@/lib/hms/front-desk-ops";
 import { rateLimitShared } from "@/lib/rate-limit";
+import { recordRoomOrderLimitHit } from "@/lib/hms/room-orders/abuse";
 import { getRoomOrderSettings, type RoomOrderWay } from "@/lib/hms/room-orders/settings";
 
 /**
@@ -311,7 +312,7 @@ async function stayInRoom(db: SupabaseClient, tenantId: string, roomUnitId: stri
   return ((data ?? [])[0] as StayRow | undefined) ?? null;
 }
 
-async function recordRoomFailure(db: SupabaseClient, tenantId: string, key: KeyRow, roomCode: string | null): Promise<void> {
+async function recordRoomFailure(db: SupabaseClient, tenantId: string, key: KeyRow, roomCode: string | null, lastIp?: string): Promise<void> {
   const now = new Date();
   const next = nextRoomFailure(key.failed_tries ?? 0, now);
   await db
@@ -330,7 +331,7 @@ async function recordRoomFailure(db: SupabaseClient, tenantId: string, key: KeyR
     entityType: "room_unit",
     entityId: key.room_unit_id,
   });
-  await writeAuditLog({ tenantId, actorUserId: null, action: "room_order_locked", entityType: "room_unit", entityId: key.room_unit_id, after: { room_code: roomCode, locked_until: next.lockedUntil } }).catch(() => undefined);
+  await writeAuditLog({ tenantId, actorUserId: null, action: "room_order_locked", entityType: "room_unit", entityId: key.room_unit_id, after: { room_code: roomCode, locked_until: next.lockedUntil, ip: lastIp ? lastIp.slice(0, 64) : null } }).catch(() => undefined);
 }
 
 async function roomCodeFor(db: SupabaseClient, tenantId: string, roomUnitId: string): Promise<string | null> {
@@ -369,7 +370,10 @@ export async function openRoomSession(db: SupabaseClient, input: OpenRoomSession
   const { tenantId, way } = input;
 
   const ipLimit = await rateLimitShared(`room-order-open:ip:${input.ip}`, IP_LIMIT.limit, IP_LIMIT.windowMs);
-  if (!ipLimit.ok) return fail(ipLimit.retryAfterSeconds);
+  if (!ipLimit.ok) {
+    await recordRoomOrderLimitHit({ tenantId, kind: "sign_in_ip", key: input.ip, ip: input.ip, retryAfterSeconds: ipLimit.retryAfterSeconds });
+    return fail(ipLimit.retryAfterSeconds);
+  }
 
   const settings = await getRoomOrderSettings(db, tenantId);
   if (!settings.enabled || !settings.acceptWays.includes(way)) return fail();
@@ -392,15 +396,22 @@ export async function openRoomSession(db: SupabaseClient, input: OpenRoomSession
     const code = input.publicCode?.trim().toLowerCase();
     if (!code || code.length > 40) return fail();
     const roomLimit = await rateLimitShared(`room-order-open:room:${tenantId}:${code}`, ROOM_LIMIT.limit, ROOM_LIMIT.windowMs);
-    if (!roomLimit.ok) return fail(roomLimit.retryAfterSeconds);
     key = await findKey(db, tenantId, { publicCode: code });
+    if (!roomLimit.ok) {
+      const limitedRoom = key ? await roomCodeFor(db, tenantId, key.room_unit_id) : null;
+      await recordRoomOrderLimitHit({ tenantId, kind: "sign_in_room", key: code, ip: input.ip, roomCode: limitedRoom, roomUnitId: key?.room_unit_id ?? null, retryAfterSeconds: roomLimit.retryAfterSeconds });
+      return fail(roomLimit.retryAfterSeconds);
+    }
     if (!key) return fail();
     roomCode = await roomCodeFor(db, tenantId, key.room_unit_id);
   } else {
     const typedRoom = input.roomCode?.trim();
     if (!typedRoom || typedRoom.length > 20) return fail();
     const roomLimit = await rateLimitShared(`room-order-open:room:${tenantId}:${typedRoom.toLowerCase()}`, ROOM_LIMIT.limit, ROOM_LIMIT.windowMs);
-    if (!roomLimit.ok) return fail(roomLimit.retryAfterSeconds);
+    if (!roomLimit.ok) {
+      await recordRoomOrderLimitHit({ tenantId, kind: "sign_in_room", key: typedRoom.toLowerCase(), ip: input.ip, roomCode: typedRoom, retryAfterSeconds: roomLimit.retryAfterSeconds });
+      return fail(roomLimit.retryAfterSeconds);
+    }
     const { data: unit } = await db.schema("hotel").from("room_units").select("id,room_code").eq("tenant_id", tenantId).eq("room_code", typedRoom).limit(1);
     const room = (unit ?? [])[0] as { id: string; room_code: string } | undefined;
     if (!room) return fail();
@@ -421,7 +432,7 @@ export async function openRoomSession(db: SupabaseClient, input: OpenRoomSession
   const pinOk = way !== "pin" || Boolean(stay && input.pin && /^\d{4}$/.test(input.pin.trim()) && sameHash(hashStayPin(stay.id, input.pin), stay.room_order_pin));
 
   if (!stay || !roomCode || !secretOk || !nameOk || !pinOk) {
-    await recordRoomFailure(db, tenantId, key, roomCode);
+    await recordRoomFailure(db, tenantId, key, roomCode, input.ip);
     return fail();
   }
 
