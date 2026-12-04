@@ -63,6 +63,7 @@ export function ProcurementReceivingClient({
                       {o.po_number} · {o.vendor_name}
                     </p>
                     <p className="flex flex-wrap items-center gap-2 text-sm text-slate-600">
+                      {o.outlet_name ? <HmsPill tone="blue">Deliver to {o.outlet_name}</HmsPill> : null}
                       {o.expected_delivery_date ? `Expected ${formatDate(o.expected_delivery_date)}` : "No delivery date set"}
                       {overdue ? (
                         <HmsPill tone="red">
@@ -161,11 +162,12 @@ function ReceiveDialog({
 
   const initialLines = useMemo<DraftLine[]>(() => {
     if (!order) return [];
+    // A "deliver to outlet" order's lines name the outlet product instead of a hotel item.
     return order.lines
-      .filter((l) => l.item_id && l.quantity_received < l.quantity)
+      .filter((l) => (l.item_id || l.outlet_product_id) && l.quantity_received < l.quantity)
       .map((l) => ({
         purchaseOrderLineId: l.id,
-        itemId: l.item_id as string,
+        itemId: (l.item_id ?? l.outlet_product_id) as string,
         label: `${l.item_name ?? l.description} (${l.item_sku ?? ""})`,
         remaining: l.quantity - l.quantity_received,
         unitOfMeasure: l.unit_of_measure ?? "",
@@ -181,6 +183,7 @@ function ReceiveDialog({
   }, [order, checklistByItemId]);
 
   const [locationId, setLocationId] = useState(locations[0]?.id ?? "");
+  const toOutlet = Boolean(order?.outlet_id);
   const [notes, setNotes] = useState("");
   const [lines, setLines] = useState<DraftLine[]>(initialLines);
   const [submitting, setSubmitting] = useState(false);
@@ -246,7 +249,7 @@ function ReceiveDialog({
       const res = await fetch("/api/hotel/procurement/receiving", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug, poId: order.id, locationId, notes: notes.trim() || undefined, lines: payloadLines }),
+        body: JSON.stringify({ slug, poId: order.id, locationId: toOutlet ? "" : locationId, notes: notes.trim() || undefined, lines: payloadLines }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -266,24 +269,35 @@ function ReceiveDialog({
       <DialogContent className="flex max-h-[min(92vh,calc(100vh-2rem))] max-w-2xl flex-col gap-0 overflow-hidden p-0">
         <DialogHeader className="shrink-0 border-b border-slate-100 px-6 py-5 pr-12">
           <DialogTitle>Receive goods — {order?.po_number}</DialogTitle>
-          <DialogDescription>Record what actually arrived and run the quality check before it&apos;s accepted into stock.</DialogDescription>
+          <DialogDescription>
+            {toOutlet
+              ? `Record what actually arrived for ${order?.outlet_name ?? "the point of sale"} and run the quality check before it's accepted onto its shelf.`
+              : "Record what actually arrived and run the quality check before it's accepted into stock."}
+          </DialogDescription>
         </DialogHeader>
 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-5">
-          <HmsField id="receive-location" label="Receiving store">
-            <Select value={locationId} onValueChange={setLocationId}>
-              <SelectTrigger id="receive-location" className="h-11 rounded-xl border-slate-300">
-                <SelectValue placeholder="Select a store" />
-              </SelectTrigger>
-              <SelectContent>
-                {locations.map((loc) => (
-                  <SelectItem key={loc.id} value={loc.id}>
-                    {loc.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </HmsField>
+          {toOutlet ? (
+            <p className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
+              Delivers to <span className="font-semibold">{order?.outlet_name}</span>. What you accept goes straight onto that point of sale&apos;s shelf at
+              the unit cost entered, not into a hotel store.
+            </p>
+          ) : (
+            <HmsField id="receive-location" label="Receiving store">
+              <Select value={locationId} onValueChange={setLocationId}>
+                <SelectTrigger id="receive-location" className="h-11 rounded-xl border-slate-300">
+                  <SelectValue placeholder="Select a store" />
+                </SelectTrigger>
+                <SelectContent>
+                  {locations.map((loc) => (
+                    <SelectItem key={loc.id} value={loc.id}>
+                      {loc.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </HmsField>
+          )}
 
           <div className="space-y-3">
             {lines.map((l) => {
@@ -402,7 +416,7 @@ function ReceiveDialog({
           <button type="button" className={hmsButton.secondary} onClick={() => onOpenChange(false)} disabled={submitting}>
             Cancel
           </button>
-          <button type="button" className={hmsButton.primary} disabled={!locationId || submitting} onClick={() => void submit()}>
+          <button type="button" className={hmsButton.primary} disabled={(!toOutlet && !locationId) || submitting} onClick={() => void submit()}>
             {submitting ? "Recording…" : "Record receipt"}
           </button>
         </DialogFooter>

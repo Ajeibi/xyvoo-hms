@@ -6,6 +6,7 @@ import { listPurchaseOrders } from "@/lib/hms/procurement-orders";
 import type { PurchaseOrderStatus, ProcurementReceiptLineInput, DiscrepancyType } from "@/lib/hms/procurement-types";
 import { getAccountIdByCode } from "@/lib/hms/chart-of-accounts";
 import { createVendorBill, getApAccountId } from "@/lib/hms/vendor-bills";
+import { receiveOutletPurchaseOrder, type OutletPoReceipt } from "@/lib/hms/outlet-hotel-purchasing";
 
 function num(v: unknown): number {
   const n = typeof v === "number" ? v : Number.parseFloat(String(v));
@@ -123,6 +124,40 @@ async function mapReceiptsWithLines(
   });
 }
 
+/** A receipt of a "deliver to outlet" order in the shape of the receiving list (the outlet shows as the store). */
+export function outletReceiptAsProcurement(r: OutletPoReceipt): ProcurementReceipt {
+  return {
+    id: r.id,
+    receiptNumber: r.receiptNumber,
+    locationId: r.outletId,
+    locationName: r.outletName,
+    vendorId: r.vendorId,
+    vendorName: r.vendorName,
+    purchaseOrderId: r.poId,
+    poNumber: r.poNumber,
+    receivedBy: r.receivedBy,
+    notes: r.notes,
+    createdAt: r.createdAt,
+    hasDiscrepancy: r.hasDiscrepancy,
+    lines: r.lines.map((l, i) => ({
+      id: `${r.id}-${i}`,
+      receiptId: r.id,
+      purchaseOrderLineId: l.poLineId,
+      itemId: l.productId,
+      itemName: l.description,
+      itemSku: "",
+      unitOfMeasure: "—",
+      qtyReceived: l.qtyReceived,
+      qtyRejected: l.qtyRejected,
+      qtyAccepted: l.qtyAccepted,
+      unitCost: l.unitCost,
+      discrepancyType: l.discrepancyType,
+      qualityPassed: l.qualityPassed,
+      qualityNotes: l.qualityNotes,
+    })),
+  };
+}
+
 export async function listProcurementReceipts(supabase: SupabaseClient, tenantId: string, opts?: { limit?: number }) {
   const { data } = await supabase
     .schema("hotel")
@@ -164,8 +199,10 @@ export async function receiveAgainstPurchaseOrder(
   params: {
     tenantId: string;
     poId: string;
+    /** Not needed for a "deliver to outlet" order. */
     locationId: string;
     receivedBy: string;
+    receivedByName?: string | null;
     notes?: string;
     lines: ProcurementReceiptLineInput[];
   },
@@ -185,10 +222,11 @@ export async function receiveAgainstPurchaseOrder(
     };
   }
 
+  // "*" rather than a column list: outlet_id only exists once the outlet hotel-purchasing update has run.
   const { data: po } = await supabase
     .schema("hotel")
     .from("purchase_orders")
-    .select("id,po_number,vendor_id,status,currency,fx_rate,department")
+    .select("*")
     .eq("id", params.poId)
     .eq("tenant_id", params.tenantId)
     .maybeSingle();
@@ -196,6 +234,28 @@ export async function receiveAgainstPurchaseOrder(
   if (!["ordered", "partially_received"].includes(po.status as string)) {
     return { receipt: null, error: "Purchase order must be marked as ordered before receiving goods." };
   }
+
+  // "Deliver to outlet": the goods go straight onto that point of sale's shelf, never into a hotel store.
+  if (po.outlet_id) {
+    const r = await receiveOutletPurchaseOrder(supabase, {
+      tenantId: params.tenantId,
+      po: {
+        id: po.id as string,
+        po_number: po.po_number as string,
+        vendor_id: po.vendor_id as string,
+        outlet_id: po.outlet_id as string,
+        currency: (po.currency as string) ?? null,
+        fx_rate: po.fx_rate,
+        department: (po.department as string) ?? null,
+      },
+      receivedBy: params.receivedBy,
+      receivedByName: params.receivedByName,
+      notes: params.notes,
+      lines: params.lines,
+    });
+    return { receipt: r.receipt ? outletReceiptAsProcurement(r.receipt) : null, error: r.error, billNote: r.billNote };
+  }
+  if (!params.locationId) return { receipt: null, error: "Choose the store receiving the goods." };
 
   // Computable purely from the request, before any write — lets the missing-required-accounts
   // check below run (and potentially fail the whole call) before stock actually moves, so a

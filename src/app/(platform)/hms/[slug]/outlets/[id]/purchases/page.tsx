@@ -3,6 +3,8 @@ import HMSLayout from "@/components/hms/HMSLayout";
 import { OutletSubNav } from "@/components/hms/outlets/OutletSubNav";
 import { HmsAlert, HmsPage, HmsPageHeader } from "@/components/hms/hms-ui";
 import { OutletPurchasesClient } from "@/components/hms/outlets/OutletPurchasesClient";
+import { OutletHotelRequestsClient } from "@/components/hms/outlets/OutletHotelRequestsClient";
+import { HOTEL_PURCHASING_NOT_RUN, hotelPurchasingAvailable, listOutletRequests } from "@/lib/hms/outlet-hotel-purchasing";
 import { loadRetailOutletPage } from "@/lib/hms/outlet-page-data";
 import { listOutletCatalog } from "@/lib/hms/outlet-products";
 import { loadCover } from "@/lib/hms/outlet-cover";
@@ -37,19 +39,40 @@ export default async function OutletPurchasesPage({
     const order = (await loadCover(service, tenant.id, outlet)).orders.find((o) => o.supplierId === wanted);
     if (order) initialDraft = { supplierId: suppliers.some((s) => s.id === order.supplierId && s.active) ? order.supplierId : null, lines: order.lines };
   }
+  // Hotel purchasing (outlets plan, Phase 6): requests to the hotel's purchasing team, null until that update has run.
+  const hotelBuys = outlet.buyingMode === "hotel";
+  const requests = available && hotelBuys && (await hotelPurchasingAvailable(service)) ? await listOutletRequests(service, tenant.id, outlet.id) : null;
 
   return (
     <HMSLayout slug={slug} requiredSection="outlet">
       <HmsPage wide>
         <HmsPageHeader eyebrow={outlet.name} meaning="stock" title="Deliveries" description="What arrives from suppliers goes on this point of sale's own shelf, at the price paid." />
         <OutletSubNav slug={slug} outletId={outlet.id} template={outlet.template} show={access.canAccessAllDepartments} />
+        {available && hotelBuys ? (
+          requests ? (
+            <div className="mb-6">
+              <OutletHotelRequestsClient
+                slug={slug}
+                outletId={outlet.id}
+                canManage={canManage}
+                paused={paused}
+                products={products.map((p) => ({ id: p.id, name: p.name, barcode: p.barcode, sku: p.sku, unit: p.unit }))}
+                initialRequests={requests}
+              />
+            </div>
+          ) : (
+            <div className="mb-6">
+              <HmsAlert message={HOTEL_PURCHASING_NOT_RUN} />
+            </div>
+          )
+        ) : null}
         {available ? (
           <OutletPurchasesClient
             slug={slug}
             outletId={outlet.id}
             canManage={canManage}
             paused={paused}
-            hotelBuys={outlet.buyingMode === "hotel"}
+            hotelBuys={hotelBuys}
             currency={currency}
             products={products}
             initialSuppliers={suppliers}

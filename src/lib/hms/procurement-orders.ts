@@ -53,6 +53,7 @@ function mapPurchaseOrder(r: Record<string, unknown>): PurchaseOrderRow {
     invoice_amount: r.invoice_amount != null ? num(r.invoice_amount) : null,
     invoice_matched_at: (r.invoice_matched_at as string) ?? null,
     invoice_variance: r.invoice_variance != null ? num(r.invoice_variance) : null,
+    outlet_id: (r.outlet_id as string) ?? null,
     created_at: r.created_at as string,
     updated_at: r.updated_at as string,
   };
@@ -65,6 +66,7 @@ function mapLine(r: Record<string, unknown>): PurchaseOrderLineWithItem {
     po_id: r.po_id as string,
     requisition_line_id: (r.requisition_line_id as string) ?? null,
     item_id: (r.item_id as string) ?? null,
+    outlet_product_id: (r.outlet_product_id as string) ?? null,
     description: r.description as string,
     quantity: num(r.quantity),
     unit_cost: num(r.unit_cost),
@@ -270,15 +272,25 @@ async function attachVendorAndLines(
   if (!orders.length) return [];
   const orderIds = orders.map((o) => o.id);
   const vendorIds = [...new Set(orders.map((o) => o.vendor_id))];
+  const outletIds = [...new Set(orders.map((o) => o.outlet_id).filter((id): id is string => Boolean(id)))];
 
-  const [{ data: lines }, { data: vendors }] = await Promise.all([
+  const [{ data: lines }, { data: vendors }, { data: outlets }] = await Promise.all([
     supabase.schema("hotel").from("purchase_order_lines").select("*").in("po_id", orderIds),
     supabase.schema("hotel").from("vendors").select("id,name").eq("tenant_id", tenantId).in("id", vendorIds),
+    outletIds.length ? supabase.schema("hotel").from("outlets").select("id,name").eq("tenant_id", tenantId).in("id", outletIds) : Promise.resolve({ data: [] }),
   ]);
 
   const itemIds = [...new Set((lines ?? []).map((l) => l.item_id as string).filter(Boolean))];
-  const itemDetails = await resolveInventoryItemDisplay(supabase, tenantId, itemIds);
+  const outletProductIds = [...new Set((lines ?? []).map((l) => l.outlet_product_id as string).filter(Boolean))];
+  const [itemDetails, { data: outletProducts }] = await Promise.all([
+    resolveInventoryItemDisplay(supabase, tenantId, itemIds),
+    outletProductIds.length
+      ? supabase.schema("hotel").from("outlet_products").select("id,name,sku,unit").eq("tenant_id", tenantId).in("id", outletProductIds)
+      : Promise.resolve({ data: [] }),
+  ]);
   const vendorNameById = new Map((vendors ?? []).map((v) => [v.id as string, v.name as string]));
+  const outletNameById = new Map((outlets ?? []).map((o) => [o.id as string, o.name as string]));
+  const outletProductById = new Map((outletProducts ?? []).map((p) => [p.id as string, p as { name: string; sku: string | null; unit: string | null }]));
 
   const linesByPo = new Map<string, PurchaseOrderLineWithItem[]>();
   for (const l of lines ?? []) {
@@ -288,6 +300,11 @@ async function attachVendorAndLines(
       mapped.item_name = item?.name ?? "Unknown item";
       mapped.item_sku = item?.sku ?? "";
       mapped.unit_of_measure = item?.unit_of_measure ?? "—";
+    } else if (mapped.outlet_product_id) {
+      const product = outletProductById.get(mapped.outlet_product_id);
+      mapped.item_name = product?.name ?? mapped.description;
+      mapped.item_sku = product?.sku ?? "";
+      mapped.unit_of_measure = product?.unit || "—";
     }
     const list = linesByPo.get(mapped.po_id) ?? [];
     list.push(mapped);
@@ -298,6 +315,7 @@ async function attachVendorAndLines(
     orders.map(async (o) => ({
       ...o,
       vendor_name: vendorNameById.get(o.vendor_id) ?? "Unknown vendor",
+      outlet_name: o.outlet_id ? outletNameById.get(o.outlet_id) ?? "Point of sale" : null,
       lines: linesByPo.get(o.id) ?? [],
       requiredApproverRole: await resolveRequiredApproverRole(supabase, tenantId, o.department, o.total),
     })),
@@ -334,6 +352,8 @@ export async function getPurchaseOrderById(supabase: SupabaseClient, tenantId: s
 export type CreatePurchaseOrderLineInput = {
   requisitionLineId?: string;
   itemId?: string;
+  /** "Deliver to outlet" orders only: the outlet's product. */
+  outletProductId?: string;
   description: string;
   quantity: number;
   unitCost: number;
@@ -354,6 +374,9 @@ export async function createPurchaseOrder(
     manualReason?: string;
     requestedBy?: string;
     createdBy: string;
+    /** Set only by outlet hotel purchasing (outlet-hotel-purchasing.ts): the goods go to this point of sale. */
+    outletId?: string;
+    outletRequestId?: string;
     lines: CreatePurchaseOrderLineInput[];
   },
 ) {
@@ -391,6 +414,7 @@ export async function createPurchaseOrder(
       created_by: params.createdBy,
       approved_by: status === "approved" ? params.createdBy : null,
       approved_at: status === "approved" ? new Date().toISOString() : null,
+      ...(params.outletId ? { outlet_id: params.outletId, outlet_request_id: params.outletRequestId ?? null } : {}),
     })
     .select("*")
     .single();
@@ -403,6 +427,7 @@ export async function createPurchaseOrder(
       po_id: order.id,
       requisition_line_id: l.requisitionLineId ?? null,
       item_id: l.itemId ?? null,
+      ...(l.outletProductId ? { outlet_product_id: l.outletProductId } : {}),
       description: l.description.trim(),
       quantity: l.quantity,
       unit_cost: l.unitCost,

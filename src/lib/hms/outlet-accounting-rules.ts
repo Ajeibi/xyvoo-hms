@@ -119,6 +119,18 @@ export function saleRoomHotelLines(room: number): HotelLine[] {
 export const deliveryHotelLines = (value: number): HotelLine[] => positive([dr(HOTEL_CODES.inventory, value, true), cr(HOTEL_CODES.payable, value, true)]);
 export const deliveryLedgerLines = (value: number): LedgerLine[] => positive([ldr("stock", value), lcr("payables", value)]);
 
+/**
+ * A delivery the hotel bought for the outlet (Phase 6). Procurement's vendor bill has already booked Dr 1400 / Cr AP
+ * untagged, so this only moves that stock: onto the outlet's line (hotel books), or out of the hotel's stock into
+ * "Due from Outlets" (separate books; the outlet now owes the hotel).
+ */
+export function hotelDeliveryHotelLines(value: number, books: "hotel" | "separate"): HotelLine[] {
+  return books === "hotel"
+    ? positive([dr(HOTEL_CODES.inventory, value, true), cr(HOTEL_CODES.inventory, value, false, "Moved to the outlet")])
+    : positive([dr(HOTEL_CODES.dueFromOutlets, value, true), cr(HOTEL_CODES.inventory, value, false, "Bought for a separate-books outlet")]);
+}
+export const hotelDeliveryLedgerLines = (value: number): LedgerLine[] => positive([ldr("stock", value), lcr("hotel_balance", value)]);
+
 export const openingHotelLines = (value: number): HotelLine[] => positive([dr(HOTEL_CODES.inventory, value, true), cr(HOTEL_CODES.equity, value, true)]);
 export const openingLedgerLines = (value: number): LedgerLine[] => positive([ldr("stock", value), lcr("equity", value)]);
 

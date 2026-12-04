@@ -37,7 +37,8 @@ const LineSchema = z.object({
 const PostSchema = z.object({
   slug: z.string().min(1),
   poId: z.string().min(1),
-  locationId: z.string().min(1),
+  // Empty for a "deliver to outlet" order: those go to the point of sale, not a store.
+  locationId: z.string().default(""),
   notes: z.string().max(2000).optional(),
   lines: z.array(LineSchema).min(1),
 });
@@ -53,6 +54,7 @@ export async function POST(req: Request) {
       poId: body.poId,
       locationId: body.locationId,
       receivedBy: auth.user.id,
+      receivedByName: auth.actor.name,
       notes: body.notes,
       lines: body.lines,
     });

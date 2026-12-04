@@ -123,6 +123,8 @@ export type PurchaseOrderRow = {
   invoice_amount: number | null;
   invoice_matched_at: string | null;
   invoice_variance: number | null;
+  /** "Deliver to outlet": the point of sale the goods go to instead of a hotel store (outlets plan, Phase 6). */
+  outlet_id: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -133,6 +135,8 @@ export type PurchaseOrderLineRow = {
   po_id: string;
   requisition_line_id: string | null;
   item_id: string | null;
+  /** On a "deliver to outlet" order: the outlet's product (item_id is then null). */
+  outlet_product_id: string | null;
   description: string;
   quantity: number;
   unit_cost: number;
@@ -149,6 +153,7 @@ export type PurchaseOrderLineWithItem = PurchaseOrderLineRow & {
 
 export type PurchaseOrderWithLines = PurchaseOrderRow & {
   vendor_name: string;
+  outlet_name: string | null;
   lines: PurchaseOrderLineWithItem[];
   requiredApproverRole: ApproverRole;
 };

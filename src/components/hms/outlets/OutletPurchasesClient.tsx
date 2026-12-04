@@ -181,7 +181,8 @@ export function OutletPurchasesClient({
       {paused ? <HmsAlert message="This point of sale is paused, so nothing can be received until it is switched back on." /> : null}
       {hotelBuys ? (
         <p className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
-          The hotel&apos;s purchasing team buys for this point of sale. Until that is linked up here, record what arrives on this page.
+          The hotel&apos;s purchasing team buys for this point of sale. Ask for stock above: when purchasing receives the order, it goes onto this
+          shelf by itself. Record a delivery below only for something bought outside the hotel&apos;s purchasing.
         </p>
       ) : null}
 

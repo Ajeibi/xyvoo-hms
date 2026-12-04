@@ -5,7 +5,8 @@ import { ProcurementReceivingClient } from "@/components/hms/procurement/Procure
 import { getHotelTenantBySlug } from "@/lib/hms/data";
 import { getHmsAccessContext } from "@/lib/hms/access";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { listPurchaseOrdersAwaitingReceipt, listProcurementReceipts } from "@/lib/hms/procurement-receiving";
+import { listPurchaseOrdersAwaitingReceipt, listProcurementReceipts, outletReceiptAsProcurement } from "@/lib/hms/procurement-receiving";
+import { listOutletPoReceipts } from "@/lib/hms/outlet-hotel-purchasing";
 import { getPurchaseOrderById } from "@/lib/hms/procurement-orders";
 import { getChecklistItemsByItemId } from "@/lib/hms/procurement-quality";
 import { listLocations } from "@/lib/hms/inventory-items";
@@ -29,11 +30,15 @@ export default async function ProcurementReceivingPage({
 
   if (tenant) {
     const supabase = createServerSupabaseClient();
-    [awaitingOrders, receipts, locations] = await Promise.all([
+    let outletReceipts: Awaited<ReturnType<typeof listOutletPoReceipts>> = [];
+    [awaitingOrders, receipts, locations, outletReceipts] = await Promise.all([
       listPurchaseOrdersAwaitingReceipt(supabase, tenant.id),
       listProcurementReceipts(supabase, tenant.id, { limit: 50 }),
       listLocations(supabase, tenant.id),
+      listOutletPoReceipts(supabase, tenant.id, { limit: 50 }),
     ]);
+    // Goods received for a point of sale (outlets plan, Phase 6) sit in the same list, the outlet named as the store.
+    receipts = [...receipts, ...outletReceipts.map(outletReceiptAsProcurement)].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 50);
     if (poId) preselectedOrder = await getPurchaseOrderById(supabase, tenant.id, poId);
 
     const itemIds = awaitingOrders.flatMap((o) => o.lines.map((l) => l.item_id).filter((id): id is string => Boolean(id)));

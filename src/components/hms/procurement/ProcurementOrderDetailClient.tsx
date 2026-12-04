@@ -78,6 +78,7 @@ export function ProcurementOrderDetailClient({
         description={
           <>
             {order.vendor_name} · {order.department}
+            {order.outlet_name ? ` · Deliver to ${order.outlet_name} (straight onto its shelf when received)` : ""}
             {order.fx_rate !== 1 ? ` · Exchange rate 1 ${order.currency} = ${order.fx_rate}` : ""}
           </>
         }

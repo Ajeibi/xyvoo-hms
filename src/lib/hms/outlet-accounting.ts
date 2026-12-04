@@ -13,6 +13,8 @@ import {
   booksModeOn,
   deliveryHotelLines,
   deliveryLedgerLines,
+  hotelDeliveryHotelLines,
+  hotelDeliveryLedgerLines,
   ledgerBalances,
   ledgerProfit,
   manualLedgerLines,
@@ -196,7 +198,7 @@ async function writeBalance(
 
 // --- postings (what has been booked) -------------------------------------------------------------------------
 
-type PostingKind = "sale" | "sale_void" | "shift" | "delivery" | "opening" | "waste" | "count";
+type PostingKind = "sale" | "sale_void" | "shift" | "delivery" | "hotel_delivery" | "opening" | "waste" | "count";
 type PostingRow = { id: string; books: BooksMode; journalEntryId: string | null; ledgerEntryId: string | null; status: string };
 
 const toPosting = (r: Record<string, unknown>): PostingRow => ({
@@ -369,9 +371,33 @@ async function bookShift(ctx: Ctx, shift: { id: string; over_short: number | nul
   );
 }
 
-type StockEvent = { kind: "delivery" | "opening" | "waste" | "count"; refId: string; date: string; value: number; memo: string };
+type StockEvent = { kind: "delivery" | "hotel_delivery" | "opening" | "waste" | "count"; refId: string; date: string; value: number; memo: string };
+
+/** A delivery the hotel's purchasing bought for the outlet (Phase 6): moves the vendor bill's stock to the outlet. */
+async function bookHotelDelivery(ctx: Ctx, e: StockEvent): Promise<boolean> {
+  return book(ctx, "hotel_delivery", e.refId, e.date, async (books, posting) => {
+    const r = await writeParts(ctx, posting, {
+      date: e.date,
+      memo: `${ctx.outlet.name}: ${e.memo}`,
+      ref: `OUTLET-${ctx.outlet.code}-hotel-delivery-${e.refId.slice(0, 8)}`,
+      kind: "hotel_delivery",
+      refType: "hotel_po_receipt",
+      refId: e.refId,
+      hotel: hotelDeliveryHotelLines(e.value, books),
+      ledger: books === "separate" ? hotelDeliveryLedgerLines(e.value) : [],
+    });
+    if (!r.ok || books !== "separate" || e.value <= 0) return r;
+    const { data: have } = await ctx.service.schema("hotel").from("outlet_hotel_balance_entries").select("id").eq("ref_type", "hotel_po_receipt").eq("ref_id", e.refId).limit(1);
+    if (!have?.length) {
+      const b = await writeBalance(ctx, { date: e.date, direction: "outlet_owes_hotel", amount: e.value, note: "Stock bought by hotel purchasing", refType: "hotel_po_receipt", refId: e.refId, ledgerId: posting.ledgerEntryId, journalId: posting.journalEntryId });
+      if (!b.ok) return b;
+    }
+    return r;
+  });
+}
 
 async function bookStockEvent(ctx: Ctx, e: StockEvent): Promise<boolean> {
+  if (e.kind === "hotel_delivery") return bookHotelDelivery(ctx, e);
   return book(ctx, e.kind, e.refId, e.date, (books, posting) => {
     let hotel: HotelLine[] = [];
     let ledger: LedgerLine[] = [];
@@ -458,9 +484,11 @@ export async function bookOutletEvents(service: Svc, tenantId: string, outletId:
       if (m.type === "opening" || m.type === "waste") {
         events.push({ kind: m.type, refId: String(m.id), date: String(m.business_date), value, memo: m.type === "opening" ? "opening stock" : `waste${m.note ? ` (${m.note})` : ""}` });
       } else if (m.ref_id) {
-        const kind = m.type === "receipt" ? "delivery" : "count";
+        // A receipt from a hotel purchase order (Phase 6) is the hotel's purchase, already billed by Procurement.
+        const kind = m.type === "receipt" ? (m.ref_type === "hotel_po_receipt" ? "hotel_delivery" : "delivery") : "count";
         const key = `${kind}:${m.ref_id}`;
-        const g = grouped.get(key) ?? { kind, refId: String(m.ref_id), date: String(m.business_date), value: 0, memo: kind === "delivery" ? "delivery received" : "stock count" };
+        const memo = kind === "delivery" ? "delivery received" : kind === "hotel_delivery" ? `delivery bought by hotel purchasing${m.note ? ` (${m.note})` : ""}` : "stock count";
+        const g = grouped.get(key) ?? { kind, refId: String(m.ref_id), date: String(m.business_date), value: 0, memo };
         g.value = round2(g.value + value);
         grouped.set(key, g);
       }
