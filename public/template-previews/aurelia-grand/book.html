@@ -1,0 +1,154 @@
+<!DOCTYPE html><html lang="en" class="XrEZVG_variable sYg19a_variable"><head><meta charSet="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><meta name="robots" content="noindex, nofollow"/><link rel="stylesheet" href="styles.css"/><meta name="theme-color" content="#FBF7EE"/><title>Book your stay | Aurelia Grand</title><meta name="description" content="Request your room at Aurelia Grand. Nothing is charged online; you pay at the hotel."/><meta name="application-name" content="Aurelia Grand"/><meta property="og:title" content="Book your stay"/><meta property="og:description" content="Request your room at Aurelia Grand. Nothing is charged online; you pay at the hotel."/><meta property="og:site_name" content="Aurelia Grand"/><meta property="og:type" content="website"/><meta name="twitter:card" content="summary_large_image"/><meta name="twitter:title" content="Book your stay"/><meta name="twitter:description" content="Request your room at Aurelia Grand. Nothing is charged online; you pay at the hotel."/><link rel="icon" href="favicon.ico" type="image/x-icon"/><style>:root{--c-bg:#FBF7EE;--c-surface:#FFFFFF;--c-ink:#1F1B16;--c-muted:#5E564A;--c-line:#E3D9C3;--c-primary:#1F1B16;--c-onprimary:#FBF7EE;--c-accent:#B8923A;--c-onaccent:#1F1B16;--c-accentink:#7a5c14;--c-inverse:#1F1B16;--c-inverseink:#F6EEDC;--c-inversemuted:#CFC4AC;--c-inverseaccent:#b8923a;color-scheme:light}:root{--f-heading:var(--fh-cormorant);--f-body:var(--fb-inter)}</style></head><body class="min-h-dvh antialiased"><a href="#main" class="skip-link">Skip to content</a><header class="absolute inset-x-0 top-0 z-40 px-3 pt-3 text-ink sm:px-6 sm:pt-5"><div class="mx-auto flex max-w-5xl items-center justify-between gap-3 rounded-full border border-line bg-bg/90 px-4 py-2.5 shadow-lg backdrop-blur sm:px-6"><a class="flex items-center gap-2 font-heading text-xl leading-none sm:text-2xl" aria-label="Aurelia Grand home" href="index.html"><span>Aurelia Grand</span></a><div class="flex items-center gap-2"><a class="inline-flex items-center justify-center gap-2 rounded-full px-6 py-3 text-sm font-semibold tracking-wide transition-colors min-h-12 bg-primary text-onprimary hover:opacity-90 hidden !py-2 sm:inline-flex" href="book.html">Reserve</a><button type="button" aria-expanded="false" aria-controls="site-menu" data-ag-menu class="inline-flex items-center justify-center gap-2 rounded-full px-6 py-3 text-sm font-semibold tracking-wide transition-colors min-h-12  border border-current px-4"><span aria-hidden="true" class="grid gap-1"><span class="block h-0.5 w-5 bg-current"></span><span class="block h-0.5 w-5 bg-current"></span></span><span>Menu</span></button></div></div></header><main id="main" tabindex="-1" class="outline-none"><section class="on-dark bg-inverse text-inverseink pt-32 sm:pt-40 pb-14 sm:pb-20"><div class="container-x"><div class=""><p class="eyebrow mb-3">Reservations</p><h1 class="text-4xl sm:text-5xl lg:text-6xl "><span>Book your </span><em class="italic text-accentink">stay</em><span></span></h1></div><p class="mt-5 max-w-2xl text-lg text-inversemuted">Choose your dates, room and rate, and send your request. You pay at the hotel.</p></div></section><div class="xy-base">
+    <div class="container section">
+      <ol class="progress-steps" aria-label="Booking progress">
+        <li><a href="availability.html" data-carry-stay>Choose a room</a></li>
+        <li aria-current="step">Your details</li>
+        <li>Request sent</li>
+      </ol>
+
+      <div class="checkout-layout">
+        <form class="contact-form" action="booking-confirmation.html" method="post" data-demo-form data-booking-form data-redirect="booking-confirmation.html" data-endpoint="" data-hotel="aurelia-grand" aria-label="Booking request">
+          <div class="alert"><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#calendar"></use></svg><p><strong>This is a booking request, not a payment.</strong> Nothing is charged now. We'll check availability and email you to confirm within 2 hours.</p></div>
+          <p class="body-copy">All fields are required unless marked optional.</p>
+
+          <section class="checkout-step" aria-labelledby="step-stay">
+            <h2 class="step-title" id="step-stay"><span class="step-num" aria-hidden="true">1</span>Your stay</h2>
+            <div class="form-row">
+              <div class="field">
+                <label for="bk-in">Check-in</label>
+                <input class="input" id="bk-in" name="checkin" type="date" required data-checkin aria-describedby="bk-in-hint bk-in-error" data-required="Choose your check-in date.">
+                <p class="hint" id="bk-in-hint">From 2pm</p>
+                <p class="error-msg" id="bk-in-error" hidden></p>
+              </div>
+              <div class="field">
+                <label for="bk-out">Check-out</label>
+                <input class="input" id="bk-out" name="checkout" type="date" required data-checkout aria-describedby="bk-out-hint bk-out-error" data-required="Choose your check-out date." data-invalid="Check-out must be after check-in.">
+                <p class="hint" id="bk-out-hint">By 12 noon</p>
+                <p class="error-msg" id="bk-out-error" hidden></p>
+              </div>
+            </div>
+            <div class="form-row--3">
+              <div class="field">
+                <label for="bk-adults">Adults</label>
+                <select class="select" id="bk-adults" name="adults"><option value="1">1 adult</option><option value="2">2 adults</option><option value="3">3 adults</option><option value="4">4 adults</option><option value="5">5 adults</option><option value="6">6 adults</option><option value="7">7 adults</option><option value="8">8 adults</option></select>
+              </div>
+              <div class="field">
+                <label for="bk-children">Children</label>
+                <select class="select" id="bk-children" name="children"><option value="0">0 children</option><option value="1">1 child</option><option value="2">2 children</option><option value="3">3 children</option><option value="4">4 children</option><option value="5">5 children</option><option value="6">6 children</option></select>
+              </div>
+              <div class="field">
+                <label for="bk-rooms">Rooms</label>
+                <select class="select" id="bk-rooms" name="rooms"><option value="1">1 room</option><option value="2">2 rooms</option><option value="3">3 rooms</option><option value="4">4 rooms</option></select>
+              </div>
+            </div>
+            <div class="field">
+              <label for="bk-room">Room</label>
+              <select class="select" id="bk-room" name="room">
+                  <option value="classic-room" data-rate="185000" data-name="Classic Room">Classic Room (from ₦185,000 a night)</option>
+                  <option value="deluxe-room" data-rate="235000" data-name="Deluxe Room">Deluxe Room (from ₦235,000 a night)</option>
+                  <option value="executive-room" data-rate="295000" data-name="Executive Room">Executive Room (from ₦295,000 a night)</option>
+                  <option value="junior-suite" data-rate="390000" data-name="Junior Suite">Junior Suite (from ₦390,000 a night)</option>
+                  <option value="presidential-suite" data-rate="850000" data-name="Presidential Suite">Presidential Suite (from ₦850,000 a night)</option>
+              </select>
+            </div>
+            <fieldset>
+              <legend class="step-sub">Rate</legend>
+              <div class="radio-cards">
+                <label class="radio-card"><input type="radio" name="rate" value="room-only" data-add="0" data-name="Room only, flexible" checked><span><strong>Room only, flexible</strong><small>Free cancellation up to 48 hours before arrival</small></span><span>Included</span></label>
+                <label class="radio-card"><input type="radio" name="rate" value="bed-breakfast" data-add="15000" data-name="Bed and breakfast, flexible"><span><strong>Bed and breakfast, flexible</strong><small>Breakfast for everyone in the room</small></span><span>+₦15,000 a night</span></label>
+                <label class="radio-card"><input type="radio" name="rate" value="dinner-bb" data-add="45000" data-name="Dinner, bed and breakfast"><span><strong>Dinner, bed and breakfast</strong><small>Breakfast, and a two-course dinner each night</small></span><span>+₦45,000 a night</span></label>
+              </div>
+            </fieldset>
+          </section>
+
+          <section class="checkout-step" aria-labelledby="step-extras">
+            <h2 class="step-title" id="step-extras"><span class="step-num" aria-hidden="true">2</span>Make it special <span class="optional">(optional)</span></h2>
+            <fieldset>
+              <legend class="visually-hidden">Extras</legend>
+              <label class="check check--top extra"><input type="checkbox" name="extras" value="Early check-in from 10am" data-price="20000" data-per="stay"><span><strong>Early check-in from 10am</strong> <span class="muted">₦20,000 per stay</span><br><span class="hint">Subject to availability on the day.</span></span></label>
+              <label class="check check--top extra"><input type="checkbox" name="extras" value="Airport transfer" data-price="35000" data-per="stay"><span><strong>Airport transfer</strong> <span class="muted">₦35,000 per stay</span><br><span class="hint">A chauffeured pickup from the airport.</span></span></label>
+              <label class="check check--top extra"><input type="checkbox" name="extras" value="Flowers and champagne" data-price="60000" data-per="stay"><span><strong>Flowers and champagne</strong> <span class="muted">₦60,000 per stay</span><br><span class="hint">Waiting in your room when you arrive.</span></span></label>
+              <label class="check check--top extra"><input type="checkbox" name="extras" value="Breakfast in bed" data-price="10000" data-per="night"><span><strong>Breakfast in bed</strong> <span class="muted">₦10,000 a night</span><br><span class="hint">Per person, delivered at a time you choose.</span></span></label>
+            </fieldset>
+          </section>
+
+          <section class="checkout-step" aria-labelledby="step-details">
+            <h2 class="step-title" id="step-details"><span class="step-num" aria-hidden="true">3</span>Your details</h2>
+            <div class="form-row">
+              <div class="field">
+                <label for="bk-first">First name</label>
+                <input class="input" id="bk-first" name="first-name" type="text" autocomplete="given-name" required aria-describedby="bk-first-error" data-required="Enter your first name.">
+                <p class="error-msg" id="bk-first-error" hidden></p>
+              </div>
+              <div class="field">
+                <label for="bk-last">Last name</label>
+                <input class="input" id="bk-last" name="last-name" type="text" autocomplete="family-name" required aria-describedby="bk-last-error" data-required="Enter your last name.">
+                <p class="error-msg" id="bk-last-error" hidden></p>
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="field">
+                <label for="bk-email">Email address</label>
+                <input class="input" id="bk-email" name="email" type="email" autocomplete="email" inputmode="email" required aria-describedby="bk-email-hint bk-email-error" data-required="Enter your email address." data-invalid="Enter an email address in the format name@example.com.">
+                <p class="hint" id="bk-email-hint">We'll send your confirmation here.</p>
+                <p class="error-msg" id="bk-email-error" hidden></p>
+              </div>
+              <div class="field">
+                <label for="bk-phone">Phone number</label>
+                <input class="input" id="bk-phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" required minlength="5" aria-describedby="bk-phone-error" data-required="Enter a phone number in case we need to reach you." data-invalid="Enter a full phone number.">
+                <p class="error-msg" id="bk-phone-error" hidden></p>
+              </div>
+            </div>
+            <div class="field">
+              <label for="bk-arrival">Estimated arrival time <span class="optional">(optional)</span></label>
+              <select class="select" id="bk-arrival" name="arrival">
+                <option value="">I'm not sure yet</option>
+                <option>Before 12pm</option>
+                <option>12pm to 3pm</option>
+                <option>3pm to 6pm</option>
+                <option>6pm to 9pm</option>
+                <option>After 9pm</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="bk-requests">Special requests <span class="optional">(optional)</span></label>
+              <textarea class="textarea" id="bk-requests" name="requests" rows="4" maxlength="1000" aria-describedby="bk-requests-hint"></textarea>
+              <p class="hint" id="bk-requests-hint">For example, a cot, dietary needs, access requirements or a special occasion. We'll do our best, but can't guarantee requests.</p>
+            </div>
+            <div class="hp" aria-hidden="true">
+              <label for="bk-company">Leave this field empty</label>
+              <input id="bk-company" name="company" type="text" tabindex="-1" autocomplete="off">
+            </div>
+            <label class="check check--top"><input type="checkbox" name="marketing">Email me offers and news from Aurelia Grand. You can unsubscribe at any time.</label>
+          </section>
+
+          <section class="checkout-step" aria-labelledby="step-confirm">
+            <h2 class="step-title" id="step-confirm"><span class="step-num" aria-hidden="true">4</span>Send your request</h2>
+            <div class="panel">
+              <h3>Cancellation and payment</h3>
+              <p>Free cancellation up to 48 hours before arrival. Nothing is charged now: you'll pay at the hotel when you check in.</p>
+            </div>
+            <label class="check check--top"><input type="checkbox" name="terms" id="bk-terms" required aria-describedby="bk-terms-error" data-required="Please confirm you've read the booking terms.">I've read the <a href="terms.html">booking terms</a> and the <a href="privacy.html">privacy policy</a>.</label>
+            <p class="error-msg" id="bk-terms-error" hidden></p>
+            <button class="btn btn--primary" type="submit">Send booking request</button>
+            <p class="form-status" role="status"></p>
+          </section>
+        </form>
+
+        <aside class="summary" aria-labelledby="bk-summary-title" data-booking-summary>
+          <h2 id="bk-summary-title">Your stay</h2>
+          <div class="media summary__media" aria-hidden="true"><img src="img/deluxe-1.jpg" alt="" loading="lazy" decoding="async"></div>
+          <dl>
+            <dt>Room</dt><dd data-sum="room">Choose a room</dd>
+            <dt>Dates</dt><dd data-sum="dates">Choose your dates</dd>
+            <dt>Guests</dt><dd data-sum="guests">2 adults</dd>
+            <dt>Rate</dt><dd data-sum="rate">Choose a rate</dd>
+            <dt data-sum-label="stay">Stay</dt><dd data-sum="stay">None yet</dd>
+            <dt>Extras</dt><dd data-sum="extras">None</dd>
+            <dt class="total">Estimated total</dt><dd class="total" data-sum="total">None yet</dd>
+          </dl>
+          <p class="muted">Service charge and VAT are added at the hotel. You pay at the hotel. Nothing is charged online.</p>
+        </aside>
+      </div>
+    </div>
+  </div></main><footer class="on-dark bg-inverse text-inverseink pb-20 md:pb-0"><div class="container-x grid gap-10 py-14 md:grid-cols-[1.4fr_1fr_1fr]"><div><p class="font-heading text-3xl">Aurelia Grand</p><p class="mt-2 max-w-xs text-inversemuted">Quiet luxury on the lagoon</p><ul class="mt-5 flex flex-wrap gap-4"><li><a href="https://instagram.com/aureliagrand" target="_blank" rel="noopener noreferrer" class="capitalize underline underline-offset-4">instagram<span class="sr-only"> (opens in a new tab)</span></a></li><li><a href="https://facebook.com/aureliagrand" target="_blank" rel="noopener noreferrer" class="capitalize underline underline-offset-4">facebook<span class="sr-only"> (opens in a new tab)</span></a></li></ul></div><nav aria-label="Footer"><p class="eyebrow mb-3">Explore</p><ul class="grid gap-2"><li><a class="hover:underline" href="rooms.html">Rooms &amp; Suites</a></li><li><a class="hover:underline" href="dining.html">Dining</a></li><li><a class="hover:underline" href="facilities.html" data-ag-sample>Facilities</a></li><li><a class="hover:underline" href="experiences.html" data-ag-sample>Experiences</a></li><li><a class="hover:underline" href="offers.html" data-ag-sample>Offers</a></li><li><a class="hover:underline" href="gallery.html">Gallery</a></li><li><a class="hover:underline" href="about.html">About</a></li><li><a class="hover:underline" href="contact.html">Contact</a></li></ul></nav><address class="not-italic"><p class="eyebrow mb-3">Visit &amp; call</p><p>14 Marina Crescent, Victoria Island, Lagos</p><p class="mt-2"><a href="tel:+2348005550100" class="underline underline-offset-4">+234 800 555 0100</a></p><p><a href="mailto:reservations@aurelia-grand.example" class="underline underline-offset-4">reservations@aurelia-grand.example</a></p><p class="mt-2 text-inversemuted">Check-in 2:00 pm · Check-out 12:00 noon</p></address></div><div class="border-t border-white/15"><div class="container-x flex flex-wrap items-center justify-between gap-3 py-5 text-sm text-inversemuted"><p>© Aurelia Grand. All rights reserved.</p><p class="flex gap-5"><a class="hover:underline" href="privacy.html">Privacy</a><a class="hover:underline" href="terms.html">Terms</a></p></div></div></footer><div class="fixed inset-x-0 bottom-0 z-30 flex items-center gap-3 border-t border-line bg-bg/95 px-4 py-2.5 backdrop-blur md:hidden"><a class="inline-flex items-center justify-center gap-2 rounded-full px-6 py-3 text-sm font-semibold tracking-wide transition-colors min-h-12 bg-primary text-onprimary hover:opacity-90 flex-1" href="book.html">Book now</a><a href="https://wa.me/2348005550100?text=Hello%20Aurelia%20Grand%2C%20I%20have%20a%20question." target="_blank" rel="noopener noreferrer" class="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-[#128C4A] text-white shadow-lg"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="h-6 w-6"><path d="M20 11.5a8.5 8.5 0 0 1-12.6 7.4L3 20l1.2-4.2A8.5 8.5 0 1 1 20 11.5z"></path><path d="M9 8.5c0 3.5 3 6.5 6.5 6.5l1-1.5-2-1-1 .8c-1-.4-2-1.4-2.4-2.4l.8-1-1-2z"></path></svg><span class="sr-only">Chat on WhatsApp (opens in a new tab)</span></a></div><a href="https://wa.me/2348005550100?text=Hello%20Aurelia%20Grand%2C%20I%20have%20a%20question." target="_blank" rel="noopener noreferrer" class="fixed bottom-6 right-6 z-30 hidden h-14 w-14 place-items-center rounded-full bg-[#128C4A] text-white shadow-xl transition-transform hover:scale-105 md:grid"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="h-7 w-7"><path d="M20 11.5a8.5 8.5 0 0 1-12.6 7.4L3 20l1.2-4.2A8.5 8.5 0 1 1 20 11.5z"></path><path d="M9 8.5c0 3.5 3 6.5 6.5 6.5l1-1.5-2-1-1 .8c-1-.4-2-1.4-2.4-2.4l.8-1-1-2z"></path></svg><span class="sr-only">Chat on WhatsApp (opens in a new tab)</span></a><div id="site-menu" role="dialog" aria-modal="true" aria-label="Site menu" class="on-dark fixed inset-0 z-50 overflow-y-auto bg-inverse text-inverseink" hidden><div class="container-x flex min-h-full flex-col py-5"><div class="flex items-center justify-between"><span class="font-heading text-2xl">Aurelia Grand</span><button type="button" data-ag-menu-close class="inline-flex items-center justify-center gap-2 rounded-full px-6 py-3 text-sm font-semibold tracking-wide transition-colors min-h-12  border border-current px-4">Close<span class="sr-only"> menu</span></button></div><nav aria-label="Main menu" class="my-10 flex flex-1 flex-col justify-center gap-1"><a href="index.html" class="py-2 font-heading text-4xl hover:text-accent sm:text-5xl">Home</a><a href="rooms.html" class="py-2 font-heading text-4xl hover:text-accent sm:text-5xl">Rooms &amp; Suites</a><a href="dining.html" class="py-2 font-heading text-4xl hover:text-accent sm:text-5xl">Dining</a><a href="facilities.html" data-ag-sample class="py-2 font-heading text-4xl hover:text-accent sm:text-5xl">Facilities</a><a href="experiences.html" data-ag-sample class="py-2 font-heading text-4xl hover:text-accent sm:text-5xl">Experiences</a><a href="offers.html" data-ag-sample class="py-2 font-heading text-4xl hover:text-accent sm:text-5xl">Offers</a><a href="gallery.html" class="py-2 font-heading text-4xl hover:text-accent sm:text-5xl">Gallery</a><a href="about.html" class="py-2 font-heading text-4xl hover:text-accent sm:text-5xl">About</a><a href="contact.html" class="py-2 font-heading text-4xl hover:text-accent sm:text-5xl">Contact</a></nav><div class="flex flex-wrap items-center gap-4"><a class="inline-flex items-center justify-center gap-2 rounded-full px-6 py-3 text-sm font-semibold tracking-wide transition-colors min-h-12 bg-accent text-onaccent hover:opacity-90 " href="book.html">Reserve</a><a href="tel:+2348005550100" class="underline underline-offset-4">+234 800 555 0100</a></div></div></div><div role="region" aria-label="Cookie notice" data-ag-cookie hidden class="fixed inset-x-3 bottom-20 z-40 mx-auto max-w-xl rounded-2xl border border-line bg-surface p-4 text-sm shadow-2xl md:bottom-6 md:left-6 md:right-auto"><p>We use essential cookies to keep the site working. With your OK we also use analytics to see which pages help guests. <a href="privacy.html" class="underline underline-offset-4">Privacy</a></p><div class="mt-3 flex gap-2"><button type="button" data-ag-consent="essential" class="min-h-11 rounded-full border border-current px-4 font-semibold">Essential only</button><button type="button" data-ag-consent="all" class="min-h-11 rounded-full bg-primary px-4 font-semibold text-onprimary">Accept all</button></div></div><div id="announcer" class="sr-only" aria-live="polite"></div><script src="main.js" defer></script></body></html>

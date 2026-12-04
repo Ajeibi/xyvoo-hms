@@ -4,7 +4,7 @@
  */
 
 /** The three hotel templates (src/constants/website-templates.ts), by slug. */
-export const HOTEL_TEMPLATE_IDS = ["coral-tide", "fernhollow", "aldwin"] as const;
+export const HOTEL_TEMPLATE_IDS = ["coral-tide", "fernhollow", "aldwin", "aurelia-grand"] as const;
 export type HotelTemplateId = (typeof HOTEL_TEMPLATE_IDS)[number];
 
 export function isHotelTemplateId(value: unknown): value is HotelTemplateId {

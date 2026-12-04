@@ -1,6 +1,7 @@
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { normalizePricingSetup, normalizeRoomTypes } from "@/lib/hms/room-pricing";
 import { listSitePhotos } from "./photos";
+import { personalizeAureliaPage } from "./personalize-aurelia";
 import { replaceSampleContent } from "./sample-content";
 
 /**
@@ -38,9 +39,9 @@ function withPhoto(media: string, url: string, alt: string, extra = "") {
 }
 
 /** The sample hotel name each template was built with. */
-const TEMPLATE_BRAND: Record<string, string> = { aldwin: "The Aldwin", "coral-tide": "Coral Tide", fernhollow: "Fernhollow" };
+const TEMPLATE_BRAND: Record<string, string> = { aldwin: "The Aldwin", "coral-tide": "Coral Tide", fernhollow: "Fernhollow", "aurelia-grand": "Aurelia Grand" };
 
-const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 export async function loadHotelPublicInfo(
   tenant: { id: string; name: string | null; display_name: string | null; logo_url?: string | null; room_types: unknown; pricing_setup: unknown },
@@ -103,7 +104,7 @@ async function loadDining(tenantId: string): Promise<HotelPublicInfo["dining"]> 
     }));
 }
 
-function money(amount: number, currency: string) {
+export function money(amount: number, currency: string) {
   try {
     return new Intl.NumberFormat("en-GB", { style: "currency", currency: /^[A-Z]{3}$/.test(currency) ? currency : "NGN", maximumFractionDigits: 0 }).format(amount);
   } catch {
@@ -204,7 +205,7 @@ function personalizeRoomPage(html: string, info: HotelPublicInfo, roomId: string
  * room types in their place, each with its "from" price; the live script then swaps in the rate
  * plans and totals for the dates the guest chose (see LIVE_RATES_SCRIPT).
  */
-function availabilityList(html: string, info: HotelPublicInfo) {
+export function availabilityList(html: string, info: HotelPublicInfo) {
   const start = html.indexOf('<ul class="avail-list">');
   if (start < 0) return html;
   const sectionEnd = html.indexOf("</section>", start);
@@ -239,7 +240,18 @@ function availabilityList(html: string, info: HotelPublicInfo) {
   return out;
 }
 
+/** The booking form's room list: the hotel's room types. */
+export function bookRoomOptions(html: string, info: HotelPublicInfo) {
+  if (info.rooms.length === 0) return html;
+  const options = info.rooms
+    .map((r) => `<option value="${esc(r.id)}" data-rate="${r.baseRate}" data-name="${esc(r.name)}">${esc(r.name)} (from ${esc(money(r.baseRate, info.currency))} a night)</option>`)
+    .join("\n                  ");
+  return html.replace(/(<select class="select" id="bk-room" name="room">)[\s\S]*?(<\/select>)/, `$1\n                  ${options}\n              $2`);
+}
+
 export function personalizeHotelPage(html: string, templateId: string, info: HotelPublicInfo, file: string, roomId: string | null = null): string {
+  // Aurelia Grand is converted from a Tailwind site, so its markup has its own personalizer.
+  if (templateId === "aurelia-grand") return personalizeAureliaPage(html, info, file, roomId);
   let out = file === "room.html" ? personalizeRoomPage(html, info, roomId) : html;
 
   out = out.split("{HOTEL}").join(esc(info.name));
@@ -322,12 +334,7 @@ export function personalizeHotelPage(html: string, templateId: string, info: Hot
   // The booking form's room list: the hotel's room types. With the sample rooms left in, a link
   // that names one of the hotel's rooms (book.html?room=standard) picks no option at all, and the
   // template's script stops before the live prices load.
-  if (file === "book.html" && info.rooms.length > 0) {
-    const options = info.rooms
-      .map((r) => `<option value="${esc(r.id)}" data-rate="${r.baseRate}" data-name="${esc(r.name)}">${esc(r.name)} (from ${esc(money(r.baseRate, info.currency))} a night)</option>`)
-      .join("\n                  ");
-    out = out.replace(/(<select class="select" id="bk-room" name="room">)[\s\S]*?(<\/select>)/, `$1\n                  ${options}\n              $2`);
-  }
+  if (file === "book.html") out = bookRoomOptions(out, info);
 
   out = replaceSampleContent(out, info, file);
 

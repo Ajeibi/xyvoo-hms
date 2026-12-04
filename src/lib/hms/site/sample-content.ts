@@ -7,7 +7,7 @@ import type { HotelPublicInfo } from "./personalize";
  */
 
 /** Template pages that are only sample copy. A hotel's site doesn't serve or link to them. */
-export const SAMPLE_ONLY_PAGES = ["offers.html", "wellness.html", "experiences.html"] as const;
+export const SAMPLE_ONLY_PAGES = ["offers.html", "wellness.html", "experiences.html", "facilities.html"] as const;
 
 /** Pages whose [placeholders] are filled in by the template's script, not by the server. */
 const SCRIPT_FILLED_PAGES = new Set(["booking-confirmation.html", "manage-booking.html"]);

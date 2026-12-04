@@ -48,7 +48,7 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "/api/**/*": ["./src/assets/fonts/**/*"],
     // A hotel's website reads its template's pages from disk.
-    "/stay/**/*": ["./public/template-previews/{coral-tide,fernhollow,aldwin}/*.html"],
+    "/stay/**/*": ["./public/template-previews/{coral-tide,fernhollow,aldwin,aurelia-grand}/*.html"],
   },
   images: {
     remotePatterns: supabaseHost
