@@ -50,6 +50,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { OfflineStatusChip } from "@/components/hms/pwa/offline/OfflineStatusChip";
+import { OfflineStrip } from "@/components/hms/pwa/offline/OfflineStrip";
 import { HmsNotificationsBell } from "@/components/hms/header/HmsNotificationsBell";
 import { HmsQuickActionsMenu } from "@/components/hms/header/HmsQuickActionsMenu";
 import { HMS_MEANING, NAV_ICON_MEANING } from "@/components/hms/meaning";
@@ -613,6 +614,7 @@ export default function HMSLayoutShell({
             </div>
           </div>
         </header>
+        <OfflineStrip />
 
         <main ref={mainRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto pb-12 max-md:wrap-break-word sm:pb-0">{children}</main>
         <ResponsiveTables />

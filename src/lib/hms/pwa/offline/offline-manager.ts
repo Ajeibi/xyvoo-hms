@@ -1,5 +1,6 @@
 import { beaconPlatform, deviceLabel, getDeviceId, isStandaloneApp } from "@/lib/hms/pwa/device-info";
-import { HMS_APP_VERSION, shellPath } from "@/lib/hms/pwa/offline/constants";
+import { HMS_APP_VERSION } from "@/lib/hms/pwa/offline/constants";
+import { announceSession, askPageSource, pageAsOf, saveScreens, wipeSavedPages } from "@/lib/hms/pwa/offline/page-cache";
 import { openLocalStore, retireOtherUsersStore, type LocalStore, type SnapshotSummary } from "@/lib/hms/pwa/offline/idb-store";
 import { clockIsOff, countItems, type Counts, type OutboxItem, type SendResult } from "@/lib/hms/pwa/offline/outbox-core";
 import { createSyncEngine, type SyncEngine } from "@/lib/hms/pwa/offline/sync-engine";
@@ -16,7 +17,12 @@ export const SW_SCOPE = "/hms/";
 
 export type OfflineState = {
   ready: boolean;
+  /** The server can be reached. False when the device is offline, the internet behind the Wi-Fi is down, or this page came from a saved copy and nothing has answered since. */
   online: boolean;
+  /** When the page on screen was made on the server (ms): the "data as of" time. */
+  asOf: number | null;
+  /** The page on screen is a saved copy (offline, or the network was too slow). */
+  fromCopy: boolean;
   syncing: boolean;
   counts: Counts;
   items: OutboxItem[];
@@ -38,6 +44,8 @@ export type OfflineState = {
 const initial: OfflineState = {
   ready: false,
   online: true,
+  asOf: null,
+  fromCopy: false,
   syncing: false,
   counts: { pending: 0, sending: 0, review: 0, failed: 0, total: 0 },
   items: [],
@@ -107,7 +115,9 @@ export function createOfflineManager(cfg: { slug: string; userId: string; app: s
       store = null;
     }
     engine = null;
-    set({ ...initial, ready: true, online: state.online, wiped: true, lastMessage: reason ?? null });
+    // The saved copies of this hotel's pages go too (Layer 1).
+    await wipeSavedPages(cfg.slug);
+    set({ ...initial, ready: true, online: state.online, asOf: state.asOf, fromCopy: state.fromCopy, wiped: true, lastMessage: reason ?? null });
   }
 
   let lastBeat = 0;
@@ -127,10 +137,25 @@ export function createOfflineManager(cfg: { slug: string; userId: string; app: s
 
   /** Asks the server: minimum version, still signed in, not suspended, and its clock. */
   async function checkStatus() {
-    if (!navigator.onLine) return;
+    if (!navigator.onLine) {
+      set({ online: false });
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 15000);
     try {
       const started = Date.now();
-      const res = await fetch(`/api/hms/app/status?slug=${encodeURIComponent(cfg.slug)}${deviceQuery()}`, { cache: "no-store", credentials: "same-origin" });
+      let res: Response;
+      try {
+        res = await fetch(`/api/hms/app/status?slug=${encodeURIComponent(cfg.slug)}${deviceQuery()}`, { cache: "no-store", credentials: "same-origin", signal: controller.signal });
+      } catch (error) {
+        // The request failed outright: the Wi-Fi may be up, but the server can't be reached. A slow answer we gave
+        // up on says nothing either way (the page may simply be busy loading), so it leaves the state as it was.
+        if (!(error instanceof DOMException && error.name === "AbortError")) set({ online: false });
+        return;
+      }
+      // Any answer means the server is reachable.
+      set({ online: true });
       if (!res.ok) return;
       const json = (await res.json()) as { minVersion: number; serverTime: number; session: "ok" | "suspended" | "none" };
       const finished = Date.now();
@@ -147,7 +172,9 @@ export function createOfflineManager(cfg: { slug: string; userId: string; app: s
       set({ offsetMs, clockOff: clockIsOff(offsetMs), updateRequired: HMS_APP_VERSION < json.minVersion });
       if (HMS_APP_VERSION < json.minVersion) void registration?.update().catch(() => undefined);
     } catch {
-      /* offline or the server is down: nothing to learn */
+      /* an unreadable answer: nothing to learn */
+    } finally {
+      window.clearTimeout(timer);
     }
   }
 
@@ -231,13 +258,8 @@ export function createOfflineManager(cfg: { slug: string; userId: string; app: s
     };
     navigator.serviceWorker.addEventListener("message", onMessage);
     cleanups.push(() => navigator.serviceWorker.removeEventListener("message", onMessage));
-    // Keep this hotel's data-free shell ready for when there is no connection.
-    try {
-      const ready = await navigator.serviceWorker.ready;
-      ready.active?.postMessage({ type: "PRECACHE_SHELL", slug: cfg.slug, path: shellPath(cfg.slug, cfg.app) });
-    } catch {
-      /* no worker yet: next page load */
-    }
+    // Whose pages the worker saves for this hotel; another person's saved pages go now (shared devices).
+    await announceSession(cfg.slug, cfg.userId);
     void registration.update().catch(() => undefined);
   }
 
@@ -252,6 +274,15 @@ export function createOfflineManager(cfg: { slug: string; userId: string; app: s
 
   async function start() {
     const id = ++runId;
+    set({ asOf: pageAsOf() });
+    // A page the worker answered from a saved copy starts as offline until the server answers. Asked first,
+    // so the offline strip shows at once rather than after the local store opens.
+    const source = askPageSource();
+    void source.then((s) => {
+      if (id !== runId) return;
+      if (s?.fromCopy) set({ fromCopy: true, online: false, asOf: s.asOf ?? state.asOf });
+      else rememberSaved(location.pathname + location.search);
+    });
     let opened: LocalStore;
     try {
       await retireOtherUsersStore(cfg.slug, cfg.userId);
@@ -281,14 +312,12 @@ export function createOfflineManager(cfg: { slug: string; userId: string; app: s
     set({ ready: true, offsetMs: offsetSaved, clockOff: clockIsOff(offsetSaved), lastSyncAt });
     await refresh();
 
-    const onOnline = () => {
-      set({ online: true });
-      void flush();
-    };
+    // The device says it is back: the status check decides whether the server really answers.
+    const onOnline = () => void flush();
     const onOffline = () => set({ online: false });
     const onVisible = () => {
       if (document.visibilityState === "visible") {
-        set({ online: navigator.onLine });
+        if (!navigator.onLine) set({ online: false });
         void flush();
       } else evaluateUpdate();
     };
@@ -319,8 +348,10 @@ export function createOfflineManager(cfg: { slug: string; userId: string; app: s
     // Retry timer while the app is open: sends anything whose delay is up, checks the update rules.
     const timer = window.setInterval(() => {
       if (navigator.onLine && state.counts.pending > 0) void flush();
+      // While the server can't be reached, keep asking, so the strip goes as soon as it answers.
+      else if (navigator.onLine && !state.online) void checkStatus();
       evaluateUpdate();
-    }, 20_000);
+    }, 15_000);
     cleanups.push(() => window.clearInterval(timer));
     // Sign-out: warn about unsent actions, then empty the store before the form goes.
     const onLogout = (e: Event) => {
@@ -341,9 +372,26 @@ export function createOfflineManager(cfg: { slug: string; userId: string; app: s
     cleanups.push(() => document.removeEventListener("submit", onLogout, true));
 
     await registerWorker();
+    await source;
+    if (id !== runId) return;
     void requestBackgroundSync();
     await checkStatus();
     if (navigator.onLine) void flush();
+  }
+
+  // Screens reached by a link inside the app come as RSC data, which the worker never saves, so the page
+  // asks it to save each new screen in the background. A screen saved in the last few minutes is skipped.
+  const savedAt = new Map<string, number>();
+  const SAVE_EVERY_MS = 5 * 60_000;
+  function rememberSaved(path: string) {
+    savedAt.set(path, Date.now());
+  }
+  function noteScreen(path: string) {
+    if (!state.online || !path.startsWith(`/hms/${cfg.slug}/`)) return;
+    const last = savedAt.get(path);
+    if (last && Date.now() - last < SAVE_EVERY_MS) return;
+    rememberSaved(path);
+    void saveScreens(cfg.slug, [path]);
   }
 
   return {
@@ -362,6 +410,10 @@ export function createOfflineManager(cfg: { slug: string; userId: string; app: s
     getState: () => state,
     getServerState: () => initial,
     flushNow: () => flush(true),
+    /** A new screen is on show (client-side navigation): save it for offline use. */
+    noteScreen,
+    /** Asks the server now whether it can be reached. */
+    checkNow: checkStatus,
     async enqueue(input: Omit<Parameters<SyncEngine["enqueue"]>[0], "userId" | "slug" | "dept">) {
       if (!engine) throw new Error("Offline saving isn't available in this browser window.");
       const item = await engine.enqueue({ ...input, userId: cfg.userId, slug: cfg.slug, dept: cfg.app });

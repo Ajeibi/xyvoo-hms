@@ -12,6 +12,8 @@ export type OfflineCtx = {
 export const emptyOfflineState: OfflineState = {
   ready: false,
   online: true,
+  asOf: null,
+  fromCopy: false,
   syncing: false,
   counts: { pending: 0, sending: 0, review: 0, failed: 0, total: 0 },
   items: [],

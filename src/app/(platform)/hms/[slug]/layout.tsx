@@ -32,6 +32,11 @@ export async function generateMetadata({
   };
 }
 
+/** When this page was made on the server (ms). */
+function renderedAt() {
+  return String(Date.now());
+}
+
 /**
  * Persistent HMS shell layout for all /hms/[slug]/* routes.
  *
@@ -116,6 +121,9 @@ export default async function HmsSlugLayout({
 
   return (
     <OfflineProvider slug={slug} userId={access.userId} app={offlineApp} showTools={access.isOwnerOrAdmin}>
+    {/* Tells the service worker whose page this is (it saves a copy only for that person) and when it was made,
+        which the offline strip shows as "data as of". */}
+    <span hidden data-hms-page-user={access.userId} data-hms-slug={slug} data-hms-as-of={renderedAt()} />
     <AppDepartmentLock apps={lockApps} userAppId={appForDepartmentRole(access.departmentRole)?.id ?? null} userAppIds={appsForDepartmentRoles(access.departmentRoles).map((a) => a.id)} allDepartments={access.canAccessAllDepartments}>
     <HMSLayoutShell
       slug={slug}
