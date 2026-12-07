@@ -7,13 +7,16 @@ import { readHotelMembership } from "@/lib/hms/membership-role";
 import { actorDisplayName } from "@/lib/hms/attribution";
 import { recordDevice } from "@/lib/hms/pwa/devices";
 import { HMS_APP_VERSION } from "@/lib/hms/pwa/offline/constants";
+import { parseReport } from "@/lib/hms/pwa/offline/warm-up";
 
 /*
  * The app's small check-in with the server, made whenever it is online:
  *   minVersion  the oldest app build the server still accepts (raise HMS_APP_MIN_VERSION on a breaking release)
  *   serverTime  the server's clock, so the device can tell its own is wrong
  *   device      (installed apps only) the app also reports a random device id, its app and a short label, which feeds the
- *               Devices list on the Apps page. Nothing else about the device is kept.
+ *               Devices list on the Apps page. With it, how much of the hotel the device keeps offline (saved
+ *               screens, their size and age) and its storage (used, allowed, kept by the browser or not).
+ *               Nothing else about the device is kept.
  *   session     "ok", "suspended" (the app empties the device's saved data) or "none" (signed out / not a member)
  * Never cached, and says nothing about the hotel beyond that.
  */
@@ -41,7 +44,7 @@ export async function GET(req: Request) {
   const deviceId = params.get("d");
   const appId = params.get("app");
   if (deviceId && appId) {
-    await recordDevice(service, { tenantId: tenant.id, appId, deviceId, platform: params.get("p") ?? "other", label: params.get("l"), userId: user.id, userName: actorDisplayName(user, own?.username), seen: true });
+    await recordDevice(service, { tenantId: tenant.id, appId, deviceId, platform: params.get("p") ?? "other", label: params.get("l"), userId: user.id, userName: actorDisplayName(user, own?.username), seen: true, offline: parseReport(params) });
   }
   return NextResponse.json({ ...base, session: "ok" }, { headers });
 }

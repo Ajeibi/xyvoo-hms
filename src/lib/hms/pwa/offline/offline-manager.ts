@@ -1,6 +1,7 @@
 import { beaconPlatform, deviceLabel, getDeviceId, isStandaloneApp } from "@/lib/hms/pwa/device-info";
 import { HMS_APP_VERSION } from "@/lib/hms/pwa/offline/constants";
-import { announceSession, askPageSource, pageAsOf, saveScreens, wipeSavedPages } from "@/lib/hms/pwa/offline/page-cache";
+import { announceSession, askCacheStats, askPageSource, pageAsOf, saveScreens, trimSavedPages, warmScreens, wipeSavedPages } from "@/lib/hms/pwa/offline/page-cache";
+import { lowOnSpace, pagesToKeep, reportQuery, warmDue, warmList, warmPace, type BatteryHint, type NetworkHint, type OfflineReport } from "@/lib/hms/pwa/offline/warm-up";
 import { openLocalStore, retireOtherUsersStore, type LocalStore, type SnapshotSummary } from "@/lib/hms/pwa/offline/idb-store";
 import { clockIsOff, countItems, type Counts, type OutboxItem, type SendResult } from "@/lib/hms/pwa/offline/outbox-core";
 import { createSyncEngine, type SyncEngine } from "@/lib/hms/pwa/offline/sync-engine";
@@ -39,6 +40,10 @@ export type OfflineState = {
   updateBlocked: string | null;
   /** The store was emptied because the login was suspended or signed out. */
   wiped: boolean;
+  /** When every screen of this app was last saved for offline use (warm-up), or null. */
+  warmedAt: number | null;
+  /** A one-time tip about keeping offline work safe (the browser may clear this site's storage). */
+  storageTip: string | null;
 };
 
 const initial: OfflineState = {
@@ -57,11 +62,19 @@ const initial: OfflineState = {
   updateRequired: false,
   updateBlocked: null,
   wiped: false,
+  warmedAt: null,
+  storageTip: null,
 };
 
 export type OfflineManager = ReturnType<typeof createOfflineManager>;
 
-export function createOfflineManager(cfg: { slug: string; userId: string; app: string }) {
+export function createOfflineManager(cfg: {
+  slug: string;
+  userId: string;
+  app: string;
+  /** The screens this login keeps offline (its sidebar and app shortcuts), saved every 10 minutes while online. */
+  screens?: readonly string[];
+}) {
   let state: OfflineState = { ...initial, online: typeof navigator === "undefined" ? true : navigator.onLine };
   const listeners = new Set<() => void>();
   let store: LocalStore | null = null;
@@ -121,18 +134,37 @@ export function createOfflineManager(cfg: { slug: string; userId: string; app: s
   }
 
   let lastBeat = 0;
-  /** Installed apps only, at most every 10 minutes: tells the server this device has the app (the Devices list). */
-  function deviceQuery() {
+  /**
+   * Installed apps only, at most every 10 minutes: tells the server this device has the app (the Devices list),
+   * with how much of the hotel it holds offline, how old that is, and whether the browser keeps its storage.
+   */
+  async function deviceQuery() {
     try {
       if (!isStandaloneApp() || Date.now() - lastBeat < 10 * 60_000) return "";
       const id = getDeviceId();
       if (!id) return "";
       lastBeat = Date.now();
       const app = sessionStorage.getItem("xyvoo-hms-app") || cfg.app;
-      return `&d=${id}&app=${encodeURIComponent(app)}&p=${beaconPlatform()}&l=${encodeURIComponent(deviceLabel())}`;
+      const report = await offlineReport();
+      return `&d=${id}&app=${encodeURIComponent(app)}&p=${beaconPlatform()}&l=${encodeURIComponent(deviceLabel())}${report ? reportQuery(report) : ""}`;
     } catch {
       return "";
     }
+  }
+
+  /** The saved copy (pages, size, oldest) and the device's storage. Trims old saved pages when space is short. */
+  async function offlineReport(): Promise<OfflineReport | null> {
+    const storage = typeof navigator !== "undefined" ? navigator.storage : undefined;
+    const [stats, estimate, persisted] = await Promise.all([
+      askCacheStats(cfg.slug),
+      storage?.estimate ? storage.estimate().catch(() => null) : Promise.resolve(null),
+      storage?.persisted ? storage.persisted().catch(() => null) : Promise.resolve(null),
+    ]);
+    if (!stats) return null;
+    const usage = estimate?.usage ?? null;
+    const quota = estimate?.quota ?? null;
+    if (lowOnSpace(usage, quota) && stats.pages > 20) void trimSavedPages(cfg.slug, pagesToKeep(stats.pages));
+    return { pages: stats.pages, pageBytes: stats.pageBytes, oldestAsOf: stats.oldestAsOf, usage, quota, persisted };
   }
 
   /** Asks the server: minimum version, still signed in, not suspended, and its clock. */
@@ -147,7 +179,7 @@ export function createOfflineManager(cfg: { slug: string; userId: string; app: s
       const started = Date.now();
       let res: Response;
       try {
-        res = await fetch(`/api/hms/app/status?slug=${encodeURIComponent(cfg.slug)}${deviceQuery()}`, { cache: "no-store", credentials: "same-origin", signal: controller.signal });
+        res = await fetch(`/api/hms/app/status?slug=${encodeURIComponent(cfg.slug)}${await deviceQuery()}`, { cache: "no-store", credentials: "same-origin", signal: controller.signal });
       } catch (error) {
         // The request failed outright: the Wi-Fi may be up, but the server can't be reached. A slow answer we gave
         // up on says nothing either way (the page may simply be busy loading), so it leaves the state as it was.
@@ -171,6 +203,8 @@ export function createOfflineManager(cfg: { slug: string; userId: string; app: s
       await store?.meta.set("appVersion", HMS_APP_VERSION);
       set({ offsetMs, clockOff: clockIsOff(offsetMs), updateRequired: HMS_APP_VERSION < json.minVersion });
       if (HMS_APP_VERSION < json.minVersion) void registration?.update().catch(() => undefined);
+      // Signed in and reachable: keep the saved screens fresh.
+      void warmUp();
     } catch {
       /* an unreadable answer: nothing to learn */
     } finally {
@@ -189,6 +223,7 @@ export function createOfflineManager(cfg: { slug: string; userId: string; app: s
       const at = Date.now();
       await store?.meta.set("lastSyncAt", at);
       const sent = summary.sent + summary.duplicates;
+      if (summary.sent > 0) noteChange();
       set({
         lastSyncAt: at,
         lastMessage: sent ? `Sent ${sent} saved ${sent === 1 ? "action" : "actions"}.` : state.lastMessage,
@@ -350,6 +385,7 @@ export function createOfflineManager(cfg: { slug: string; userId: string; app: s
       if (navigator.onLine && state.counts.pending > 0) void flush();
       // While the server can't be reached, keep asking, so the strip goes as soon as it answers.
       else if (navigator.onLine && !state.online) void checkStatus();
+      else if (state.online) void warmUp();
       evaluateUpdate();
     }, 15_000);
     cleanups.push(() => window.clearInterval(timer));
@@ -375,6 +411,7 @@ export function createOfflineManager(cfg: { slug: string; userId: string; app: s
     await source;
     if (id !== runId) return;
     void requestBackgroundSync();
+    void keepStorage();
     await checkStatus();
     if (navigator.onLine) void flush();
   }
@@ -394,10 +431,128 @@ export function createOfflineManager(cfg: { slug: string; userId: string; app: s
     void saveScreens(cfg.slug, [path]);
   }
 
+  // Warm-up (OF-2): every screen of this login's app is saved after sign-in and then every 10 minutes while
+  // online, sooner after a change. The time of the last round is kept in the local store, so several open tabs
+  // and reloads share one schedule.
+  let warming = false;
+  let changedAt: number | null = null;
+  let changeTimer: number | null = null;
+
+  function networkHint(): NetworkHint {
+    return (navigator as Navigator & { connection?: NetworkHint }).connection ?? null;
+  }
+
+  async function batteryHint(): Promise<BatteryHint> {
+    const get = (navigator as Navigator & { getBattery?: () => Promise<BatteryHint> }).getBattery;
+    if (!get) return null;
+    try {
+      return await get.call(navigator);
+    } catch {
+      return null;
+    }
+  }
+
+  async function warmUp() {
+    const s = store;
+    if (warming || !s || !state.online || !cfg.screens?.length || !navigator.serviceWorker?.controller) return;
+    // Another tab, or an earlier copy of this manager, may still be part-way through a round: it holds a lease.
+    const lease = (await s.meta.get<number>("warmLeaseUntil")) ?? 0;
+    if (lease > Date.now()) return;
+    const last = (await s.meta.get<number>("lastWarmAt")) ?? null;
+    if (!warmDue(Date.now(), last, changedAt)) {
+      if (last !== state.warmedAt) set({ warmedAt: last });
+      return;
+    }
+    const pace = warmPace(networkHint(), await batteryHint());
+    if (!pace.go) return;
+    const listed = warmList(cfg.slug, cfg.screens, location.pathname + location.search);
+    // Screens with no saved copy yet go first, so a round cut short still reaches them next time.
+    const have = new Set((await askCacheStats(cfg.slug))?.paths ?? []);
+    const paths = [...listed.filter((p) => !have.has(p)), ...listed.filter((p) => have.has(p))];
+    if (!paths.length || warming || store !== s) return;
+    warming = true;
+    const startedAt = Date.now();
+    // Claimed before the round starts, so another tab doesn't run the same round.
+    await s.meta.set("lastWarmAt", startedAt);
+    try {
+      // Each batch renews the lease; a page that closed (or a signed-out person) stops the round at the next batch.
+      const hold = async (maxMs: number) => {
+        if (store !== s) return false;
+        try {
+          await s.meta.set("warmLeaseUntil", Date.now() + maxMs);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      const done = await warmScreens(cfg.slug, paths, pace.gapMs, hold);
+      if (store !== s) return;
+      await s.meta.set("warmLeaseUntil", 0);
+      if (store !== s) return;
+      if (!done) {
+        // No answer in time: a slow server may still be working through the round, so the claim stands and the
+        // next round comes in ten minutes rather than now, on top of this one.
+        return;
+      }
+      if (done.error) {
+        // Cut short (the network went): try again on the next check.
+        await s.meta.set("lastWarmAt", last ?? 0);
+        return;
+      }
+      paths.forEach(rememberSaved);
+      set({ warmedAt: startedAt });
+    } finally {
+      warming = false;
+    }
+  }
+
+  /**
+   * Something was saved (a write that went through, or the outbox sent items): the screen on show is saved again
+   * in a moment, and the rest of the app's screens on the next round, at most a minute after the last one.
+   */
+  function noteChange() {
+    changedAt = Date.now();
+    if (changeTimer) window.clearTimeout(changeTimer);
+    changeTimer = window.setTimeout(() => {
+      changeTimer = null;
+      if (!state.online) return;
+      const path = location.pathname + location.search;
+      if (!path.startsWith(`/hms/${cfg.slug}/`)) return;
+      rememberSaved(path);
+      void saveScreens(cfg.slug, [path]);
+    }, 2500);
+  }
+
+  /**
+   * Asks the browser not to clear this site's storage on its own (installed apps; a browser tab would show
+   * a prompt in some browsers, so there it only checks). If storage isn't kept, a tip shows once per device.
+   */
+  async function keepStorage() {
+    const storage = navigator.storage;
+    if (!storage?.persisted) return;
+    try {
+      if (await storage.persisted()) return;
+      const installed = isStandaloneApp();
+      if (installed && storage.persist && (await storage.persist())) return;
+      const TIP_KEY = "xyvoo-hms-storage-tip";
+      if (localStorage.getItem(TIP_KEY)) return;
+      localStorage.setItem(TIP_KEY, String(Date.now()));
+      set({
+        storageTip: installed
+          ? "This device may clear saved screens when it runs short of space. Keep some space free so offline work stays safe."
+          : "Install the app to keep offline work safe. A browser tab may clear its saved screens when the device runs short of space.",
+      });
+    } catch {
+      /* storage questions are best effort */
+    }
+  }
+
   return {
     start,
     destroy() {
       runId++;
+      if (changeTimer) window.clearTimeout(changeTimer);
+      changeTimer = null;
       cleanups.splice(0).forEach((c) => c());
       store?.close();
       store = null;
@@ -412,6 +567,10 @@ export function createOfflineManager(cfg: { slug: string; userId: string; app: s
     flushNow: () => flush(true),
     /** A new screen is on show (client-side navigation): save it for offline use. */
     noteScreen,
+    /** A change went through on the server: save this screen again, and the rest soon. */
+    noteChange,
+    /** The storage tip was shown. */
+    dismissStorageTip: () => set({ storageTip: null }),
     /** Asks the server now whether it can be reached. */
     checkNow: checkStatus,
     async enqueue(input: Omit<Parameters<SyncEngine["enqueue"]>[0], "userId" | "slug" | "dept">) {

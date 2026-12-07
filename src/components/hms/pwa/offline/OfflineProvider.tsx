@@ -21,6 +21,7 @@ export function OfflineProvider({
   userId,
   app,
   showTools,
+  screens = [],
   children,
 }: {
   slug: string;
@@ -29,10 +30,17 @@ export function OfflineProvider({
   app: string;
   /** Show the harmless test-note tool in the Sync queue (owners and admins). */
   showTools: boolean;
+  /** The screens this login keeps offline (its sidebar and app shortcuts); saved every 10 minutes while online. */
+  screens?: readonly string[];
   children: React.ReactNode;
 }) {
   // Created for this person and hotel; it touches the browser only once started in the effect below.
-  const manager = useMemo<OfflineManager>(() => createOfflineManager({ slug, userId, app }), [slug, userId, app]);
+  // Keyed on the list's text: a refreshed layout sends an equal list as a new array, which must not restart offline mode.
+  const screensKey = screens.join("|");
+  const manager = useMemo<OfflineManager>(
+    () => createOfflineManager({ slug, userId, app, screens: screensKey ? screensKey.split("|") : [] }),
+    [slug, userId, app, screensKey],
+  );
   const [queueOpen, setQueueOpen] = useState(false);
   const pathname = usePathname();
 
@@ -68,7 +76,12 @@ export function OfflineProvider({
       const isWrite = method !== "GET" && method !== "HEAD" && url?.origin === window.location.origin && !url.pathname.startsWith("/auth/");
       // Actions that carry a clientRef already save themselves on the device when offline (the Phase 3 queues).
       const queuesItself = typeof init?.body === "string" && init.body.includes('"clientRef"');
-      if (!isWrite || queuesItself) return original(input, init);
+      if (!isWrite) return original(input, init);
+      if (queuesItself) {
+        const res = await original(input, init);
+        if (res.ok) manager.noteChange();
+        return res;
+      }
       if (!manager.getState().online) {
         console.info(`[offline] ${method} ${url?.pathname} held back: saving offline is coming (OF-3).`);
         tell();
@@ -78,7 +91,10 @@ export function OfflineProvider({
         });
       }
       try {
-        return await original(input, init);
+        const res = await original(input, init);
+        // Saved on the server: the saved copy of this screen (and soon the others) is refreshed.
+        if (res.ok) manager.noteChange();
+        return res;
       } catch (error) {
         // The connection dropped on the way: find out, and say so if it is gone.
         await manager.checkNow();
@@ -97,6 +113,13 @@ export function OfflineProvider({
     () => manager.getState(),
     () => emptyOfflineState,
   );
+
+  // Once per device: the browser may clear saved screens, so say how to keep offline work safe.
+  useEffect(() => {
+    if (!state.storageTip) return;
+    toast({ title: "Keep offline work safe", description: state.storageTip });
+    manager.dismissStorageTip();
+  }, [manager, state.storageTip]);
 
   const value = useMemo<OfflineCtx>(() => ({ manager, state, openQueue: () => setQueueOpen(true) }), [manager, state]);
 

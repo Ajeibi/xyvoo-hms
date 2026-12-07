@@ -92,6 +92,8 @@ self.addEventListener("message", (event) => {
     event.waitUntil(warm(data, source));
   } else if (data.type === "HMS_CACHE_STATS" && source) {
     event.waitUntil(cacheStats(data, source));
+  } else if (data.type === "HMS_TRIM_PAGES" && SLUG.test(data.slug || "")) {
+    event.waitUntil(trimPages(data.slug, data.keep));
   } else if (data.type === "HMS_SIMULATE_OFFLINE" && LOCAL) {
     simulateOffline = Boolean(data.on);
     if (source) source.postMessage({ type: "HMS_SIMULATE_OFFLINE", on: simulateOffline });
@@ -305,9 +307,14 @@ async function savePage(request, response, slug) {
 /** The scripts, styles and fonts a page names (/_next/static/...), saved if not kept yet. */
 async function saveAssetsOf(html) {
   const found = new Set();
-  const re = /["'(](\/_next\/static\/[^"'()\s\\]+)/g;
-  let m;
-  while ((m = re.exec(html)) && found.size < 400) found.add(m[1].replace(/&amp;/g, "&"));
+  // Quoted paths may hold brackets (route groups: app/(platform)/...); CSS url(...) paths can't, or the closing
+  // bracket would be read as part of the name.
+  const quoted = /["'](\/_next\/static\/[^"'\s\\]+)/g;
+  const inUrl = /url\(\s*(\/_next\/static\/[^"'()\s\\]+)/g;
+  for (const re of [quoted, inUrl]) {
+    let m;
+    while ((m = re.exec(html)) && found.size < 400) found.add(m[1].replace(/&amp;/g, "&"));
+  }
   if (!found.size) return;
   const cache = await caches.open(STATIC_CACHE);
   for (const path of found) {
@@ -403,7 +410,10 @@ async function navigation(event) {
 /** Loads the given screens of this hotel in the background so they open offline. One at a time, gapMs apart. */
 async function warm(data, source) {
   const slug = typeof data.slug === "string" && SLUG.test(data.slug) ? data.slug.toLowerCase() : null;
-  if (!slug || simulateOffline) return;
+  if (!slug || simulateOffline) {
+    if (source) source.postMessage({ type: "HMS_WARM_DONE", id: typeof data.id === "string" ? data.id.slice(0, 40) : null, saved: 0, skipped: 0, error: true, at: Date.now() });
+    return;
+  }
   const paths = data.paths
     .filter((p) => typeof p === "string" && p.startsWith("/hms/" + slug + "/") && !/\/(print|offline)(\/|$)/.test(p))
     .slice(0, 120);
@@ -423,7 +433,17 @@ async function warm(data, source) {
     }
     if (gap) await wait(gap);
   }
-  if (source) source.postMessage({ type: "HMS_WARM_DONE", saved, skipped, error, at: Date.now() });
+  const id = typeof data.id === "string" ? data.id.slice(0, 40) : null;
+  if (source) source.postMessage({ type: "HMS_WARM_DONE", id, saved, skipped, error, at: Date.now() });
+}
+
+// Space is short on the device (the page checks storage.estimate()): keep only the newest saved pages of this
+// hotel. Saved pages are put again on every save, so the oldest are first. The outbox lives elsewhere (IndexedDB).
+async function trimPages(slug, keep) {
+  const n = Math.max(20, Math.min(Number(keep) || 0, MAX_PAGES));
+  const userId = await activeUser(slug.toLowerCase());
+  if (!userId) return;
+  await trim(await caches.open(pageCacheName(slug.toLowerCase(), userId)), n);
 }
 
 async function cacheStats(data, source) {

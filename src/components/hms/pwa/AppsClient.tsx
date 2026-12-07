@@ -32,10 +32,35 @@ type DeviceItem = {
   last_seen_at: string;
   last_user_name: string | null;
   activity: "active" | "quiet" | "stale";
+  offline_pages?: number | null;
+  offline_bytes?: number | null;
+  offline_oldest_at?: string | null;
+  storage_used?: number | null;
+  storage_quota?: number | null;
+  storage_kept?: boolean | null;
 };
 
 const ACTIVITY_STYLE = { active: "bg-emerald-50 text-emerald-800", quiet: "bg-amber-50 text-amber-800", stale: "bg-slate-100 text-slate-600" } as const;
 const ACTIVITY_LABEL = { active: "Active", quiet: "Quiet", stale: "Not seen for a month" } as const;
+
+const size = (bytes: number) => (bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
+
+/** What the device keeps offline, from its last report: "42 screens, 3.1 MB, oldest 5 Dec, 14:05". */
+function OfflineCopy({ d }: { d: DeviceItem }) {
+  if (d.offline_pages == null) return <span className="text-slate-400">Not reported yet</span>;
+  const lowSpace = d.storage_quota && d.storage_used != null && (d.storage_quota - d.storage_used) / d.storage_quota < 0.15;
+  return (
+    <span className="flex flex-col gap-0.5">
+      <span>
+        {d.offline_pages} {d.offline_pages === 1 ? "screen" : "screens"}
+        {d.offline_bytes ? `, ${size(d.offline_bytes)}` : ""}
+        {d.offline_oldest_at ? `, oldest ${fmt(d.offline_oldest_at)}` : ""}
+      </span>
+      {d.storage_kept === false ? <span className="text-xs font-medium text-amber-700">The browser may clear it when space is short</span> : null}
+      {lowSpace ? <span className="text-xs font-medium text-amber-700">Low on space</span> : null}
+    </span>
+  );
+}
 
 export function AppsClient({
   slug,
@@ -292,6 +317,10 @@ export function AppsClient({
                   <dd className="text-slate-800">{d.last_user_name ?? "—"}</dd>
                   <dt className="text-slate-500">Last seen</dt>
                   <dd className="text-slate-800">{fmt(d.last_seen_at)}</dd>
+                  <dt className="text-slate-500">Offline copy</dt>
+                  <dd className="text-slate-800">
+                    <OfflineCopy d={d} />
+                  </dd>
                 </dl>
                 <button type="button" disabled={busy === d.id} onClick={() => removeFromList(d.id)} className={`${hmsButton.danger} mt-3 w-full justify-center`}>
                   <Trash2 className="h-4 w-4" aria-hidden /> Remove
@@ -307,6 +336,7 @@ export function AppsClient({
                   <th className="px-4 py-2">Device</th>
                   <th className="px-4 py-2">Last person</th>
                   <th className="px-4 py-2">Last seen</th>
+                  <th className="px-4 py-2">Offline copy</th>
                   <th className="px-4 py-2">Status</th>
                   <th className="px-4 py-2" />
                 </tr>
@@ -318,6 +348,9 @@ export function AppsClient({
                     <td className="px-4 py-2 text-slate-600">{d.device_label ?? d.platform ?? "Unknown"}</td>
                     <td className="px-4 py-2 text-slate-600">{d.last_user_name ?? "—"}</td>
                     <td className="px-4 py-2 text-slate-600">{fmt(d.last_seen_at)}</td>
+                    <td className="px-4 py-2 text-slate-600">
+                      <OfflineCopy d={d} />
+                    </td>
                     <td className="px-4 py-2">
                       <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${ACTIVITY_STYLE[d.activity]}`}>{ACTIVITY_LABEL[d.activity]}</span>
                     </td>

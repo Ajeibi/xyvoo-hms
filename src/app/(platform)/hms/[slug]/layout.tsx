@@ -10,9 +10,10 @@ import type { LockPerson } from "@/components/hms/LockScreen";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { listSwitchablePeople } from "@/lib/hms/session-switch";
 import { AppDepartmentLock, type LockApps } from "@/components/hms/pwa/AppDepartmentLock";
-import { HMS_APPS, appForDepartmentRole, appsForDepartmentRoles } from "@/lib/hms/pwa/apps";
+import { HMS_APPS, appForDepartmentRole, appsForDepartmentRoles, shortcutPath } from "@/lib/hms/pwa/apps";
 import { hotelIconPath } from "@/lib/hms/pwa/manifest";
 import { OfflineProvider } from "@/components/hms/pwa/offline/OfflineProvider";
+import { DEPARTMENT_ROLE_SCOPES } from "@/lib/hms/department-access";
 import { CardBlockSkeleton, PageHeaderSkeleton } from "@/components/hms/PageSkeletons";
 import SupportBanner from "@/components/admin/SupportBanner";
 
@@ -118,9 +119,19 @@ export default async function HmsSlugLayout({
   );
 
   const offlineApp = appForDepartmentRole(access.canAccessAllDepartments ? null : access.departmentRole)?.id ?? "manager";
+  // The screens this login keeps offline (OF-2): home, its sidebar (only its own departments) and its apps' shortcuts.
+  const offlineApps = access.canAccessAllDepartments ? [appForDepartmentRole(null)] : appsForDepartmentRoles(access.departmentRoles);
+  const offlineScreens = [
+    access.homePath,
+    ...access.navItems.map((n) => n.path),
+    ...offlineApps.flatMap((a) => (a ? a.shortcuts.map((sc) => shortcutPath(slug, sc)) : [])),
+    // A whole-hotel login also keeps each department's own screens (Front Desk > Arrivals and so on), after the
+    // main ones; the list stops at 60 screens.
+    ...(access.canAccessAllDepartments ? Object.values(DEPARTMENT_ROLE_SCOPES).flatMap((d) => d.navItems(slug).map((n) => n.path)) : []),
+  ];
 
   return (
-    <OfflineProvider slug={slug} userId={access.userId} app={offlineApp} showTools={access.isOwnerOrAdmin}>
+    <OfflineProvider slug={slug} userId={access.userId} app={offlineApp} showTools={access.isOwnerOrAdmin} screens={offlineScreens}>
     {/* Tells the service worker whose page this is (it saves a copy only for that person) and when it was made,
         which the offline strip shows as "data as of". */}
     <span hidden data-hms-page-user={access.userId} data-hms-slug={slug} data-hms-as-of={renderedAt()} />

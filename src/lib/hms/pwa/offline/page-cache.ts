@@ -36,7 +36,7 @@ async function post(message: Record<string, unknown>) {
 }
 
 /** Asks the worker something and waits for its answer (null if none in time). */
-async function ask<T>(message: Record<string, unknown>, replyType: string, timeoutMs = 4000): Promise<T | null> {
+async function ask<T>(message: Record<string, unknown>, replyType: string, timeoutMs = 4000, match?: (data: Record<string, unknown>) => boolean): Promise<T | null> {
   if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return null;
   return new Promise((resolve) => {
     const timer = window.setTimeout(() => {
@@ -44,7 +44,7 @@ async function ask<T>(message: Record<string, unknown>, replyType: string, timeo
       resolve(null);
     }, timeoutMs);
     function onMessage(event: MessageEvent) {
-      if (event.data?.type !== replyType) return;
+      if (event.data?.type !== replyType || (match && !match(event.data))) return;
       window.clearTimeout(timer);
       navigator.serviceWorker.removeEventListener("message", onMessage);
       resolve(event.data as T);
@@ -94,6 +94,44 @@ export async function wipeSavedPages(slug: string) {
 export function saveScreens(slug: string, paths: string[], gapMs = 0) {
   if (!paths.length) return Promise.resolve(false);
   return post({ type: "HMS_WARM", slug, paths, gapMs });
+}
+
+export type WarmDone = { saved: number; skipped: number; error: boolean; at: number };
+
+/** Screens per message to the worker: the browser stops a worker task after about five minutes. */
+const WARM_BATCH = 4;
+
+/**
+ * Saves these screens one at a time and waits until the worker is done (null if it stopped answering). Sent in
+ * small batches, each its own short worker task, so a slow server can't run one task past the browser's limit.
+ */
+export async function warmScreens(
+  slug: string,
+  paths: string[],
+  gapMs: number,
+  /** Called before each batch with how long it may take (the caller holds the round that long); false stops the round. */
+  onBatch?: (maxMs: number) => Promise<boolean>,
+): Promise<WarmDone | null> {
+  const total: WarmDone = { saved: 0, skipped: 0, error: false, at: Date.now() };
+  for (let i = 0; i < paths.length; i += WARM_BATCH) {
+    const batch = paths.slice(i, i + WARM_BATCH);
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    // Each screen on a slow server can take half a minute or more; past this the page stops waiting.
+    const timeout = batch.length * (gapMs + 45_000) + 10_000;
+    if (onBatch && !(await onBatch(timeout))) return null;
+    const done = await ask<WarmDone>({ type: "HMS_WARM", slug, paths: batch, gapMs, id }, "HMS_WARM_DONE", timeout, (d) => d.id === id);
+    if (!done) return null;
+    total.saved += done.saved;
+    total.skipped += done.skipped;
+    total.at = done.at;
+    if (done.error) return { ...total, error: true };
+  }
+  return total;
+}
+
+/** Space is short: keep only the newest `keep` saved pages of this hotel. */
+export function trimSavedPages(slug: string, keep: number) {
+  return post({ type: "HMS_TRIM_PAGES", slug, keep });
 }
 
 export type PageSource = { fromCopy: boolean; asOf: number | null; simulateOffline: boolean };

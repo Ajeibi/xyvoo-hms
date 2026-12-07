@@ -25,6 +25,8 @@ export const emptyOfflineState: OfflineState = {
   updateRequired: false,
   updateBlocked: null,
   wiped: false,
+  warmedAt: null,
+  storageTip: null,
 };
 
 export const OfflineContext = createContext<OfflineCtx>({ manager: null, state: emptyOfflineState, openQueue: () => undefined });
