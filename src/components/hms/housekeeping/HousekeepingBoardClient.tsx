@@ -15,6 +15,12 @@ import { PriorityBadge, RoomFlagBadges, SlaCountdown, StatusBadge, taskTypeLabel
 import { HousekeepingSubNav } from "@/components/hms/housekeeping/HousekeepingSubNav";
 import { HousekeepingAssigneeField } from "@/components/hms/housekeeping/HousekeepingAssigneeField";
 import { HousekeepingNewTaskDialog, type HousekeepingRoomOption } from "@/components/hms/housekeeping/HousekeepingNewTaskDialog";
+import { useHmsMutate } from "@/components/hms/pwa/offline/useHmsMutate";
+import { useWithPending } from "@/components/hms/pwa/offline/useWithPending";
+import { NotSentYet } from "@/components/hms/pwa/offline/SavedCopyBanner";
+import { HK_TASKS, advanceAction } from "@/lib/hms/pwa/offline/housekeeping-actions";
+
+const taskKey = (t: HousekeepingTaskRow) => t.id;
 
 const NEXT_STATUS: Record<string, { label: string; status: string } | null> = {
   dirty: { label: "Start cleaning", status: "cleaning_in_progress" },
@@ -48,32 +54,33 @@ export function HousekeepingBoardClient({
   const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
   const [now] = useClientNow();
   useFrontDeskRealtime(tenantId, true);
+  const mutate = useHmsMutate(slug);
+  // Changes made here that haven't reached the server yet show at once, marked "Not synced yet" (offline OF-3).
+  const { rows: shownTasks, isPending } = useWithPending(tasks, { collection: HK_TASKS, key: taskKey });
 
   const byFloor = useMemo(() => {
     const map = new Map<number, HousekeepingTaskRow[]>();
-    for (const t of tasks) {
+    for (const t of shownTasks) {
       const list = map.get(t.floor) ?? [];
       list.push(t);
       map.set(t.floor, list);
     }
     return [...map.entries()].sort((a, b) => a[0] - b[0]);
-  }, [tasks]);
+  }, [shownTasks]);
 
-  const advance = async (taskId: string, status: string, label: string) => {
+  const advance = async (task: HousekeepingTaskRow, status: "cleaning_in_progress" | "cleaned", label: string) => {
+    const taskId = task.id;
     setBusyIds((prev) => new Set(prev).add(taskId));
     try {
-      const res = await fetch(`/api/hotel/housekeeping/tasks/${taskId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug, status }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        toastError("Could not update task", data.error ?? "Try again.");
+      const r = await mutate(advanceAction(taskId, task.roomCode, status));
+      if (r.kind === "refused") {
+        toastError(r.code === "conflict" ? "Someone else got there first" : "Could not update task", r.message);
         return;
       }
-      toastSuccess(label);
-      router.refresh();
+      if (r.kind === "queued") toastSuccess(label, "Kept on this device. It will be sent when the connection is back.");
+      else if (r.outcome === "adjusted" || r.outcome === "needs_attention") toastError(label, r.message ?? undefined);
+      else toastSuccess(label);
+      if (r.kind === "saved") router.refresh();
     } finally {
       setBusyIds((prev) => {
         const next = new Set(prev);
@@ -108,7 +115,7 @@ export function HousekeepingBoardClient({
     let cleaning = 0;
     let awaitingInspection = 0;
     let overdue = 0;
-    for (const t of tasks) {
+    for (const t of shownTasks) {
       if (t.status === "dirty") dirty += 1;
       else if (t.status === "cleaning_in_progress") cleaning += 1;
       else if (t.status === "cleaned") awaitingInspection += 1;
@@ -118,7 +125,7 @@ export function HousekeepingBoardClient({
       }
     }
     return { dirty, cleaning, awaitingInspection, overdue };
-  }, [tasks, now, settings]);
+  }, [shownTasks, now, settings]);
 
   return (
     <HmsPage wide>
@@ -213,6 +220,7 @@ export function HousekeepingBoardClient({
                       </div>
                       <div className="mt-2 flex flex-wrap items-center gap-2">
                         <StatusBadge status={t.status} />
+                        {isPending(t.id) ? <NotSentYet /> : null}
                         {now != null ? (
                           <SlaCountdown dueBy={effectiveTaskDueBy(t.createdAt, t.taskType, t.dueBy, settings)} now={now} />
                         ) : null}
@@ -231,7 +239,7 @@ export function HousekeepingBoardClient({
                           type="button"
                           className={`${hmsButton.primary} mt-3 min-h-11 w-full`}
                           disabled={busyIds.has(t.id)}
-                          onClick={() => void advance(t.id, next.status, `Room ${t.roomCode}: ${next.label}`)}
+                          onClick={() => void advance(t, next.status as "cleaning_in_progress" | "cleaned", `Room ${t.roomCode}: ${next.label}`)}
                         >
                           {busyIds.has(t.id) ? "Saving…" : next.label}
                         </button>

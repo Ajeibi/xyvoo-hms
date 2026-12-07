@@ -80,7 +80,7 @@ export function createSyncEngine(opts: SyncEngineOptions) {
     }
     const outcome = classifyResult(result);
     if (outcome.kind === "synced") {
-      await opts.storage.put({ ...item, state: "synced", syncedAt: now(), message: null, attempts: item.attempts + 1 });
+      await opts.storage.put({ ...item, state: "synced", syncedAt: now(), message: outcome.note, outcome: outcome.outcome, attempts: item.attempts + 1 });
       if (outcome.duplicate) summary.duplicates++;
       else summary.sent++;
       changed();

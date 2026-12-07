@@ -1,0 +1,286 @@
+import { createHash, randomUUID } from "crypto";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { z } from "zod";
+import { recordAudit } from "@/lib/hms/audit";
+import { CLOCK_TOLERANCE_MS, DEFAULT_MAX_ACTION_AGE_HOURS } from "@/lib/hms/pwa/offline/constants";
+
+/*
+ * The server contract for every HMS write the app sends (offline plan section 5). A route wraps its work in
+ * runOfflineAction and gets, in one place:
+ *   1. idempotency on `clientRef`: the first answer is kept in hotel.client_requests, and a second send of
+ *      the same ref gets that answer back with duplicate:true and nothing is done again
+ *   2. `offlineAt` (when it was really made, device time corrected by the last known server offset),
+ *      `deviceId` and `baseVersion` (the record's version the device saw), handed to the handler
+ *   5. a refusal or flag when the action is older than its age limit
+ *   6. the audit line `offline_action_synced` with device, user, both times, clock skew and outcome
+ * The route writes only its own clash rule (plan section 6) and answers with one of five outcomes:
+ *   ok · duplicate · adjusted (accepted with a change) · needs_attention (saved but flagged) · refused
+ * A business rule is never a bare 500.
+ *
+ * Without the migration (20270110100000_hms_client_requests.sql) duplicates are still caught through the
+ * audit line, as before.
+ */
+
+export const CLIENT_REF = /^[A-Za-z0-9-]{8,64}$/;
+
+/** The fields hmsMutate and the outbox add to every write. All optional: a plain online call works too. */
+export const offlineMetaSchema = z.object({
+  clientRef: z.string().regex(CLIENT_REF, "Bad action reference.").optional(),
+  /** When the action was made, in server time as the device knew it (ISO). */
+  offlineAt: z.string().max(40).optional(),
+  clockSkewMs: z.number().finite().optional(),
+  deviceId: z.string().max(64).optional().nullable(),
+  /** The record's updated_at (or version) the device saw when the person acted. */
+  baseVersion: z.string().max(64).optional().nullable(),
+});
+export type OfflineMeta = z.infer<typeof offlineMetaSchema>;
+
+export type OfflineOutcomeName = "ok" | "duplicate" | "adjusted" | "needs_attention" | "refused";
+
+/** A stable uuid for this hotel's action ref, to use as the new row's id (two racing sends can't both insert). */
+export function entityIdFor(tenantId: string, clientRef: string): string {
+  const h = createHash("sha256").update(`${tenantId}:${clientRef}`).digest();
+  h[6] = (h[6] & 0x0f) | 0x50; // version 5 layout
+  h[8] = (h[8] & 0x3f) | 0x80;
+  const x = h.subarray(0, 16).toString("hex");
+  return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20, 32)}`;
+}
+
+export type OfflineContext = {
+  /** Use as the new row's id when the action creates one. */
+  entityId: string;
+  /** When it was made (server time as the device knew it); null for a direct online call. */
+  offlineAt: Date | null;
+  /** True when it was made noticeably (over a minute) before it arrived: it waited on the device. */
+  tookOffline: boolean;
+  /** The record version the device saw, or null. */
+  baseVersion: string | null;
+  deviceId: string | null;
+  /** The device clock was off by more than the tolerance when the action was made. */
+  clockOff: boolean;
+};
+
+type Saved = { entityType: string; entityId: string; result?: Record<string, unknown> };
+
+export type OfflineOutcome =
+  | ({ ok: true } & Saved)
+  /** Accepted, but not exactly as asked (a later status ignored, a new room). `adjusted` is the plain message. */
+  | ({ adjusted: string } & Saved)
+  /** Saved, and flagged for a person to look at. `needsAttention` is the plain message. */
+  | ({ needsAttention: string } & Saved)
+  /** The record had already been made by an earlier send (primary key hit). */
+  | { duplicate: true; result?: Record<string, unknown> }
+  /** Not saved, with a plain reason. 422 unless given; 409 for "someone changed it first". */
+  | { refused: string; code?: string; status?: number };
+
+export type OfflineResponse = { status: number; body: Record<string, unknown> };
+
+/** Reads when the action was made. Invalid, or in the future by more than clock drift, means "now". */
+export function acceptedOfflineAt(offlineAt: string | undefined, now = new Date()): Date | null {
+  if (!offlineAt) return null;
+  const at = new Date(offlineAt);
+  if (Number.isNaN(at.getTime())) return null;
+  return at.getTime() - now.getTime() > 2 * 60_000 ? now : at;
+}
+
+export function tooOldMessage(maxAgeHours: number) {
+  return `This was saved more than ${maxAgeHours} hours ago, so it can't be sent now. Check it is still needed, then do it again.`;
+}
+
+/** Kept this long for duplicate checks (days). */
+export const CLIENT_REQUEST_KEEP_DAYS = 7;
+/** A "working" claim older than this was left by a crash: the next send takes it over (ms). */
+const STALE_CLAIM_MS = 2 * 60_000;
+
+const MISSING_TABLE = (e: { code?: string; message?: string } | null) =>
+  Boolean(e && (e.code === "42P01" || e.code === "PGRST205" || /client_requests/.test(e.message ?? "")));
+
+type Claim =
+  | { kind: "new" }
+  | { kind: "done"; status: number; body: Record<string, unknown> }
+  | { kind: "working" }
+  /** The table isn't there yet (migration not run): fall back to the audit line. */
+  | { kind: "no-table" };
+
+const requests = (service: SupabaseClient) => service.schema("hotel").from("client_requests");
+
+async function claim(
+  service: SupabaseClient,
+  row: { tenant_id: string; client_ref: string; endpoint: string; kind: string; user_id: string | null; device_id: string | null; offline_at: string | null },
+  now: Date,
+): Promise<Claim> {
+  const { data: inserted, error } = await requests(service)
+    .upsert({ ...row, state: "working", created_at: now.toISOString() }, { onConflict: "tenant_id,client_ref", ignoreDuplicates: true })
+    .select("client_ref");
+  if (error) return MISSING_TABLE(error) ? { kind: "no-table" } : { kind: "new" };
+  if (inserted && inserted.length > 0) return { kind: "new" };
+
+  const { data: prior, error: readError } = await requests(service)
+    .select("state, http_status, result, created_at")
+    .eq("tenant_id", row.tenant_id)
+    .eq("client_ref", row.client_ref)
+    .maybeSingle();
+  if (readError) return MISSING_TABLE(readError) ? { kind: "no-table" } : { kind: "working" };
+  if (!prior) return { kind: "new" };
+  const p = prior as { state: string; http_status: number | null; result: Record<string, unknown> | null; created_at: string };
+  if (p.state === "done") return { kind: "done", status: p.http_status ?? 200, body: p.result ?? { ok: true } };
+  // Left "working" by a send that never finished: take it over.
+  if (now.getTime() - new Date(p.created_at).getTime() > STALE_CLAIM_MS) {
+    const { data: taken } = await requests(service)
+      .update({ created_at: now.toISOString() })
+      .eq("tenant_id", row.tenant_id)
+      .eq("client_ref", row.client_ref)
+      .eq("state", "working")
+      .eq("created_at", p.created_at)
+      .select("client_ref");
+    if (taken && taken.length > 0) return { kind: "new" };
+  }
+  return { kind: "working" };
+}
+
+async function auditPrior(service: SupabaseClient, tenantId: string, clientRef: string) {
+  const { data } = await service
+    .schema("hotel")
+    .from("audit_logs")
+    .select("id, entity_id")
+    .eq("tenant_id", tenantId)
+    .eq("action", "offline_action_synced")
+    .eq("after_state->>clientRef", clientRef)
+    .limit(1)
+    .maybeSingle();
+  return data as { id: string; entity_id: string | null } | null;
+}
+
+async function finish(service: SupabaseClient, tenantId: string, clientRef: string, outcome: OfflineOutcomeName, status: number, body: Record<string, unknown>) {
+  await requests(service)
+    .update({ state: "done", outcome: outcome === "duplicate" ? "ok" : outcome, http_status: status, result: body })
+    .eq("tenant_id", tenantId)
+    .eq("client_ref", clientRef);
+  // Now and then, trim rows past the keep period (cheap, indexed).
+  if (Math.random() < 0.02) {
+    const cutoff = new Date(Date.now() - CLIENT_REQUEST_KEEP_DAYS * 86_400_000).toISOString();
+    await requests(service).delete().lt("created_at", cutoff);
+  }
+}
+
+async function release(service: SupabaseClient, tenantId: string, clientRef: string) {
+  await requests(service).delete().eq("tenant_id", tenantId).eq("client_ref", clientRef).eq("state", "working");
+}
+
+export async function runOfflineAction(args: {
+  service: SupabaseClient;
+  tenantId: string;
+  /** The signed-in person, for the request record. The audit line finds them through `service`. */
+  userId?: string | null;
+  /** Action type, e.g. "hk-task-advance". Goes in the audit line. */
+  kind: string;
+  /** Route path, for the request record (e.g. "/api/hotel/housekeeping/tasks/[id]"). */
+  endpoint?: string;
+  meta: OfflineMeta;
+  /** Older than this (hours) is refused. Default 72 (plan decision 7). */
+  maxAgeHours?: number;
+  now?: Date;
+  handler: (ctx: OfflineContext) => Promise<OfflineOutcome>;
+}): Promise<OfflineResponse> {
+  const now = args.now ?? new Date();
+  const maxAgeHours = args.maxAgeHours ?? DEFAULT_MAX_ACTION_AGE_HOURS;
+  const { clientRef } = args.meta;
+  const deviceId = args.meta.deviceId ?? null;
+  const offlineAt = acceptedOfflineAt(args.meta.offlineAt, now);
+
+  let tableReady = false;
+  if (clientRef) {
+    const c = await claim(
+      args.service,
+      {
+        tenant_id: args.tenantId,
+        client_ref: clientRef,
+        endpoint: args.endpoint ?? args.kind,
+        kind: args.kind,
+        user_id: args.userId ?? null,
+        device_id: deviceId,
+        offline_at: offlineAt ? offlineAt.toISOString() : null,
+      },
+      now,
+    );
+    if (c.kind === "done") return { status: c.status, body: { ...c.body, duplicate: true, outcome: "duplicate", firstOutcome: c.body.outcome ?? "ok" } };
+    if (c.kind === "working") {
+      return { status: 429, body: { ok: false, error: "This is already being saved. It will be checked again in a moment.", code: "in_progress" } };
+    }
+    if (c.kind === "no-table") {
+      const prior = await auditPrior(args.service, args.tenantId, clientRef);
+      if (prior) return { status: 200, body: { ok: true, duplicate: true, outcome: "duplicate", id: prior.entity_id } };
+    } else tableReady = true;
+  }
+
+  const done = async (outcome: OfflineOutcomeName, status: number, body: Record<string, unknown>): Promise<OfflineResponse> => {
+    if (clientRef && tableReady) await finish(args.service, args.tenantId, clientRef, outcome, status, body);
+    return { status, body };
+  };
+  const refuse = async (message: string, code: string | undefined, status: number): Promise<OfflineResponse> => {
+    if (clientRef && tableReady) await release(args.service, args.tenantId, clientRef);
+    return { status, body: { ok: false, outcome: "refused", error: message, ...(code ? { code } : {}) } };
+  };
+
+  if (offlineAt && now.getTime() - offlineAt.getTime() > maxAgeHours * 3_600_000) {
+    return refuse(tooOldMessage(maxAgeHours), "too_old", 400);
+  }
+
+  const skew = args.meta.clockSkewMs ?? 0;
+  const ctx: OfflineContext = {
+    entityId: clientRef ? entityIdFor(args.tenantId, clientRef) : randomUUID(),
+    offlineAt,
+    tookOffline: Boolean(offlineAt && now.getTime() - offlineAt.getTime() > 60_000),
+    baseVersion: args.meta.baseVersion ?? null,
+    deviceId,
+    clockOff: Math.abs(skew) > CLOCK_TOLERANCE_MS,
+  };
+
+  let outcome: OfflineOutcome;
+  try {
+    outcome = await args.handler(ctx);
+  } catch (e) {
+    if (clientRef && tableReady) await release(args.service, args.tenantId, clientRef);
+    throw e;
+  }
+
+  if ("refused" in outcome) return refuse(outcome.refused, outcome.code, outcome.status ?? 422);
+  if ("duplicate" in outcome) return done("duplicate", 200, { ok: true, duplicate: true, outcome: "duplicate", ...outcome.result });
+
+  const name: OfflineOutcomeName = "adjusted" in outcome ? "adjusted" : "needsAttention" in outcome ? "needs_attention" : "ok";
+  const message = "adjusted" in outcome ? outcome.adjusted : "needsAttention" in outcome ? outcome.needsAttention : null;
+
+  // A line for every action that waited on a device, every flagged one, and (without the table) every
+  // referenced one, since then the audit line is what catches a second send.
+  if (clientRef && (ctx.tookOffline || name !== "ok" || !tableReady)) {
+    await recordAudit(args.service, {
+      tenantId: args.tenantId,
+      action: "offline_action_synced",
+      entityType: outcome.entityType,
+      entityId: outcome.entityId,
+      device: deviceId,
+      after: {
+        clientRef,
+        kind: args.kind,
+        outcome: name,
+        message,
+        deviceId,
+        userId: args.userId ?? null,
+        offlineAt: offlineAt ? offlineAt.toISOString() : null,
+        serverAt: now.toISOString(),
+        clockSkewMs: skew,
+        clockOff: ctx.clockOff,
+      },
+    });
+  }
+
+  const body: Record<string, unknown> = {
+    ok: true,
+    outcome: name,
+    id: outcome.entityId,
+    ...(message ? { message } : {}),
+    ...(ctx.clockOff ? { clockOff: true } : {}),
+    ...outcome.result,
+  };
+  return done(name, 200, body);
+}

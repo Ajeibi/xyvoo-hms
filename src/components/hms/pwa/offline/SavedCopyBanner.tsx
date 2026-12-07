@@ -12,5 +12,5 @@ export function SavedCopyBanner({ fetchedAt }: { fetchedAt: number }) {
 
 /** The small marker on an item that was made offline and has not been sent. */
 export function NotSentYet() {
-  return <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">Not sent yet</span>;
+  return <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">Not synced yet</span>;
 }

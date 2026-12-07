@@ -35,6 +35,30 @@ export async function taskConflictMessage(
   taskId: string,
   toStatus: "cleaning_in_progress" | "cleaned",
 ): Promise<string | null> {
+  return (await taskClash(service, tenantId, taskId, toStatus))?.message ?? null;
+}
+
+/**
+ * The same check, saying which kind (offline plan section 6): "overtaken" when the room has already moved on
+ * (the later status is simply not applied; info only), "gone" when the task is no longer there.
+ */
+export async function taskClash(
+  service: SupabaseClient,
+  tenantId: string,
+  taskId: string,
+  toStatus: "cleaning_in_progress" | "cleaned",
+): Promise<{ kind: "overtaken" | "gone"; message: string } | null> {
+  const message = await clashMessage(service, tenantId, taskId, toStatus);
+  if (!message) return null;
+  return { kind: message.startsWith("This task is no longer there") ? "gone" : "overtaken", message };
+}
+
+async function clashMessage(
+  service: SupabaseClient,
+  tenantId: string,
+  taskId: string,
+  toStatus: "cleaning_in_progress" | "cleaned",
+): Promise<string | null> {
   const { data: task } = await service
     .schema("hotel")
     .from("housekeeping_tasks")

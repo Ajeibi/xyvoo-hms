@@ -23,8 +23,8 @@ export const RETRY_MAX_MS = 5 * 60_000;
 /** Apps (departments) that never keep a snapshot on the device: money and people records, and a point of sale's till and stock. */
 export const NO_SNAPSHOT_APPS: readonly string[] = ["accounts", "hr", "purchasing", "cashier", "outlet"];
 
-/** Actions older than this are refused by default (hours). Each action type can set its own. */
-export const DEFAULT_MAX_ACTION_AGE_HOURS = 12;
+/** Actions older than this need approval (hours, plan decision 7). Each action type can set a shorter limit. */
+export const DEFAULT_MAX_ACTION_AGE_HOURS = 72;
 
 export const dbNameFor = (slug: string, userId: string) => `xyvoo-${slug}-${userId}`;
 /** Which user's store is current for a hotel on this device (read by the data-free offline shell). */

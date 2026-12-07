@@ -1,8 +1,9 @@
-import { newClientRef, type EnqueueInput, type OutboxItem } from "@/lib/hms/pwa/offline/outbox-core";
+import { newClientRef, type EnqueueInput, type OutboxItem, type OverlayOp } from "@/lib/hms/pwa/offline/outbox-core";
 
 /*
- * Housekeeping actions that can wait on the device (plan section 7). Pure builders, so the same shapes
- * are used by the page, tested in Node, and copied (by hand) into public/hms-offline-shell.js.
+ * Housekeeping actions that can wait on the device (PWA plan section 7). Pure builders, used by the screens
+ * through useHmsMutate and tested in Node. Each one also says how it shows on screen until it syncs
+ * (overlay ops on the "hk-tasks" and "hk-guest-requests" lists; offline plan OF-3).
  * Inspections and supervisor assignments are not here on purpose: they stay online only.
  */
 
@@ -29,6 +30,16 @@ export type HkBuilt = Omit<EnqueueInput, "userId" | "slug" | "dept">;
 const base = { maxAgeHours: HK_MAX_AGE_HOURS };
 export const hkTaskKey = (taskId: string) => `hk-task:${taskId}`;
 
+/** Overlay lists the housekeeping screens read. */
+export const HK_TASKS = "hk-tasks";
+export const HK_GUEST_REQUESTS = "hk-guest-requests";
+/** A task only moves forward along this order (offline plan section 6). */
+export const HK_TASK_ORDER = ["dirty", "cleaning_in_progress", "cleaned", "inspected", "ready"] as const;
+
+const statusOverlay = (taskId: string, status: string): OverlayOp[] => [
+  { collection: HK_TASKS, key: taskId, op: "patch", patch: { status }, forward: { field: "status", order: HK_TASK_ORDER } },
+];
+
 export function advanceAction(taskId: string, roomCode: string, status: "cleaning_in_progress" | "cleaned", clientRef = newClientRef()): HkBuilt {
   return {
     ...base,
@@ -38,6 +49,7 @@ export function advanceAction(taskId: string, roomCode: string, status: "cleanin
     endpoint: `/api/hotel/housekeeping/tasks/${taskId}`,
     payload: { status },
     label: `Room ${roomCode}: ${status === "cleaned" ? "mark cleaned" : "start cleaning"}`,
+    overlay: statusOverlay(taskId, status),
   };
 }
 
@@ -56,6 +68,7 @@ export function completeAction(
     endpoint: `/api/hotel/housekeeping/tasks/${taskId}/complete`,
     payload: { status: "cleaned", lines, missingLines },
     label: `Room ${roomCode}: mark cleaned`,
+    overlay: statusOverlay(taskId, "cleaned"),
   };
 }
 
@@ -80,6 +93,7 @@ export function guestDoneAction(requestId: string, label: string, clientRef = ne
     endpoint: `/api/hotel/housekeeping/guest-requests/${requestId}/complete`,
     payload: {},
     label: `Guest request done: ${label}`,
+    overlay: [{ collection: HK_GUEST_REQUESTS, key: requestId, op: "remove" }],
   };
 }
 
@@ -129,6 +143,7 @@ export function lostFoundAction(roomCode: string, description: string, photos: s
 const RANK: Record<string, number> = { dirty: 0, cleaning_in_progress: 1, cleaned: 2 };
 
 /**
+ * Old (pre OF-3) way to show waiting changes. No screen uses it now (they use useWithPending); removed in OF-4.
  * The status a task should show now: the server's status, moved forward by actions still waiting to be sent.
  * Items that need review or failed are ignored (the server's answer is the truth for those).
  */

@@ -6,7 +6,7 @@ import { HmsField, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toastError, toastSuccess } from "@/lib/app-toast";
 import { useOffline } from "@/components/hms/pwa/offline/offline-context";
-import { useHousekeepingAction } from "@/components/hms/housekeeping/useHousekeepingAction";
+import { useHmsMutate } from "@/components/hms/pwa/offline/useHmsMutate";
 import {
   HK_PHOTO_MAX_COUNT,
   compressPhoto,
@@ -40,7 +40,7 @@ export function HousekeepingQuickDialog({
   roomCodes: string[];
   onClose: () => void;
 }) {
-  const run = useHousekeepingAction(slug);
+  const run = useHmsMutate(slug);
   const { state } = useOffline();
   const [room, setRoom] = useState<string | null>(null);
   const [title, setTitle] = useState("");
@@ -96,7 +96,7 @@ export function HousekeepingQuickDialog({
     setBusy(true);
     try {
       const result = await run(action);
-      if (result.kind === "sent") toastSuccess(`${COPY[mode].title}: saved`);
+      if (result.kind === "saved") toastSuccess(`${COPY[mode].title}: saved`);
       else if (result.kind === "queued") toastSuccess("Kept on this device", "It will be sent when the connection is back.");
       else return toastError("Not saved", result.message);
       close();

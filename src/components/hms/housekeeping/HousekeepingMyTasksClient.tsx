@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { BellRing, ClipboardCheck, MessageSquarePlus, PackageSearch, Sparkles, Wrench } from "lucide-react";
 import { HmsEmptyState, HmsPage, HmsPageHeader, hmsButton } from "@/components/hms/hms-ui";
@@ -16,19 +16,20 @@ import { HousekeepingSubNav } from "@/components/hms/housekeeping/HousekeepingSu
 import { HousekeepingAssigneeField } from "@/components/hms/housekeeping/HousekeepingAssigneeField";
 import { HousekeepingNewTaskDialog, type HousekeepingRoomOption } from "@/components/hms/housekeeping/HousekeepingNewTaskDialog";
 import { HousekeepingQuickDialog, type HkQuickMode } from "@/components/hms/housekeeping/HousekeepingQuickDialog";
-import { useHousekeepingAction, type HkRunResult } from "@/components/hms/housekeeping/useHousekeepingAction";
-import { useOffline } from "@/components/hms/pwa/offline/offline-context";
-import { NotSentYet, SavedCopyBanner } from "@/components/hms/pwa/offline/SavedCopyBanner";
+import { useHmsMutate } from "@/components/hms/pwa/offline/useHmsMutate";
+import { useWithPending } from "@/components/hms/pwa/offline/useWithPending";
+import { NotSentYet } from "@/components/hms/pwa/offline/SavedCopyBanner";
+import type { MutateResult } from "@/lib/hms/pwa/offline/mutate";
 import {
-  HK_SNAPSHOT_ROOMS,
-  HK_SNAPSHOT_TASKS,
-  HK_SNAPSHOT_TTL_MS,
+  HK_GUEST_REQUESTS,
+  HK_TASKS,
   advanceAction,
   completeAction,
   guestDoneAction,
-  overlayStatus,
-  queuedGuestDoneIds,
 } from "@/lib/hms/pwa/offline/housekeeping-actions";
+
+const taskKey = (t: HousekeepingTaskRow) => t.id;
+const requestKey = (r: HousekeepingGuestRequest) => r.id;
 
 const NEXT_STATUS: Record<string, { label: string; status: string } | null> = {
   dirty: { label: "Start cleaning", status: "cleaning_in_progress" },
@@ -80,50 +81,27 @@ export function HousekeepingMyTasksClient({
   const [draft, setDraft] = useState<Record<string, SupplyDraft>>({});
   const [now] = useClientNow();
   const [quick, setQuick] = useState<{ mode: HkQuickMode; roomCode?: string } | null>(null);
-  const { manager, state: offline } = useOffline();
-  const run = useHousekeepingAction(slug);
+  const mutate = useHmsMutate(slug);
   useFrontDeskRealtime(tenantId, true);
 
-  // Keep a saved copy of this list on the device (with a time to live) for when the signal drops.
-  const tasksKey = useMemo(() => JSON.stringify({ tasks, guestRequestsByTask, parsByTask }), [tasks, guestRequestsByTask, parsByTask]);
-  const [savedAt, setSavedAt] = useState<number | null>(null);
-  useEffect(() => {
-    if (!manager || !offline.ready) return;
-    const lines = tasks.map((t) => `Room ${t.roomCode} · ${taskTypeLabel(t.taskType)} · ${t.status.replace(/_/g, " ")}`);
-    void manager
-      .saveSnapshot(
-        HK_SNAPSHOT_TASKS,
-        { slug, tasks, settings, guestRequestsByTask, parsByTask },
-        { title: "My tasks", lines: lines.length ? lines : ["No open housekeeping tasks."] },
-        HK_SNAPSHOT_TTL_MS,
-      )
-      .then((ok) => (ok ? setSavedAt(Date.now()) : undefined));
-    void manager.saveSnapshot(HK_SNAPSHOT_ROOMS, { slug, rooms }, { title: "Rooms", lines: [`${rooms.length} rooms saved`] }, HK_SNAPSHOT_TTL_MS);
-    // The key covers tasks, requests and par lists; settings and rooms change rarely and ride along.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [manager, offline.ready, tasksKey]);
+  // The page itself is kept for offline use by the app (OF-1/2). Changes made here that haven't reached the
+  // server yet are laid on top, marked "Not synced yet", and stay after a reload (OF-3).
+  const { rows: shownTasks, isPending: taskPending } = useWithPending(tasks, { collection: HK_TASKS, key: taskKey });
+  const allRequests = useMemo(() => Object.values(guestRequestsByTask).flat(), [guestRequestsByTask]);
+  const { rows: openRequests } = useWithPending(allRequests, { collection: HK_GUEST_REQUESTS, key: requestKey });
+  const openRequestIds = useMemo(() => new Set(openRequests.map((r) => r.id)), [openRequests]);
 
-  // When queued actions get sent, pull the server's truth back in.
-  const syncedCount = offline.items.filter((i) => i.state === "synced").length;
-  const lastSynced = useRef(syncedCount);
-  useEffect(() => {
-    if (syncedCount > lastSynced.current && offline.online) router.refresh();
-    lastSynced.current = syncedCount;
-  }, [syncedCount, offline.online, router]);
-
-  const hkItems = offline.items;
-  const doneRequests = useMemo(() => queuedGuestDoneIds(hkItems), [hkItems]);
-
-  const report = (r: HkRunResult, okMessage: string) => {
-    if (r.kind === "sent") {
-      toastSuccess(okMessage);
+  const report = (r: MutateResult, okMessage: string) => {
+    if (r.kind === "saved") {
+      if (r.outcome === "adjusted" || r.outcome === "needs_attention") toastError(okMessage, r.message ?? undefined);
+      else toastSuccess(okMessage);
       return true;
     }
     if (r.kind === "queued") {
       toastSuccess(okMessage, "Kept on this device. It will be sent when the connection is back.");
       return true;
     }
-    toastError(r.kind === "conflict" ? "Someone else got there first" : "Could not update", r.message);
+    toastError(r.code === "conflict" ? "Someone else got there first" : "Could not update", r.message);
     return false;
   };
 
@@ -138,8 +116,8 @@ export function HousekeepingMyTasksClient({
   const advance = async (task: HousekeepingTaskRow, status: "cleaning_in_progress" | "cleaned", label: string) => {
     startBusy(task.id);
     try {
-      const r = await run(advanceAction(task.id, task.roomCode, status));
-      if (report(r, label) && r.kind === "sent") router.refresh();
+      const r = await mutate(advanceAction(task.id, task.roomCode, status));
+      if (report(r, label) && r.kind === "saved") router.refresh();
     } finally {
       stopBusy(task.id);
     }
@@ -163,8 +141,8 @@ export function HousekeepingMyTasksClient({
         .filter((p) => draft[p.itemId]?.missing)
         .map((p) => ({ itemId: p.itemId, qty: p.parQty }));
 
-      const r = await run(completeAction(task.id, task.roomCode, lines, missingLines));
-      if (r.kind === "sent" && Array.isArray(r.data.warnings) && r.data.warnings.length) {
+      const r = await mutate(completeAction(task.id, task.roomCode, lines, missingLines));
+      if (r.kind === "saved" && Array.isArray(r.data.warnings) && r.data.warnings.length) {
         toastError("Completed with a supply issue", (r.data.warnings as string[]).join(" "));
         setCompletingTaskId(null);
         router.refresh();
@@ -172,7 +150,7 @@ export function HousekeepingMyTasksClient({
       }
       if (report(r, `Room ${task.roomCode}: Mark cleaned`)) {
         setCompletingTaskId(null);
-        if (r.kind === "sent") router.refresh();
+        if (r.kind === "saved") router.refresh();
       }
     } finally {
       stopBusy(task.id);
@@ -182,8 +160,8 @@ export function HousekeepingMyTasksClient({
   const completeGuestRequest = async (request: HousekeepingGuestRequest) => {
     startBusy(request.id);
     try {
-      const r = await run(guestDoneAction(request.id, request.requestType));
-      if (report(r, "Guest request marked done.") && r.kind === "sent") router.refresh();
+      const r = await mutate(guestDoneAction(request.id, request.requestType));
+      if (report(r, "Guest request marked done.") && r.kind === "saved") router.refresh();
     } finally {
       stopBusy(request.id);
     }
@@ -213,8 +191,6 @@ export function HousekeepingMyTasksClient({
 
       <HousekeepingSubNav slug={slug} canAccessAllDepartments={canAccessAllDepartments} />
 
-      {!offline.online ? <SavedCopyBanner fetchedAt={savedAt ?? Date.now()} /> : null}
-
       <HmsSectionIntro
         id="housekeeping-my-tasks"
         meaning="care"
@@ -226,7 +202,7 @@ export function HousekeepingMyTasksClient({
         ]}
       />
 
-      {tasks.length === 0 ? (
+      {shownTasks.length === 0 ? (
         <HmsEmptyState
           icon={Sparkles}
           meaning="care"
@@ -235,11 +211,11 @@ export function HousekeepingMyTasksClient({
         />
       ) : (
         <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {tasks.map((task) => {
-            const { status: shownStatus, notSent } = overlayStatus(task.id, task.status, hkItems);
-            const t = shownStatus === task.status ? task : { ...task, status: shownStatus as HousekeepingTaskRow["status"] };
+          {shownTasks.map((task) => {
+            const t = task;
+            const notSent = taskPending(task.id);
             const next = NEXT_STATUS[t.status];
-            const requests = guestRequestsByTask[t.id] ?? [];
+            const requests = (guestRequestsByTask[t.id] ?? []).filter((r) => openRequestIds.has(r.id));
             const pars = parsByTask[t.id] ?? [];
             const isCompleting = completingTaskId === t.id;
             return (
@@ -281,7 +257,7 @@ export function HousekeepingMyTasksClient({
                       Guest requests
                     </p>
                     <ul className="mt-2 space-y-2">
-                      {requests.filter((r) => !doneRequests.has(r.id)).map((r) => (
+                      {requests.map((r) => (
                         <li key={r.id} className="flex items-center justify-between gap-2 text-sm text-slate-800">
                           <span>
                             {r.requestType}

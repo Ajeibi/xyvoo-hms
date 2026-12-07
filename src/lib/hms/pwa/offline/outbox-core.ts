@@ -9,8 +9,23 @@ import {
 /*
  * The outbox: actions taken offline wait here and are sent, in order, when the connection returns.
  * Everything in this file is plain logic with no browser APIs, so it can be tested in Node.
- * Money and room-assignment actions are never queued (plan section 8.1); callers must not enqueue them.
+ * Every write goes through hmsMutate (offline plan OF-3), which queues here when the server can't be reached.
+ * A queued item can carry overlay ops: how the screen shows the change until it syncs (see overlay.ts).
+ * Money and room actions join step by step (OF-6, OF-7); until then their screens don't queue them.
  */
+
+/** How a queued change shows on screen until it syncs. `collection` names a list (e.g. "hk-tasks"), `key` a row in it. */
+export type OverlayOp =
+  | {
+      collection: string;
+      key: string;
+      op: "patch";
+      patch: Record<string, unknown>;
+      /** Only move `field` forward along `order`, so a later state the screen already shows is never undone. */
+      forward?: { field: string; order: readonly string[] };
+    }
+  | { collection: string; key: string; op: "add"; row: Record<string, unknown> }
+  | { collection: string; key: string; op: "remove" };
 
 export type OutboxState = "pending" | "sending" | "synced" | "needs-review" | "failed";
 
@@ -45,6 +60,10 @@ export type OutboxItem = {
   syncedAt: number | null;
   /** Refused by the server when older than this (hours). */
   maxAgeHours: number;
+  /** How the change shows on screen until it syncs. Stored with the item, so it survives a reload. */
+  overlay?: OverlayOp[];
+  /** The server's answer once synced: ok, duplicate, adjusted or needs_attention. */
+  outcome?: string | null;
 };
 
 export type EnqueueInput = {
@@ -58,6 +77,7 @@ export type EnqueueInput = {
   label: string;
   maxAgeHours?: number;
   clientRef?: string;
+  overlay?: OverlayOp[];
 };
 
 export function newClientRef(): string {
@@ -88,6 +108,7 @@ export function createItem(input: EnqueueInput, ctx: { now: number; offsetMs: nu
     nextAttemptAt: 0,
     syncedAt: null,
     maxAgeHours: input.maxAgeHours ?? DEFAULT_MAX_ACTION_AGE_HOURS,
+    ...(input.overlay?.length ? { overlay: input.overlay } : {}),
   };
 }
 
@@ -163,11 +184,12 @@ export function buildBody(item: OutboxItem) {
 export type SendResult = {
   networkError: boolean;
   status?: number;
-  body?: { error?: string; code?: string; duplicate?: boolean } | null;
+  body?: { error?: string; code?: string; duplicate?: boolean; outcome?: string; message?: string } | null;
 };
 
 export type Outcome =
-  | { kind: "synced"; duplicate: boolean }
+  /** Saved. `note` holds the server's plain words when it accepted with a change or flagged it for a person. */
+  | { kind: "synced"; duplicate: boolean; outcome: string; note: string | null }
   | { kind: "retry"; message: string; countAttempt: boolean }
   | { kind: "review"; message: string }
   | { kind: "failed"; message: string };
@@ -183,7 +205,12 @@ export function classifyResult(result: SendResult): Outcome {
   if (result.networkError) return { kind: "retry", message: "No connection. It will be sent when you are back online.", countAttempt: true };
   const status = result.status ?? 0;
   const body = result.body ?? null;
-  if (status >= 200 && status < 300) return { kind: "synced", duplicate: body?.duplicate === true };
+  if (status >= 200 && status < 300) {
+    const duplicate = body?.duplicate === true;
+    const outcome = typeof body?.outcome === "string" && body.outcome !== "duplicate" ? body.outcome : "ok";
+    const flagged = outcome === "adjusted" || outcome === "needs_attention";
+    return { kind: "synced", duplicate, outcome: duplicate && !flagged ? "duplicate" : outcome, note: flagged && typeof body?.message === "string" ? body.message : null };
+  }
   if (status === 401) return { kind: "retry", message: "Sign in again to send this.", countAttempt: false };
   if (status === 423) return { kind: "retry", message: "The screen is locked. Enter your PIN to send this.", countAttempt: false };
   if (status === 408 || status === 429 || status >= 500) {
