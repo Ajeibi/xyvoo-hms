@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { markFbOrderServed, updateOrderItemKitchenStatus } from "@/lib/hms/fb-orders";
 import { judgeKitchenMove, KITCHEN_MAX_ACTION_AGE_HOURS, kitchenStatusBody } from "@/lib/hms/kitchen-offline";
-import { runQueueableAction } from "@/lib/hms/pwa/queueable";
+import { runOfflineAction } from "@/lib/hms/offline-contract";
 import type { FbKitchenStatus } from "@/lib/hms/fb-types";
 import { checkFbOrderItem } from "@/lib/hms/fb-outlet-scope";
 import { fbForbidden, requireFbApi } from "../../_lib";
@@ -16,8 +16,8 @@ const PatchSchema = z.object({
 /**
  * POST: the kitchen's status moves (started, ready, served) in the shape a device can queue and send later
  * (plan section 7). Carries a clientRef (sent twice = applied once), is refused when older than a few hours,
- * stamps the time it was really made and writes the `offline_action_synced` audit line. A dish someone else
- * already moved past, or cancelled, comes back as a conflict (needs review) and nothing is applied.
+ * stamps the time it was really made and writes the `offline_action_synced` audit line. Clash rule (offline plan
+ * section 6): a dish that was cancelled, or someone else already moved past, is dropped with a note to the cook.
  */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -30,10 +30,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const outside = await checkFbOrderItem(auth.service, auth.tenant.id, auth.outletScope, id);
     if (outside) return NextResponse.json({ error: outside.error }, { status: outside.status });
 
-    const out = await runQueueableAction({
+    const out = await runOfflineAction({
       service: auth.service,
       tenantId: auth.tenant.id,
+      userId: auth.user.id,
       kind: `kitchen-${body.kitchenStatus}`,
+      endpoint: "/api/hotel/fb/order-items/[id]",
       meta: { clientRef: body.clientRef, offlineAt: body.offlineAt, clockSkewMs: body.clockSkewMs },
       maxAgeHours: KITCHEN_MAX_ACTION_AGE_HOURS,
       handler: async () => {
@@ -49,8 +51,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
           body.kitchenStatus,
           row ? (row.name_snapshot as string) : "This dish",
         );
-        if (verdict.kind === "conflict") return { conflict: verdict.message };
-        if (verdict.kind === "refuse") return { error: verdict.message };
+        if (verdict.kind === "dropped") {
+          return { adjusted: verdict.message, entityType: "fb_order_item", entityId: id, result: { dropped: true } };
+        }
+        if (verdict.kind === "refuse") return { refused: verdict.message };
         if (verdict.kind === "already") {
           return { ok: true, entityType: "fb_order_item", entityId: id, result: { already: true, status: body.kitchenStatus } };
         }
@@ -58,7 +62,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
           body.kitchenStatus === "served"
             ? await markFbOrderServed(auth.service, auth.tenant.id, row!.order_id as string, auth.user.id, [id])
             : await updateOrderItemKitchenStatus(auth.service, auth.tenant.id, id, body.kitchenStatus as FbKitchenStatus);
-        if (result.error) return { error: result.error };
+        if (result.error) return { refused: result.error };
         return { ok: true, entityType: "fb_order_item", entityId: id, result: { status: body.kitchenStatus } };
       },
     });

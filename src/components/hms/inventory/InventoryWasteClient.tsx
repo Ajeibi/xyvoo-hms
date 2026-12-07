@@ -31,7 +31,7 @@ import type {
 import type { InventoryDraft } from "@/lib/hms/inventory-offline";
 import { useOffline } from "@/components/hms/pwa/offline/offline-context";
 import { NotSentYet } from "@/components/hms/pwa/offline/SavedCopyBanner";
-import { useInventoryAction } from "@/components/hms/inventory/useInventoryAction";
+import { useHmsMutate } from "@/components/hms/pwa/offline/useHmsMutate";
 import { queuedDrafts, wasteDraftAction } from "@/lib/hms/pwa/offline/inventory-actions";
 
 const FOOD_REASON_PRESETS = ["Spoilage", "Expired", "Damaged in prep or service", "Other"];
@@ -58,7 +58,7 @@ export function InventoryWasteClient({
 }) {
   const router = useRouter();
   const { state: offlineState } = useOffline();
-  const runAction = useInventoryAction(slug);
+  const runAction = useHmsMutate(slug);
   const [draftBusy, setDraftBusy] = useState<string | null>(null);
   const waiting = queuedDrafts("waste", offlineState.items);
   const itemName = (id: string) => initialItems.find((i) => i.id === id)?.name ?? "Item";
@@ -123,7 +123,7 @@ export function InventoryWasteClient({
         const result = await runAction(
           wasteDraftAction({ locationId, locationName, itemId, itemName: selectedItem?.name ?? "Item", qty: Number(qty), reason: reason.trim(), note: note.trim() || undefined }),
         );
-        if (result.kind === "queued" || result.kind === "sent") {
+        if (result.kind === "queued" || result.kind === "saved") {
           toastSuccess("Waste saved as a draft", "Stock is not changed yet. It is sent when you are back online, then someone posts it.");
           setOpen(false);
           resetForm();

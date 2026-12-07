@@ -1,4 +1,4 @@
-import { newClientRef, type EnqueueInput, type OutboxItem, type OverlayOp } from "@/lib/hms/pwa/offline/outbox-core";
+import { newClientRef, type EnqueueInput, type OverlayOp } from "@/lib/hms/pwa/offline/outbox-core";
 
 /*
  * Housekeeping actions that can wait on the device (PWA plan section 7). Pure builders, used by the screens
@@ -138,35 +138,6 @@ export function lostFoundAction(roomCode: string, description: string, photos: s
     payload: { roomCode: roomCode || undefined, description, photos: photos.length ? photos : undefined },
     label: `Lost & found${roomCode ? ` room ${roomCode}` : ""}: ${description.slice(0, 40)}`,
   };
-}
-
-const RANK: Record<string, number> = { dirty: 0, cleaning_in_progress: 1, cleaned: 2 };
-
-/**
- * Old (pre OF-3) way to show waiting changes. No screen uses it now (they use useWithPending); removed in OF-4.
- * The status a task should show now: the server's status, moved forward by actions still waiting to be sent.
- * Items that need review or failed are ignored (the server's answer is the truth for those).
- */
-export function overlayStatus(taskId: string, serverStatus: string, items: Pick<OutboxItem, "recordKey" | "state" | "payload" | "kind">[]): { status: string; notSent: boolean } {
-  let status = serverStatus;
-  let notSent = false;
-  for (const item of items) {
-    if (item.recordKey !== hkTaskKey(taskId)) continue;
-    if (item.state !== "pending" && item.state !== "sending") continue;
-    const to = String((item.payload as { status?: unknown }).status ?? "");
-    if (to in RANK && (RANK[to] ?? -1) > (RANK[status] ?? -1)) status = to;
-    notSent = true;
-  }
-  return { status, notSent };
-}
-
-/** Guest requests marked done on this device but not sent yet. */
-export function queuedGuestDoneIds(items: Pick<OutboxItem, "kind" | "recordKey" | "state">[]): Set<string> {
-  const out = new Set<string>();
-  for (const i of items) {
-    if (i.kind === HK_KINDS.guestDone && (i.state === "pending" || i.state === "sending")) out.add(i.recordKey.replace("hk-request:", ""));
-  }
-  return out;
 }
 
 /* ---------- Photos ---------- */

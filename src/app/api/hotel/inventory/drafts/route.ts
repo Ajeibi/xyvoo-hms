@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { draftSchema, INV_MAX_ACTION_AGE_HOURS, invMetaSchema, listOpenDrafts, saveDraft } from "@/lib/hms/inventory-offline";
-import { runQueueableAction } from "@/lib/hms/pwa/queueable";
+import { runOfflineAction } from "@/lib/hms/offline-contract";
 
 const Body = invMetaSchema.extend({ slug: z.string().min(1), draft: draftSchema });
 
@@ -24,14 +24,16 @@ export async function POST(req: Request) {
     const auth = await requireHotelApiMember(body.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
-    const res = await runQueueableAction({
+    const res = await runOfflineAction({
       service: auth.service,
       tenantId: auth.tenant.id,
+      userId: auth.user.id,
       kind: body.draft.kind === "waste" ? "inventory-waste-draft" : "inventory-receiving-draft",
+      endpoint: "/api/hotel/inventory/drafts",
       meta: body,
       maxAgeHours: INV_MAX_ACTION_AGE_HOURS,
-      handler: (ctx) =>
-        saveDraft({
+      handler: async (ctx) => {
+        const out = await saveDraft({
           service: auth.service,
           tenantId: auth.tenant.id,
           userId: auth.user.id,
@@ -39,7 +41,12 @@ export async function POST(req: Request) {
           entityId: ctx.entityId,
           clientRef: body.clientRef,
           offlineAt: ctx.offlineAt,
-        }),
+        });
+        // A store or item removed meanwhile: refused with the reason, so it shows for review on the device.
+        if ("conflict" in out) return { refused: out.conflict, code: "conflict", status: 409 };
+        if ("error" in out) return { refused: out.error, status: 400 };
+        return out;
+      },
     });
     return NextResponse.json(res.body, { status: res.status });
   } catch (e) {

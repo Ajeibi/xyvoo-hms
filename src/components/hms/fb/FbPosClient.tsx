@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Clock, CloudOff, Flame, Loader2, Minus, Pencil, Plus, Receipt, Send, Settings, Trash2 } from "lucide-react";
 import {
@@ -21,12 +21,14 @@ import { computeBillTotals, NO_BILL_CHARGES } from "@/lib/hms/fb-bill-rules";
 import { kitchenTicketPrintUrl, reservePrintWindow, useDevicePrintSetting } from "@/lib/hms/fb-print-links";
 import { changeLabel, DEFAULT_FB_TIME_ZONE, priceWithRules, ruleCoversItem, ruleIsOn, shortTime } from "@/lib/hms/fb-price-rules";
 import { useHotelClock } from "@/lib/hms/fb-price-clock";
-import { useOfflineTickets } from "@/lib/hms/fb-offline-tickets";
-import { ticketTooOld } from "@/lib/hms/fb-offline-queue";
+import { FB_OFFLINE_MAX_AGE_HOURS, readQueue, writeQueue } from "@/lib/hms/fb-offline-queue";
+import { useOffline } from "@/components/hms/pwa/offline/offline-context";
+import { useHmsMutate } from "@/components/hms/pwa/offline/useHmsMutate";
+import { newClientRef } from "@/lib/hms/pwa/offline/outbox-core";
 import { formatPricingAmount } from "@/lib/hms/room-pricing";
 import { FbItemChoicesDialog, type FbItemChoices } from "@/components/hms/fb/FbItemChoicesDialog";
 import { useFbRealtime } from "@/hooks/useFbRealtime";
-import { toastError, toastSuccess } from "@/lib/app-toast";
+import { toastError, toastInfo, toastSuccess } from "@/lib/app-toast";
 import { cn } from "@/lib/utils";
 import { HmsEmptyState, HmsField, HmsPageHeader, HmsPill, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 
@@ -71,6 +73,9 @@ const FIRE_MODES: { value: FbFireMode; label: string; hint: string }[] = [
 
 /** The choices dialog is open for a new item, or to change a line already on the ticket. */
 type ChoicesTarget = { menuItemId: string; editKey: string | null };
+
+const FB_ORDER_KIND = "fb-order";
+const FB_ORDERS_ENDPOINT = "/api/hotel/fb/orders";
 
 function pickDefaultOutletId(outlets: FbConfigPayload["outlets"]) {
   const restaurant = outlets.find((o) => o.outlet_type === "restaurant" && o.is_active);
@@ -362,15 +367,58 @@ export function FbPosClient({
     ? draft.lines.find((l) => l.key === choicesTarget.editKey)
     : undefined;
 
-  // Tickets taken while offline wait on this till and go to the kitchen when the connection is back.
-  const offline = useOfflineTickets(slug, {
-    onSent: ({ ticket, order, duplicate }) =>
-      toastSuccess(
-        duplicate ? "Already in the kitchen" : "Offline ticket sent to the kitchen",
-        `${ticket.label}${order?.order_number ? ` · #${order.order_number}` : ""}`,
-      ),
-    onProblem: (ticket, problem) => toastError(`Couldn't send ${ticket.label}`, problem),
-  });
+  // Tickets taken while offline wait in the shared outbox (offline plan OF-4) and go to the kitchen when the
+  // connection is back. A dish that sold out or a price that changed meanwhile is kept and flagged on the server.
+  const { manager, state: offlineState } = useOffline();
+  const mutate = useHmsMutate(slug);
+  const online = offlineState.online;
+  const waitingTickets = useMemo(
+    () => offlineState.items.filter((i) => i.kind === FB_ORDER_KIND && i.slug === slug && i.state !== "synced"),
+    [offlineState.items, slug],
+  );
+
+  // Tickets kept by the old till queue (this browser's local storage) move into the outbox once.
+  useEffect(() => {
+    if (!manager) return;
+    let storage: Storage | null = null;
+    try {
+      storage = window.localStorage;
+    } catch {
+      return;
+    }
+    const old = readQueue(storage, slug);
+    if (!old.length) return;
+    void (async () => {
+      for (const t of old) {
+        await manager.enqueue({
+          clientRef: t.ref,
+          kind: FB_ORDER_KIND,
+          label: t.label,
+          endpoint: FB_ORDERS_ENDPOINT,
+          // orderedAt is when the guest really ordered; the server prices the ticket at that time.
+          payload: { ...t.payload, orderedAt: t.orderedAt },
+          maxAgeHours: FB_OFFLINE_MAX_AGE_HOURS,
+        });
+      }
+      writeQueue(storage, slug, []);
+    })();
+  }, [manager, slug]);
+
+  // Say when a waiting ticket reaches the kitchen (or was flagged on the way).
+  const toldSynced = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const synced = offlineState.items.filter((i) => i.kind === FB_ORDER_KIND && i.state === "synced");
+    if (!toldSynced.current) {
+      toldSynced.current = new Set(synced.map((i) => i.clientRef));
+      return;
+    }
+    for (const i of synced) {
+      if (toldSynced.current.has(i.clientRef)) continue;
+      toldSynced.current.add(i.clientRef);
+      if (i.message) toastInfo(`${i.label}: check this ticket`, i.message);
+      else toastSuccess("Offline ticket sent to the kitchen", i.label);
+    }
+  }, [offlineState.items]);
 
   const ticketLabel = () => {
     const table = outletTables.find((t) => t.id === tableId)?.table_code;
@@ -390,8 +438,7 @@ export function FbPosClient({
     const printWindow = printTickets ? reservePrintWindow() : null;
 
     // The ticket's own reference: sending it again (after a dropped connection) never makes a second order.
-    const ref = crypto.randomUUID();
-    const orderedAt = new Date().toISOString();
+    const ref = newClientRef();
     const payload = {
       outletId: primaryOutletId,
       tableId: hasRestaurantOutlet ? tableId : null,
@@ -403,48 +450,40 @@ export function FbPosClient({
         notes: line.note,
         course: line.course,
         seat: line.seat,
+        // What the till showed: a ticket taken offline keeps this price if it changed before it arrived.
+        seenUnitPrice: linePrice(line).price,
       })),
       rush: draft.rush,
       sendToKitchen: true,
       fireMode: ticketHasCourses ? draft.fireMode : "all",
     };
-    const keepOffline = () => {
-      printWindow?.cancel();
-      if (!offline.enqueue({ ref, orderedAt, payload, label: ticketLabel() })) {
-        toastError("Couldn't keep the ticket", "This browser can't store it. Write the order down and send it when the connection is back.");
-        return;
-      }
-      toastSuccess("Kept on this till", "No connection. It goes to the kitchen as soon as the connection is back.");
-      setDraft(emptyDraft());
-      setTableId(null);
-      setTabLabel("");
-    };
-    if (!navigator.onLine) {
-      keepOffline();
-      return;
-    }
-
     setSending(true);
     try {
-      const res = await fetch("/api/hotel/fb/orders", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug, ...payload, clientRef: ref, orderedAt }),
-      }).catch(() => null);
-      // No answer, or the server is down: keep it and send it later (its reference stops a double order).
-      if (!res || res.status >= 500) {
-        keepOffline();
-        return;
-      }
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
+      // Online it goes straight to the kitchen; with no connection (or no answer) it waits in the outbox
+      // with the same reference, so it can never become a second order.
+      const result = await mutate({
+        endpoint: FB_ORDERS_ENDPOINT,
+        kind: FB_ORDER_KIND,
+        label: ticketLabel(),
+        payload,
+        clientRef: ref,
+        maxAgeHours: FB_OFFLINE_MAX_AGE_HOURS,
+      });
+      if (result.kind === "refused") {
         printWindow?.cancel();
-        toastError("Send failed", data.error ?? "Try again.");
+        toastError(result.code === "offline" ? "Couldn't keep the ticket" : "Send failed", result.message);
         return;
       }
-      if (printWindow && data.order?.id) printWindow.go(kitchenTicketPrintUrl(slug, data.order.id));
-      else printWindow?.cancel();
-      toastSuccess("Sent to kitchen", data.order?.order_number ? `#${data.order.order_number}` : undefined);
+      if (result.kind === "queued") {
+        printWindow?.cancel();
+        toastSuccess("Kept on this till", "No connection. It goes to the kitchen as soon as the connection is back.");
+      } else {
+        const order = result.data.order as { id?: string; order_number?: string } | undefined;
+        if (printWindow && order?.id) printWindow.go(kitchenTicketPrintUrl(slug, order.id));
+        else printWindow?.cancel();
+        if (result.outcome === "needs_attention" && result.message) toastInfo("Sent, with a note", result.message);
+        else toastSuccess(result.outcome === "duplicate" ? "Already in the kitchen" : "Sent to kitchen", order?.order_number ? `#${order.order_number}` : undefined);
+      }
       setDraft(emptyDraft());
       setTableId(null);
       setTabLabel("");
@@ -581,53 +620,53 @@ export function FbPosClient({
         </div>
       ) : null}
 
-      {!offline.online || offline.tickets.length ? (
+      {!online || waitingTickets.length ? (
         <section
           aria-labelledby="fb-pos-offline-title"
           className={cn(
             "rounded-2xl border px-4 py-3 text-sm",
-            offline.online ? "border-sky-200 bg-sky-50 text-sky-950" : "border-amber-300 bg-amber-50 text-amber-950",
+            online ? "border-sky-200 bg-sky-50 text-sky-950" : "border-amber-300 bg-amber-50 text-amber-950",
           )}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 id="fb-pos-offline-title" className="flex items-center gap-2 font-semibold">
               <CloudOff className="h-4 w-4" aria-hidden />
-              {offline.online
-                ? `${offline.tickets.length} ticket${offline.tickets.length === 1 ? "" : "s"} waiting to reach the kitchen`
+              {online
+                ? `${waitingTickets.length} ticket${waitingTickets.length === 1 ? "" : "s"} waiting to reach the kitchen`
                 : "No connection. Keep taking orders."}
             </h2>
-            {offline.online && offline.tickets.some((t) => !t.problem) ? (
-              <button type="button" onClick={() => void offline.flush()} className={hmsButton.small}>
+            {online && manager && waitingTickets.some((t) => t.state === "pending") ? (
+              <button type="button" onClick={() => void manager.flushNow()} className={hmsButton.small}>
                 Send now
               </button>
             ) : null}
           </div>
-          {!offline.online ? (
+          {!online ? (
             <p className="mt-1">
               Tickets are kept on this till and go to the kitchen as soon as the connection is back. Tell the kitchen
               by hand if it can&rsquo;t wait. Payments need a connection.
             </p>
           ) : null}
-          {offline.tickets.length ? (
+          {waitingTickets.length ? (
             <ul className="mt-2 space-y-1.5">
-              {offline.tickets.map((t) => (
-                <li key={t.ref} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              {waitingTickets.map((t) => (
+                <li key={t.clientRef} className="flex flex-wrap items-center gap-x-3 gap-y-1">
                   <span className="font-medium">{t.label}</span>
                   <span className="text-xs opacity-80">
-                    taken {new Date(t.orderedAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}
+                    taken {new Date(t.createdAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}
                   </span>
-                  {t.problem ? (
+                  {t.state === "needs-review" || t.state === "failed" ? (
                     <>
-                      <span className="text-red-800">{t.problem}</span>
-                      {!ticketTooOld(t.orderedAt) ? (
-                        <button type="button" onClick={() => offline.retry(t.ref)} className={hmsButton.quiet}>
+                      <span className="text-red-800">{t.message}</span>
+                      {t.state === "failed" ? (
+                        <button type="button" onClick={() => void manager?.retry(t.clientRef)} className={hmsButton.quiet}>
                           Try again<span className="sr-only"> for {t.label}</span>
                         </button>
                       ) : null}
                       <button
                         type="button"
                         onClick={() => {
-                          if (window.confirm(`Discard ${t.label}? The kitchen will never get it.`)) offline.discard(t.ref);
+                          if (window.confirm(`Discard ${t.label}? The kitchen will never get it.`)) void manager?.discard(t.clientRef);
                         }}
                         className={hmsButton.danger}
                       >
@@ -635,7 +674,7 @@ export function FbPosClient({
                       </button>
                     </>
                   ) : (
-                    <span className="text-xs">{offline.online ? "sending…" : "waiting for connection"}</span>
+                    <span className="text-xs">{online ? "sending…" : "waiting for connection"}</span>
                   )}
                 </li>
               ))}

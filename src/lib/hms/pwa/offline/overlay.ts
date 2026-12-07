@@ -66,6 +66,7 @@ export function applyOverlay<T extends object>(
         continue;
       }
       if (!existing) continue;
+      if (op.unless && op.unless.values.includes(String((existing as Record<string, unknown>)[op.unless.field]))) continue;
       let patch = op.patch;
       if (op.forward && op.forward.field in patch) {
         const cur = (existing as Record<string, unknown>)[op.forward.field];

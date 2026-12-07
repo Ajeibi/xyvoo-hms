@@ -519,7 +519,8 @@ export async function resolveOrderLine(
   tenantId: string,
   line: FbOrderLineInput,
   pricing?: FbPricingNow,
-): Promise<{ line: ResolvedOrderLine | null; error: string | null }> {
+  options: { allowSoldOut?: boolean } = {},
+): Promise<{ line: ResolvedOrderLine | null; error: string | null; soldOut?: boolean }> {
   const { data: menuItem } = await supabase
     .schema("hotel")
     .from("fb_menu_items")
@@ -528,9 +529,10 @@ export async function resolveOrderLine(
     .eq("tenant_id", tenantId)
     .maybeSingle();
 
-  if (!menuItem || !menuItem.is_available) {
-    return { line: null, error: menuItem ? `${menuItem.name} is sold out.` : "Menu item unavailable." };
-  }
+  if (!menuItem) return { line: null, error: "Menu item unavailable." };
+  // A ticket taken offline keeps a dish that sold out before it arrived (the guest was promised it).
+  const soldOut = !menuItem.is_available;
+  if (soldOut && !options.allowSoldOut) return { line: null, error: `${menuItem.name} is sold out.` };
 
   const groups = await loadModifierGroupsForMenuItem(supabase, tenantId, line.menuItemId);
   const basePrice = num(menuItem.price);
@@ -578,6 +580,7 @@ export async function resolveOrderLine(
       seat: line.seat ?? null,
     },
     error: null,
+    ...(soldOut ? { soldOut: true } : {}),
   };
 }
 

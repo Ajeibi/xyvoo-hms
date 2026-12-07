@@ -7,12 +7,13 @@ import { filterKitchenTicketsByStation } from "@/lib/hms/kitchen-tickets";
 import { useFbRealtime } from "@/hooks/useFbRealtime";
 import { useOffline } from "@/components/hms/pwa/offline/offline-context";
 import { NotSentYet, SavedCopyBanner } from "@/components/hms/pwa/offline/SavedCopyBanner";
-import { useKitchenAction } from "@/components/hms/kitchen/useKitchenAction";
+import { useHmsMutate } from "@/components/hms/pwa/offline/useHmsMutate";
+import { useWithPending } from "@/components/hms/pwa/offline/useWithPending";
 import {
+  KITCHEN_ITEMS,
   KITCHEN_SNAPSHOT,
   KITCHEN_SNAPSHOT_TTL_MS,
   kitchenMoveAction,
-  overlayKitchenStatus,
   type KitchenMove,
 } from "@/lib/hms/pwa/offline/kitchen-actions";
 import { useClientNow } from "@/hooks/useClientNow";
@@ -28,7 +29,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { cn } from "@/lib/utils";
-import { toastError, toastSuccess } from "@/lib/app-toast";
+import { toastError, toastInfo, toastSuccess } from "@/lib/app-toast";
 import { DEFAULT_KITCHEN_OVERDUE_MINUTES } from "@/lib/hms/fb-settings";
 import { courseLabel } from "@/lib/hms/fb-course-rules";
 import { kitchenTicketPrintUrl, openPrint } from "@/lib/hms/fb-print-links";
@@ -102,6 +103,8 @@ function playKitchenBuzz() {
   }
 }
 
+const itemKey = (i: { id: string }) => i.id;
+
 export function KitchenKdsClient({
   slug,
   tenantId,
@@ -126,7 +129,7 @@ export function KitchenKdsClient({
   const [loadedAt, setLoadedAt] = useState(0);
   const lastBuzzAt = useRef(0);
   const { manager, state: offline } = useOffline();
-  const runAction = useKitchenAction(slug);
+  const runAction = useHmsMutate(slug);
   const isOffline = !offline.online;
 
   const load = useCallback(async () => {
@@ -152,20 +155,26 @@ export function KitchenKdsClient({
 
   useFbRealtime(tenantId, () => void load());
 
-  // Moves still waiting to be sent show on the board as if done, marked "Not sent yet". Served dishes leave it.
-  const tickets = useMemo(
-    () =>
-      serverTickets.map((t) => ({
-        ...t,
-        items: t.items
-          .map((i) => {
-            const shown = overlayKitchenStatus(i.id, i.kitchen_status, offline.items);
-            return { ...i, kitchen_status: shown.status as typeof i.kitchen_status, notSent: shown.notSent };
-          })
-          .filter((i) => i.kitchen_status !== "served"),
-      })),
-    [serverTickets, offline.items],
-  );
+  // Moves still waiting on this device show on the board as if done, marked "Not synced yet" (OF-4).
+  // Served dishes leave it. The board is fetched again after a sync (below), so the server's answer replaces it.
+  const serverItems = useMemo(() => serverTickets.flatMap((t) => t.items), [serverTickets]);
+  const { rows: shownItems, pendingKeys } = useWithPending(serverItems, {
+    collection: KITCHEN_ITEMS,
+    key: itemKey,
+    refreshOnSync: false,
+  });
+  const tickets = useMemo(() => {
+    const byId = new Map(shownItems.map((i) => [i.id, i]));
+    return serverTickets.map((t) => ({
+      ...t,
+      items: t.items
+        .map((i) => {
+          const shown = byId.get(i.id) ?? i;
+          return { ...shown, notSent: pendingKeys.has(i.id) };
+        })
+        .filter((i) => i.kitchen_status !== "served"),
+    }));
+  }, [serverTickets, shownItems, pendingKeys]);
 
   useEffect(() => {
     setLoadedAt(Date.now());
@@ -316,8 +325,8 @@ export function KitchenKdsClient({
         toastSuccess("Kept on this device", "It will be sent when the connection is back.");
         return;
       }
-      if (result.kind === "conflict") {
-        toastError("Already moved on", result.message);
+      if (result.kind === "saved" && result.outcome === "adjusted" && result.message) {
+        toastInfo("Dropped", result.message);
       } else if (result.kind === "refused") {
         toastError("Update failed", result.message);
       }

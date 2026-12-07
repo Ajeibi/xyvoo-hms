@@ -17,8 +17,9 @@ import { FB_ITEM_NOTE_MAX } from "@/lib/hms/fb-modifier-rules";
 import type { FbOrderStatus } from "@/lib/hms/fb-types";
 import { getTenantFbSettings } from "@/lib/hms/fb-settings";
 import { loadPricingNow } from "@/lib/hms/fb-pricing";
-import { acceptedOrderedAt, FB_OFFLINE_MAX_AGE_HOURS, ticketTooOld } from "@/lib/hms/fb-offline-queue";
+import { FB_OFFLINE_MAX_AGE_HOURS } from "@/lib/hms/fb-offline-queue";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
+import { offlineMetaSchema, runOfflineAction } from "@/lib/hms/offline-contract";
 import { fbForbidden, requireFbApi } from "../_lib";
 
 const QuerySchema = z.object({
@@ -56,6 +57,8 @@ const CreateSchema = z.object({
           .optional()
           .nullable(),
         seat: z.coerce.number().int().min(1).max(99, "Seats go from 1 to 99.").optional().nullable(),
+        /** The price per unit the till showed when the ticket was taken (kept for a ticket taken offline). */
+        seenUnitPrice: z.coerce.number().min(0).max(100_000_000).optional().nullable(),
       }),
     )
     .max(100)
@@ -64,11 +67,12 @@ const CreateSchema = z.object({
   sendToKitchen: z.boolean().optional(),
   /** first_course (default): drinks and the first course now, the rest held. */
   fireMode: z.enum(["first_course", "all", "hold"]).optional(),
-  /** The till's own reference: sending the same ticket again returns the first order. */
-  clientRef: z.string().regex(/^[A-Za-z0-9-]{8,64}$/, "Bad ticket reference.").optional(),
-  /** When a ticket taken offline was really ordered (ISO). */
+  /** When a ticket taken offline was really ordered (ISO). Old till queue only; the outbox sends offlineAt. */
   orderedAt: z.string().max(40).optional(),
-});
+}).merge(offlineMetaSchema);
+
+const MONEY_TOLERANCE = 0.005;
+const money = (n: number) => n.toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export async function GET(req: Request) {
   try {
@@ -132,101 +136,120 @@ export async function POST(req: Request) {
       ));
     if (outside) return NextResponse.json({ error: outside.error }, { status: outside.status });
 
-    // Sent before (the answer was lost on the way back): return that order, never a second one.
-    if (body.clientRef) {
-      const existingId = await findOrderByClientRef(auth.service, auth.tenant.id, body.clientRef);
-      if (existingId && (await checkFbOrder(auth.service, auth.tenant.id, scope, existingId, false))) {
-        return NextResponse.json({ error: "That ticket reference is already in use." }, { status: 409 });
-      }
-      if (existingId) {
-        const existing = await loadOrderById(auth.service, auth.tenant.id, existingId);
-        return NextResponse.json({ ok: true, duplicate: true, order: existing });
-      }
-    }
-    if (body.orderedAt && ticketTooOld(body.orderedAt)) {
-      return NextResponse.json(
-        {
-          error: `This ticket was taken more than ${FB_OFFLINE_MAX_AGE_HOURS} hours ago, so it can't be sent now. Check with the guest and take it again.`,
-        },
-        { status: 400 },
-      );
-    }
-    const orderedAt = acceptedOrderedAt(body.orderedAt);
-    const takenOffline = Boolean(body.orderedAt && orderedAt && Date.now() - orderedAt.getTime() > 60_000);
-
     const lines =
       body.items ??
-      (body.menuItemId ? [{ menuItemId: body.menuItemId, quantity: 1 }] : []);
+      (body.menuItemId ? [{ menuItemId: body.menuItemId, quantity: 1, seenUnitPrice: null }] : []);
 
-    // Check and price every line first, so a bad choice or a sold-out item
-    // never leaves a half-made order behind.
-    const resolved: { line: ResolvedOrderLine; quantity: number }[] = [];
-    // One clock for the whole ticket, so every line gets the same happy-hour decision.
-    // A ticket taken offline is priced at the time the guest ordered.
-    const pricing = await loadPricingNow(auth.service, auth.tenant.id, orderedAt ?? new Date());
-    for (const line of lines) {
-      const result = await resolveOrderLine(auth.service, auth.tenant.id, line, pricing);
-      if (!result.line) {
-        return NextResponse.json({ error: result.error ?? "Menu item unavailable." }, { status: 400 });
-      }
-      resolved.push({ line: result.line, quantity: line.quantity });
-    }
-
-    const created = await createFbOrder(auth.service, {
+    // Clash rule (offline plan section 6): a ticket taken offline keeps what the guest was told. A dish that
+    // sold out, or a price that changed, before it arrived is kept at the offline price, and the difference is
+    // flagged for the outlet head ("needs attention"). Online, a sold-out dish is refused as before.
+    const res = await runOfflineAction({
+      service: auth.service,
       tenantId: auth.tenant.id,
-      outletId: body.outletId,
-      tableId: body.tableId,
-      tabLabel: body.tabLabel,
-      reservationId: body.reservationId,
-      placedBy: auth.user.id,
-      notes: body.notes,
-      rush: body.rush,
-      clientRef: body.clientRef,
-      offlineOrderedAt: takenOffline && orderedAt ? orderedAt.toISOString() : null,
-    });
-    if (created.duplicateOf) {
-      const existing = await loadOrderById(auth.service, auth.tenant.id, created.duplicateOf);
-      return NextResponse.json({ ok: true, duplicate: true, order: existing });
-    }
-    if (created.error || !created.order) {
-      return NextResponse.json({ error: created.error ?? "Could not create order." }, { status: 400 });
-    }
-
-    let order = created.order;
-
-    for (const { line, quantity } of resolved) {
-      for (let i = 0; i < quantity; i += 1) {
-        const added = await insertResolvedOrderLine(auth.service, auth.tenant.id, order.id, line);
-        if (added.error) {
-          return NextResponse.json({ error: added.error }, { status: 400 });
+      userId: auth.user.id,
+      kind: "fb-order",
+      endpoint: "/api/hotel/fb/orders",
+      // The old till queue sent the real order time as orderedAt; keep honouring it.
+      meta: { ...body, offlineAt: body.orderedAt ?? body.offlineAt },
+      maxAgeHours: FB_OFFLINE_MAX_AGE_HOURS,
+      handler: async (ctx) => {
+        // Sent before the shared outbox kept answers (or by the old till queue): return that order.
+        if (body.clientRef) {
+          const existingId = await findOrderByClientRef(auth.service, auth.tenant.id, body.clientRef);
+          if (existingId && (await checkFbOrder(auth.service, auth.tenant.id, scope, existingId, false))) {
+            return { refused: "That ticket reference is already in use.", status: 409 };
+          }
+          if (existingId) {
+            const existing = await loadOrderById(auth.service, auth.tenant.id, existingId);
+            return { duplicate: true, result: { order: existing } };
+          }
         }
-      }
-    }
+        const takenOffline = ctx.tookOffline;
+        const orderedAt = ctx.offlineAt;
 
-    if (body.sendToKitchen) {
-      const sent = await sendOrderToKitchen(auth.service, auth.tenant.id, order.id, body.fireMode);
-      if (sent.error) return NextResponse.json({ error: sent.error }, { status: 400 });
-      order = sent.order ?? order;
-      // A pool bar makes it on the spot: no kitchen screen, so it is ready at once.
-      await readyPointOfSaleItems(auth.service, auth.tenant.id, order.id, (itemId) =>
-        updateOrderItemKitchenStatus(auth.service, auth.tenant.id, itemId, "ready"),
-      );
-    }
+        // Check and price every line first, so a bad choice never leaves a half-made order behind.
+        // One clock for the whole ticket (the same happy-hour decision); a ticket taken offline is priced
+        // at the time the guest ordered.
+        const resolved: { line: ResolvedOrderLine; quantity: number }[] = [];
+        const flags: string[] = [];
+        const pricing = await loadPricingNow(auth.service, auth.tenant.id, orderedAt ?? new Date());
+        for (const input of lines) {
+          const result = await resolveOrderLine(auth.service, auth.tenant.id, input, pricing, { allowSoldOut: takenOffline });
+          if (!result.line) return { refused: result.error ?? "Menu item unavailable.", status: 400 };
+          let line = result.line;
+          if (result.soldOut) flags.push(`${line.name} was sold out when the ticket arrived`);
+          const seen = input.seenUnitPrice;
+          if (takenOffline && seen != null && Math.abs(seen - line.unitPrice) > MONEY_TOLERANCE) {
+            flags.push(`${line.name} kept at ${money(seen)} (now ${money(line.unitPrice)})`);
+            line = { ...line, unitPrice: seen, listPrice: line.listPrice != null && line.listPrice > seen ? line.listPrice : null };
+          }
+          resolved.push({ line, quantity: input.quantity });
+        }
 
-    if (takenOffline && orderedAt) {
-      await writeAuditLog({
-        tenantId: auth.tenant.id,
-        actorUserId: auth.user.id,
-        action: "fb_offline_ticket_sent",
-        entityType: "fb_order",
-        entityId: order.id,
-        after: { order_number: order.order_number, ordered_at: orderedAt.toISOString(), client_ref: body.clientRef ?? null },
-      });
-    }
+        const created = await createFbOrder(auth.service, {
+          tenantId: auth.tenant.id,
+          outletId: body.outletId,
+          tableId: body.tableId,
+          tabLabel: body.tabLabel,
+          reservationId: body.reservationId,
+          placedBy: auth.user.id,
+          notes: body.notes,
+          rush: body.rush,
+          clientRef: body.clientRef,
+          offlineOrderedAt: takenOffline && orderedAt ? orderedAt.toISOString() : null,
+        });
+        if (created.duplicateOf) {
+          const existing = await loadOrderById(auth.service, auth.tenant.id, created.duplicateOf);
+          return { duplicate: true, result: { order: existing } };
+        }
+        if (created.error || !created.order) return { refused: created.error ?? "Could not create order.", status: 400 };
 
-    const full =
-      (await loadOrderById(auth.service, auth.tenant.id, order.id)) ?? { ...order, items: [] };
-    return NextResponse.json({ ok: true, order: full });
+        let order = created.order;
+        for (const { line, quantity } of resolved) {
+          for (let i = 0; i < quantity; i += 1) {
+            const added = await insertResolvedOrderLine(auth.service, auth.tenant.id, order.id, line);
+            if (added.error) return { refused: added.error, status: 400 };
+          }
+        }
+
+        if (body.sendToKitchen) {
+          const sent = await sendOrderToKitchen(auth.service, auth.tenant.id, order.id, body.fireMode);
+          if (sent.error) return { refused: sent.error, status: 400 };
+          order = sent.order ?? order;
+          // A pool bar makes it on the spot: no kitchen screen, so it is ready at once.
+          await readyPointOfSaleItems(auth.service, auth.tenant.id, order.id, (itemId) =>
+            updateOrderItemKitchenStatus(auth.service, auth.tenant.id, itemId, "ready"),
+          );
+        }
+
+        if (takenOffline && orderedAt) {
+          await writeAuditLog({
+            tenantId: auth.tenant.id,
+            actorUserId: auth.user.id,
+            action: "fb_offline_ticket_sent",
+            entityType: "fb_order",
+            entityId: order.id,
+            after: {
+              order_number: order.order_number,
+              ordered_at: orderedAt.toISOString(),
+              client_ref: body.clientRef ?? null,
+              ...(flags.length ? { flagged: flags } : {}),
+            },
+          });
+        }
+
+        const full = (await loadOrderById(auth.service, auth.tenant.id, order.id)) ?? { ...order, items: [] };
+        const saved = { entityType: "fb_order", entityId: order.id as string, result: { order: full } };
+        if (flags.length) {
+          return {
+            ...saved,
+            needsAttention: `Ticket #${order.order_number} was taken offline: ${flags.join("; ")}. Kept at the offline price and flagged for the outlet head.`,
+          };
+        }
+        return { ok: true as const, ...saved };
+      },
+    });
+    return NextResponse.json(res.body, { status: res.status });
   } catch (e) {
     if (e instanceof z.ZodError) {
       return NextResponse.json({ error: e.issues[0]?.message }, { status: 400 });

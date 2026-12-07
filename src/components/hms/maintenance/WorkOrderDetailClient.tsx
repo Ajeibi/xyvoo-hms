@@ -1,14 +1,16 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { HmsAlert, HmsCard, HmsField, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { DueText, PriorityPill, StatusPill, callApi } from "@/components/hms/maintenance/maint-ui";
 import { MtPhotoPicker } from "@/components/hms/maintenance/MtPhotoPicker";
-import { useMaintenanceAction, type MtRunResult } from "@/components/hms/maintenance/useMaintenanceAction";
 import { useOffline } from "@/components/hms/pwa/offline/offline-context";
 import { NotSentYet } from "@/components/hms/pwa/offline/SavedCopyBanner";
-import { completeAction, noteAction, overlayStatus, queuedNotes, startAction } from "@/lib/hms/pwa/offline/maintenance-actions";
+import { useHmsMutate } from "@/components/hms/pwa/offline/useHmsMutate";
+import { useWithPending } from "@/components/hms/pwa/offline/useWithPending";
+import { describeMutate, type MutateResult } from "@/lib/hms/pwa/offline/mutate";
+import { MT_ORDERS, completeAction, noteAction, queuedNotes, startAction } from "@/lib/hms/pwa/offline/maintenance-actions";
 import {
   PRIORITY_LABEL,
   SOURCE_LABEL,
@@ -22,6 +24,8 @@ import {
 
 export type StockChoice = { id: string; label: string };
 export type AdoptableBlock = { id: string; reason: string; since: string };
+
+const orderKey = (o: WorkOrder) => o.id;
 
 export function WorkOrderDetailClient({
   slug,
@@ -79,21 +83,15 @@ export function WorkOrderDetailClient({
   const [finishPhotos, setFinishPhotos] = useState<string[]>([]);
   const [notePhotos, setNotePhotos] = useState<string[]>([]);
   const { state: offline } = useOffline();
-  const run = useMaintenanceAction(slug);
+  const run = useHmsMutate(slug);
   const online = offline.online;
 
-  // What this order shows now: the server's status moved on by actions still waiting to be sent from this device.
-  const shown = overlayStatus(wo.id, wo.status, offline.items);
-  const status = shown.status as WorkOrder["status"];
+  // What this order shows now: the server's status moved on by actions still waiting on this device (OF-4).
+  // When one syncs the page is fetched again, so the server's answer replaces it.
+  const one = useMemo(() => [wo], [wo]);
+  const { rows: shownRows, isPending } = useWithPending(one, { collection: MT_ORDERS, key: orderKey });
+  const status = shownRows[0]?.status ?? wo.status;
   const waitingNotes = queuedNotes(wo.id, offline.items);
-
-  // When queued actions get sent, pull the server's truth back in.
-  const syncedCount = offline.items.filter((i) => i.state === "synced").length;
-  const lastSynced = useRef(syncedCount);
-  useEffect(() => {
-    if (syncedCount > lastSynced.current && offline.online) router.refresh();
-    lastSynced.current = syncedCount;
-  }, [syncedCount, offline.online, router]);
 
   const open = isOpenStatus(status);
   const api = `/api/hotel/maintenance/work-orders/${wo.id}`;
@@ -114,18 +112,12 @@ export function WorkOrderDetailClient({
   }
 
   /** Shows the result of a queueable action. Returns true when it was sent or saved. */
-  function report(r: MtRunResult, done: string): boolean {
-    if (r.kind === "sent") {
-      setNotice(done);
-      router.refresh();
-      return true;
-    }
-    if (r.kind === "queued") {
-      setNotice(`${done} Kept on this device. It will be sent when the connection is back.`);
-      return true;
-    }
-    setError(r.kind === "conflict" ? `Someone else got there first. ${r.message}` : r.message);
-    return false;
+  function report(r: MutateResult, done: string): boolean {
+    const d = describeMutate(r, done);
+    setNotice(d.notice);
+    setError(d.error);
+    if (r.kind === "saved") router.refresh();
+    return d.ok;
   }
 
   async function setStatus(next: string, extra: Record<string, unknown> = {}) {
@@ -243,7 +235,7 @@ export function WorkOrderDetailClient({
         <div className="flex flex-wrap items-center gap-2">
           <PriorityPill priority={wo.priority} />
           <StatusPill status={status} />
-          {shown.notSent ? <NotSentYet /> : null}
+          {isPending(wo.id) ? <NotSentYet /> : null}
           <DueText wo={{ ...wo, status }} />
         </div>
         {!online ? (

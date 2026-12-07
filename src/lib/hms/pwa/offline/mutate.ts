@@ -123,3 +123,16 @@ export async function hmsMutate(spec: MutateSpec, deps: MutateDeps): Promise<Mut
     status: res.status,
   };
 }
+
+/**
+ * Puts a write's answer into plain words for screens with a notice line: `notice` when it was taken or kept on
+ * the device, `error` when it was refused. An adjusted or needs-attention answer keeps the server's own words.
+ */
+export function describeMutate(r: MutateResult, done: string): { ok: boolean; notice: string; error: string } {
+  if (r.kind === "saved") {
+    if ((r.outcome === "adjusted" || r.outcome === "needs_attention") && r.message) return { ok: true, notice: "", error: r.message };
+    return { ok: true, notice: done, error: "" };
+  }
+  if (r.kind === "queued") return { ok: true, notice: `${done} Kept on this device. It will be sent when the connection is back.`, error: "" };
+  return { ok: false, notice: "", error: r.code === "conflict" ? `Someone else got there first. ${r.message}` : r.message };
+}

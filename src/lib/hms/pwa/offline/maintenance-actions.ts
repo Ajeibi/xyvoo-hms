@@ -1,8 +1,9 @@
-import { newClientRef, type EnqueueInput, type OutboxItem } from "@/lib/hms/pwa/offline/outbox-core";
+import { newClientRef, type EnqueueInput, type OutboxItem, type OverlayOp } from "@/lib/hms/pwa/offline/outbox-core";
 
 /*
- * Maintenance actions that can wait on the device (plan section 7). Pure builders, so the same shapes
- * are used by the pages, tested in Node, and copied (by hand) into public/hms-offline-shell.js.
+ * Maintenance actions that can wait on the device (plan section 7). Pure builders, used by the screens through
+ * useHmsMutate and tested in Node. Status changes carry an overlay on the "mt-orders" list (offline plan OF-4), so
+ * they show at once as "Not synced yet" and stay after a reload.
  * Never queued: assigning to others, priority, room blocks, parts (they take stock and book a cost).
  */
 
@@ -28,8 +29,25 @@ const base = { maxAgeHours: MT_MAX_AGE_HOURS };
 export const mtOrderKey = (workOrderId: string) => `mt-wo:${workOrderId}`;
 const endpoint = (id: string) => `/api/hotel/maintenance/work-orders/${id}`;
 
+/** Overlay list the maintenance screens read. */
+export const MT_ORDERS = "mt-orders";
+const CLOSED = ["completed", "cancelled"] as const;
+/** Start, hold and done move an order on in the order they were made; a closed order stays closed (the server decides the rest). */
+const statusOverlay = (id: string, patch: Record<string, unknown>): OverlayOp[] => [
+  { collection: MT_ORDERS, key: id, op: "patch", patch, unless: { field: "status", values: CLOSED } },
+];
+
 export function startAction(id: string, woNumber: string, clientRef = newClientRef()): MtBuilt {
-  return { ...base, clientRef, kind: MT_KINDS.start, recordKey: mtOrderKey(id), endpoint: endpoint(id), payload: { action: "start" }, label: `${woNumber}: start work` };
+  return {
+    ...base,
+    clientRef,
+    kind: MT_KINDS.start,
+    recordKey: mtOrderKey(id),
+    endpoint: endpoint(id),
+    payload: { action: "start" },
+    label: `${woNumber}: start work`,
+    overlay: statusOverlay(id, { status: "in_progress" }),
+  };
 }
 
 export function holdAction(id: string, woNumber: string, holdReason: string, clientRef = newClientRef()): MtBuilt {
@@ -41,6 +59,7 @@ export function holdAction(id: string, woNumber: string, holdReason: string, cli
     endpoint: endpoint(id),
     payload: { action: "hold", holdReason },
     label: `${woNumber}: on hold, ${holdReason.slice(0, 40)}`,
+    overlay: statusOverlay(id, { status: "on_hold", holdReason }),
   };
 }
 
@@ -60,6 +79,7 @@ export function completeAction(
     endpoint: endpoint(id),
     payload: { action: "complete", resolutionNotes, labourMinutes, photos: photos.length ? photos : undefined },
     label: `${woNumber}: mark done`,
+    overlay: statusOverlay(id, { status: "completed" }),
   };
 }
 
@@ -85,32 +105,6 @@ export function faultAction(payload: Record<string, unknown>, where: string, cli
     payload: { ...payload, source: "staff" },
     label: `New fault, ${where}: ${String(payload.title ?? "").slice(0, 40)}`,
   };
-}
-
-const TARGET: Record<string, string> = { [MT_KINDS.start]: "in_progress", [MT_KINDS.hold]: "on_hold", [MT_KINDS.complete]: "completed" };
-const FINAL = new Set(["completed", "cancelled"]);
-
-/**
- * The status an order should show now: the server's status, moved on by actions still waiting to be sent, in the
- * order they were made (start, hold, start again, done). A closed order stays closed: the server will refuse the rest.
- * Items that need review or failed are ignored (the server's answer is the truth for those).
- */
-export function overlayStatus(
-  id: string,
-  serverStatus: string,
-  items: (Pick<OutboxItem, "recordKey" | "state" | "payload" | "kind"> & { createdAt?: number })[],
-): { status: string; notSent: boolean } {
-  let status = serverStatus;
-  let notSent = false;
-  const waiting = items
-    .filter((i) => i.recordKey === mtOrderKey(id) && (i.state === "pending" || i.state === "sending"))
-    .sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0));
-  for (const item of waiting) {
-    notSent = true;
-    const to = TARGET[item.kind];
-    if (to && !FINAL.has(status)) status = to;
-  }
-  return { status, notSent };
 }
 
 /** Notes waiting to be sent for one order (shown under Activity as "Not sent yet"). */

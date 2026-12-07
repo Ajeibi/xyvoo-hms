@@ -28,7 +28,7 @@ import type { InventoryItemRow, InventoryLocationRow, InventorySupplierRow } fro
 import type { InventoryDraft } from "@/lib/hms/inventory-offline";
 import { useOffline } from "@/components/hms/pwa/offline/offline-context";
 import { NotSentYet } from "@/components/hms/pwa/offline/SavedCopyBanner";
-import { useInventoryAction } from "@/components/hms/inventory/useInventoryAction";
+import { useHmsMutate } from "@/components/hms/pwa/offline/useHmsMutate";
 import { queuedDrafts, receivingDraftAction } from "@/lib/hms/pwa/offline/inventory-actions";
 
 const OTHER_SUPPLIER = "__other__";
@@ -85,7 +85,7 @@ export function InventoryReceivingClient({
 }) {
   const router = useRouter();
   const { state: offlineState } = useOffline();
-  const runAction = useInventoryAction(slug);
+  const runAction = useHmsMutate(slug);
   /** The device note being posted through this form, if any. */
   const [draftId, setDraftId] = useState<string | null>(null);
   const [draftBusy, setDraftBusy] = useState<string | null>(null);
@@ -217,7 +217,7 @@ export function InventoryReceivingClient({
             lines: noteLines,
           }),
         );
-        if (result.kind === "queued" || result.kind === "sent") {
+        if (result.kind === "queued" || result.kind === "saved") {
           toastSuccess("Receiving note saved as a draft", "No stock was added. Open it from the drafts list when you are online and post it.");
           setOpen(false);
           resetForm();

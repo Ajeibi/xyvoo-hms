@@ -7,7 +7,7 @@ import { toastError, toastSuccess } from "@/lib/app-toast";
 import { HmsCard, HmsPill, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { NotSentYet, SavedCopyBanner } from "@/components/hms/pwa/offline/SavedCopyBanner";
 import { useOffline } from "@/components/hms/pwa/offline/offline-context";
-import { useInventoryAction } from "@/components/hms/inventory/useInventoryAction";
+import { useHmsMutate } from "@/components/hms/pwa/offline/useHmsMutate";
 import type { useLocalSheets } from "@/components/hms/inventory/useLocalSheets";
 import {
   countSheetAction,
@@ -37,7 +37,7 @@ const STATE_LABEL = {
 export function InventoryCountSheets({ slug, local }: { slug: string; local: ReturnType<typeof useLocalSheets> }) {
   const router = useRouter();
   const { state } = useOffline();
-  const run = useInventoryAction(slug);
+  const run = useHmsMutate(slug);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<Record<string, string>>({});
   const handled = useRef(new Set<string>());
@@ -67,7 +67,7 @@ export function InventoryCountSheets({ slug, local }: { slug: string; local: Ret
     setMessage((m) => ({ ...m, [sheet.ref]: "" }));
     try {
       const result = await run(countSheetAction(sheet, complete));
-      if (result.kind === "sent") {
+      if (result.kind === "saved") {
         handled.current.add(sheet.ref);
         remove(sheet.ref);
         const flagged = Number(result.data.flagged ?? 0);
@@ -78,7 +78,7 @@ export function InventoryCountSheets({ slug, local }: { slug: string; local: Ret
         toastSuccess("Saved on this device", "It will be sent when the connection is back. Nothing is posted to stock until a person posts the count online.");
       } else {
         setMessage((m) => ({ ...m, [sheet.ref]: result.message }));
-        toastError(result.kind === "conflict" ? "This count has moved on" : "Could not save the count", result.message);
+        toastError(result.code === "conflict" ? "This count has moved on" : "Could not save the count", result.message);
       }
     } finally {
       setBusy(null);

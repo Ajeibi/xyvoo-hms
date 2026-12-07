@@ -1,16 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Plus, UserRound, Wrench } from "lucide-react";
 import { HmsCard, HmsEmptyState, HmsWarning, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { DueText, PriorityPill, StatusPill } from "@/components/hms/maintenance/maint-ui";
 import { WorkOrderForm, type AssetChoice, type RoomChoice } from "@/components/hms/maintenance/WorkOrderForm";
-import { useMaintenanceAction, type MtRunResult } from "@/components/hms/maintenance/useMaintenanceAction";
 import { useOffline } from "@/components/hms/pwa/offline/offline-context";
 import { NotSentYet } from "@/components/hms/pwa/offline/SavedCopyBanner";
-import { completeAction, holdAction, overlayStatus, queuedFaults, startAction } from "@/lib/hms/pwa/offline/maintenance-actions";
+import { useHmsMutate } from "@/components/hms/pwa/offline/useHmsMutate";
+import { useWithPending } from "@/components/hms/pwa/offline/useWithPending";
+import { describeMutate, type MutateResult } from "@/lib/hms/pwa/offline/mutate";
+import { MT_ORDERS, completeAction, holdAction, queuedFaults, startAction } from "@/lib/hms/pwa/offline/maintenance-actions";
 import { SOURCE_LABEL, isOverdue, type CategoryRow, type Technician, type WorkOrder, whereOf } from "@/lib/hms/maintenance-shared";
 
 const PRIORITY_RANK: Record<WorkOrder["priority"], number> = { urgent: 0, high: 1, normal: 2, low: 3 };
@@ -25,6 +27,8 @@ function mostUrgentFirst(a: WorkOrder, b: WorkOrder): number {
   if (due) return due;
   return Date.parse(a.createdAt) - Date.parse(b.createdAt);
 }
+
+const orderKey = (o: WorkOrder) => o.id;
 
 export function WorkOrdersClient({
   slug,
@@ -75,30 +79,20 @@ export function WorkOrdersClient({
   const formTextRef = useRef<HTMLTextAreaElement>(null);
   const minutesRef = useRef<HTMLInputElement>(null);
   const { state: offline } = useOffline();
-  const run = useMaintenanceAction(slug);
+  const run = useHmsMutate(slug);
   const waitingFaults = queuedFaults(offline.items);
   const mine = view === "mine" && Boolean(myTechnicianId);
+  // Start, hold and done still waiting on this device are laid on top, marked "Not synced yet" (OF-4).
+  // When one syncs the page is fetched again, so the server's answer replaces it.
+  const { rows: shownOrders, isPending } = useWithPending(orders, { collection: MT_ORDERS, key: orderKey });
+  const shownById = new Map(shownOrders.map((o) => [o.id, o]));
 
-  // When queued actions get sent, pull the server's truth back in.
-  const syncedCount = offline.items.filter((i) => i.state === "synced").length;
-  const lastSynced = useRef(syncedCount);
-  useEffect(() => {
-    if (syncedCount > lastSynced.current && offline.online) router.refresh();
-    lastSynced.current = syncedCount;
-  }, [syncedCount, offline.online, router]);
-
-  function report(r: MtRunResult, done: string): boolean {
-    if (r.kind === "sent") {
-      setNotice(done);
-      router.refresh();
-      return true;
-    }
-    if (r.kind === "queued") {
-      setNotice(`${done} Kept on this device. It will be sent when the connection is back.`);
-      return true;
-    }
-    setError(r.kind === "conflict" ? `Someone else got there first. ${r.message}` : r.message);
-    return false;
+  function report(r: MutateResult, done: string): boolean {
+    const d = describeMutate(r, done);
+    setNotice(d.notice);
+    setError(d.error);
+    if (r.kind === "saved") router.refresh();
+    return d.ok;
   }
 
   function setParam(key: string, value: string) {
@@ -156,8 +150,7 @@ export function WorkOrdersClient({
   }
 
   function renderRow(order: WorkOrder) {
-    const shown = overlayStatus(order.id, order.status, offline.items);
-    const wo = { ...order, status: shown.status as WorkOrder["status"] };
+    const wo = shownById.get(order.id) ?? order;
     const workable = (canManage || (myTechnicianId && wo.technicianId === myTechnicianId));
     const btn = mine ? `${hmsButton.small} min-h-11 px-4` : hmsButton.small;
     const canStart = workable && wo.technicianId && (wo.status === "open" || wo.status === "assigned" || wo.status === "on_hold");
@@ -172,7 +165,7 @@ export function WorkOrdersClient({
             </Link>
             <PriorityPill priority={wo.priority} />
             <StatusPill status={wo.status} />
-            {shown.notSent ? <NotSentYet /> : null}
+            {isPending(wo.id) ? <NotSentYet /> : null}
           </div>
           <p className="mt-0.5 text-sm text-slate-600">
             {wo.woNumber} · {whereOf(wo)}

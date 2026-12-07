@@ -26,20 +26,7 @@ export const hkPhotosSchema = z.array(z.string().max(700_000).startsWith("data:i
 const TASK_ORDER = ["dirty", "cleaning_in_progress", "cleaned", "inspected", "ready"] as const;
 
 /**
- * Has someone else already moved this task past `toStatus`? Returns a plain sentence for the person to
- * read in the review list, or null when the action can go ahead.
- */
-export async function taskConflictMessage(
-  service: SupabaseClient,
-  tenantId: string,
-  taskId: string,
-  toStatus: "cleaning_in_progress" | "cleaned",
-): Promise<string | null> {
-  return (await taskClash(service, tenantId, taskId, toStatus))?.message ?? null;
-}
-
-/**
- * The same check, saying which kind (offline plan section 6): "overtaken" when the room has already moved on
+ * Has someone else already moved this task past `toStatus`? Says which kind (offline plan section 6): "overtaken" when the room has already moved on
  * (the later status is simply not applied; info only), "gone" when the task is no longer there.
  */
 export async function taskClash(

@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { HmsAlert, HmsCard, HmsField, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { callApi } from "@/components/hms/maintenance/maint-ui";
 import { MtPhotoPicker } from "@/components/hms/maintenance/MtPhotoPicker";
-import { useMaintenanceAction } from "@/components/hms/maintenance/useMaintenanceAction";
+import { useHmsMutate } from "@/components/hms/pwa/offline/useHmsMutate";
 import { useOffline } from "@/components/hms/pwa/offline/offline-context";
 import { faultAction } from "@/lib/hms/pwa/offline/maintenance-actions";
 import { PRIORITY_LABEL, WO_PRIORITIES, type CategoryRow, type Technician, type WoPriority } from "@/lib/hms/maintenance-shared";
@@ -54,7 +54,7 @@ export function WorkOrderForm({
   const [photos, setPhotos] = useState<string[]>([]);
   const [savedOffline, setSavedOffline] = useState(false);
   const { state: offline } = useOffline();
-  const run = useMaintenanceAction(slug);
+  const run = useHmsMutate(slug);
 
   const activeTechs = technicians.filter((t) => t.active);
   const roomChosen = where === "room" ? roomUnitId : where === "asset" ? (assets.find((a) => a.id === assetId)?.roomUnitId ?? "") : "";
@@ -106,7 +106,12 @@ export function WorkOrderForm({
         setPhotos([]);
         return;
       }
-      return setError(r.kind === "sent" ? "" : r.message);
+      if (r.kind === "saved") {
+        // The connection came back while saving: it went straight through.
+        router.refresh();
+        return;
+      }
+      return setError(r.message);
     }
     setBusy(true);
     const { error: err, data } = await callApi<{ roomError?: string | null; workOrder?: { id: string } }>("/api/hotel/maintenance/work-orders", "POST", {

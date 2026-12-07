@@ -1,8 +1,9 @@
-import { newClientRef, type EnqueueInput, type OutboxItem } from "@/lib/hms/pwa/offline/outbox-core";
+import { newClientRef, type EnqueueInput } from "@/lib/hms/pwa/offline/outbox-core";
 
 /*
- * Kitchen status moves that can wait on the device (plan section 7). Pure builders, shared by the board,
- * tested in Node and copied (by hand) into public/hms-offline-shell.js. Only forward moves are queued.
+ * Kitchen status moves that can wait on the device (plan section 7). Pure builders, used by the board through
+ * useHmsMutate, tested in Node and copied (by hand) into public/hms-offline-shell.js. Only forward moves are queued.
+ * Each carries an overlay on the "kitchen-items" list (offline plan OF-4), so it shows at once as "Not synced yet".
  * Never queued: sold out (it changes the POS menu) and anything about new tickets (they arrive from other devices).
  */
 
@@ -22,6 +23,10 @@ export const KITCHEN_KINDS = {
 export type KitchenMove = keyof typeof KITCHEN_KINDS;
 export type KitchenBuilt = Omit<EnqueueInput, "userId" | "slug" | "dept">;
 
+/** Overlay list the board reads (one row per dish). */
+export const KITCHEN_ITEMS = "kitchen-items";
+const ORDER = ["pending", "preparing", "ready", "served"] as const;
+
 /** Moves on one dish replay in the order they were made. */
 export const kitchenItemKey = (itemId: string) => `kitchen-item:${itemId}`;
 
@@ -34,29 +39,15 @@ export function kitchenMoveAction(itemId: string, move: KitchenMove, label: stri
     payload: { kitchenStatus: move },
     label,
     maxAgeHours: KITCHEN_MAX_AGE_HOURS,
+    overlay: [
+      {
+        collection: KITCHEN_ITEMS,
+        key: itemId,
+        op: "patch",
+        patch: { kitchen_status: move },
+        forward: { field: "kitchen_status", order: ORDER },
+        unless: { field: "kitchen_status", values: ["voided"] },
+      },
+    ],
   };
-}
-
-const RANK: Record<string, number> = { pending: 0, preparing: 1, ready: 2, served: 3 };
-const TO: Record<string, string> = { [KITCHEN_KINDS.preparing]: "preparing", [KITCHEN_KINDS.ready]: "ready", [KITCHEN_KINDS.served]: "served" };
-
-/**
- * The status a dish should show now: the server's status moved forward by moves still waiting to be sent.
- * Items that need review or failed are ignored (the server's answer is the truth for those).
- */
-export function overlayKitchenStatus(
-  itemId: string,
-  serverStatus: string,
-  items: Pick<OutboxItem, "recordKey" | "state" | "kind">[],
-): { status: string; notSent: boolean } {
-  let status = serverStatus;
-  let notSent = false;
-  for (const item of items) {
-    if (item.recordKey !== kitchenItemKey(itemId)) continue;
-    if (item.state !== "pending" && item.state !== "sending") continue;
-    notSent = true;
-    const to = TO[item.kind];
-    if (to && (RANK[to] ?? -1) > (RANK[status] ?? -1)) status = to;
-  }
-  return { status, notSent };
 }

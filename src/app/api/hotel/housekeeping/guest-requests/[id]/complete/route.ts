@@ -4,7 +4,7 @@ import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { getHousekeepingCapabilities } from "@/lib/hms/housekeeping-rbac";
 import { appendGuestRequestEvent, canTransitionStatus } from "@/lib/hms/guest-services";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
-import { runQueueableAction } from "@/lib/hms/pwa/queueable";
+import { runOfflineAction } from "@/lib/hms/offline-contract";
 import { HK_MAX_ACTION_AGE_HOURS, hkMetaSchema } from "@/lib/hms/housekeeping-offline";
 
 const BodySchema = hkMetaSchema.extend({ slug: z.string().min(1) });
@@ -13,7 +13,8 @@ const BodySchema = hkMetaSchema.extend({ slug: z.string().min(1) });
  * HK-11: completing a guest-request checklist item on a Housekeeping task marks the
  * corresponding `hotel.guest_requests` row `completed`, reusing Front Desk's existing
  * status lifecycle rather than a parallel Housekeeping-owned "done" flag.
- * Queueable: a request someone else already closed goes to review instead of failing silently.
+ * Offline-first (plan section 6): a request someone else already closed is "overtaken": nothing is applied and
+ * the answer says so (info only). A request that can no longer be completed is refused.
  */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -38,18 +39,22 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       return NextResponse.json({ error: "This request does not belong to Housekeeping." }, { status: 403 });
     }
 
-    const queued = Boolean(body.clientRef);
-    const out = await runQueueableAction({
+    const out = await runOfflineAction({
       service: auth.service,
       tenantId: auth.tenant.id,
+      userId: auth.user.id,
       kind: "hk-guest-request-done",
+      endpoint: "/api/hotel/housekeeping/guest-requests/[id]/complete",
       meta: body,
       maxAgeHours: HK_MAX_ACTION_AGE_HOURS,
       handler: async (ctx) => {
         const status = request.status as string;
-        if (queued && (status === "completed" || status === "cancelled")) {
+        if (status === "completed" || status === "cancelled") {
           return {
-            conflict: `This guest request was already ${status === "completed" ? "marked done" : "cancelled"} by someone else, so your update was not applied.`,
+            adjusted: `This guest request was already ${status === "completed" ? "marked done" : "cancelled"}, so nothing more was needed.`,
+            entityType: "guest_request",
+            entityId: id,
+            result: { overtaken: true },
           };
         }
         const canCompleteDirectly = canTransitionStatus(status, "completed");
@@ -57,9 +62,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
          * through "in_progress" first so a single "Mark done" click always works regardless of
          * where Front Desk left the request, instead of forcing staff to click through each step. */
         if (!canCompleteDirectly && !canTransitionStatus(status, "in_progress")) {
-          return queued
-            ? { conflict: `This guest request is now ${status}, so your update was not applied.` }
-            : { error: `Cannot complete a request in status ${status}.` };
+          return { refused: `This guest request is now ${status}, so it can't be marked done.`, code: "conflict", status: 409 };
         }
 
         const nowIso = new Date().toISOString();

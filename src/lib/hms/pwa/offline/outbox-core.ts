@@ -23,6 +23,8 @@ export type OverlayOp =
       patch: Record<string, unknown>;
       /** Only move `field` forward along `order`, so a later state the screen already shows is never undone. */
       forward?: { field: string; order: readonly string[] };
+      /** Leave the whole patch off while `field` is one of `values` (a closed order stays closed). */
+      unless?: { field: string; values: readonly string[] };
     }
   | { collection: string; key: string; op: "add"; row: Record<string, unknown> }
   | { collection: string; key: string; op: "remove" };
