@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { releaseHeldDeliveries, getHotelTimeZone } from "@/lib/hms/alert-delivery";
 import { sweepEscalations, sweepOverdueCheckouts, sweepSlaBreaches } from "@/lib/hms/alert-sweep";
+import { sweepAttentionEscalations } from "@/lib/hms/attention";
 import { sendDailySummary, summaryDue, localDate } from "@/lib/hms/daily-summary";
 
 /**
@@ -30,6 +31,8 @@ export async function GET(req: Request) {
         totals.overdue += await sweepOverdueCheckouts(service, tenantId, now);
         totals.sla += await sweepSlaBreaches(service, tenantId, now);
         totals.escalated += await sweepEscalations(service, tenantId, now);
+        // Offline changes left in "Needs attention" over 24 hours go to the managers (offline plan OF-5).
+        totals.escalated += await sweepAttentionEscalations(service, tenantId, now);
 
         // Daily summary: owners and admins who asked for it and whose hour has come.
         const { data: settings } = await service

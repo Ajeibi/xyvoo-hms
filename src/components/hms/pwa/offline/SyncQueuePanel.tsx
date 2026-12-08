@@ -102,6 +102,9 @@ export function SyncQueuePanel({ open, onClose, showTools }: { open: boolean; on
   if (!open) return null;
   const items = state.items.filter((i) => i.state !== "synced");
   const synced = state.items.filter((i) => i.state === "synced");
+  // Sent, but the hotel saved it with a note or someone changed the record first: kept in "Needs attention".
+  const noted = synced.filter((i) => i.message);
+  const inboxSlug = [...items, ...noted].find((i) => i.state === "needs-review" || i.message)?.slug ?? null;
 
   return (
     <div className="fixed inset-0 z-[95] flex items-end justify-center bg-slate-900/40 p-0 sm:items-center sm:p-4" role="presentation" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -162,6 +165,22 @@ export function SyncQueuePanel({ open, onClose, showTools }: { open: boolean; on
               })}
             </ul>
           )}
+          {noted.length ? (
+            <ul className="space-y-2" data-testid="sync-noted">
+              {noted.map((item) => (
+                <li key={item.clientRef} className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2">
+                  <p className="text-sm font-medium text-slate-900">{item.label}</p>
+                  <p className="text-xs text-slate-600">Sent {item.syncedAt ? time(item.syncedAt) : ""} · with a note</p>
+                  <p className="mt-1 text-sm text-amber-900">{item.message}</p>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {inboxSlug ? (
+            <a href={`/hms/${inboxSlug}/needs-attention`} className="inline-block text-sm font-medium text-blue-700 underline" data-testid="sync-needs-attention">
+              Open Needs attention
+            </a>
+          ) : null}
           {synced.length ? <p className="text-xs text-slate-500">{synced.length} sent in the last hour.</p> : null}
           {showTools ? <TestNote /> : null}
         </div>

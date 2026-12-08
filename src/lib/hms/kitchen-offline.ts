@@ -22,7 +22,7 @@ export const kitchenStatusBody = z
     clientRef: z.string().min(8),
     kitchenStatus: z.enum(KITCHEN_TARGETS),
   })
-  .merge(kitchenMetaSchema.pick({ offlineAt: true, clockSkewMs: true }));
+  .merge(kitchenMetaSchema.pick({ offlineAt: true, clockSkewMs: true, deviceId: true, sentTo: true, approvalId: true }));
 
 const RANK: Record<string, number> = { pending: 0, preparing: 1, ready: 2, served: 3 };
 

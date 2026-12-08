@@ -4,7 +4,6 @@ import {
   classifyResult,
   countItems,
   createItem,
-  isTooOld,
   plan,
   type Counts,
   type EnqueueInput,
@@ -60,16 +59,8 @@ export function createSyncEngine(opts: SyncEngineOptions) {
   }
 
   async function sendOne(item: OutboxItem, summary: FlushSummary): Promise<"continue" | "stop"> {
-    if (isTooOld(item, now(), offset())) {
-      await opts.storage.put({
-        ...item,
-        state: "needs-review",
-        message: `This was saved more than ${item.maxAgeHours} hours ago, so it can't be sent now. Check it is still needed, then do it again.`,
-      });
-      summary.review++;
-      changed();
-      return "stop";
-    }
+    // An action past its age limit is still sent: the server refuses it and files it in "Needs attention",
+    // where a manager can approve it (offline plan OF-5). Kept here it would be seen by nobody but this device.
     await opts.storage.put({ ...item, state: "sending", attempts: item.attempts + 1 });
     changed();
     let result: SendResult;

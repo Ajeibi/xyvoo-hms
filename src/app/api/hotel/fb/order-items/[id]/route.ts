@@ -36,7 +36,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       userId: auth.user.id,
       kind: `kitchen-${body.kitchenStatus}`,
       endpoint: "/api/hotel/fb/order-items/[id]",
-      meta: { clientRef: body.clientRef, offlineAt: body.offlineAt, clockSkewMs: body.clockSkewMs },
+      meta: body,
       maxAgeHours: KITCHEN_MAX_ACTION_AGE_HOURS,
       handler: async () => {
         const { data: row } = await auth.service

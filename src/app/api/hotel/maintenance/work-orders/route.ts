@@ -77,7 +77,7 @@ export async function POST(req: Request) {
         service: auth.service,
         tenantId: auth.tenant.id,
         kind: "maintenance-new-fault",
-        meta: { clientRef, offlineAt: body.offlineAt, clockSkewMs: body.clockSkewMs },
+        meta: { ...body, clientRef },
         maxAgeHours: MT_MAX_ACTION_AGE_HOURS,
         handler: async (ctx) => {
           let roomUnitId = body.roomUnitId;

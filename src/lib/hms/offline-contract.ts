@@ -2,6 +2,9 @@ import { createHash, randomUUID } from "crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { recordAudit } from "@/lib/hms/audit";
+import { attributionOf } from "@/lib/hms/attribution";
+import { closeAttention, openTooOldItem, recordAttention } from "@/lib/hms/attention";
+import { isAttentionManager, pathFitsEndpoint, type AttentionReason } from "@/lib/hms/attention-rules";
 import { CLOCK_TOLERANCE_MS, DEFAULT_MAX_ACTION_AGE_HOURS } from "@/lib/hms/pwa/offline/constants";
 
 /*
@@ -32,6 +35,10 @@ export const offlineMetaSchema = z.object({
   deviceId: z.string().max(64).optional().nullable(),
   /** The record's updated_at (or version) the device saw when the person acted. */
   baseVersion: z.string().max(64).optional().nullable(),
+  /** The real path the action was sent to, so a change that lands in "Needs attention" can be sent again. */
+  sentTo: z.string().max(300).optional(),
+  /** A manager approving an action refused for its age: the "Needs attention" item that holds it. */
+  approvalId: z.string().uuid().optional(),
 });
 export type OfflineMeta = z.infer<typeof offlineMetaSchema>;
 
@@ -84,7 +91,7 @@ export function acceptedOfflineAt(offlineAt: string | undefined, now = new Date(
 }
 
 export function tooOldMessage(maxAgeHours: number) {
-  return `This was saved more than ${maxAgeHours} hours ago, so it can't be sent now. Check it is still needed, then do it again.`;
+  return `This was saved more than ${maxAgeHours} hours ago, so it can't be sent now. It is waiting in Needs attention, where a manager can approve it or you can discard it.`;
 }
 
 /** Kept this long for duplicate checks (days). */
@@ -222,7 +229,37 @@ export async function runOfflineAction(args: {
     return { status, body: { ok: false, outcome: "refused", error: message, ...(code ? { code } : {}) } };
   };
 
-  if (offlineAt && now.getTime() - offlineAt.getTime() > maxAgeHours * 3_600_000) {
+  // "Needs attention" (plan section 7): who made it, and a way to file what the server flagged or refused.
+  const actor = attributionOf(args.service)?.actor ?? null;
+  const fileAttention = async (reason: AttentionReason, message: string, record?: { type?: string | null; ref?: string | null }, status?: number) => {
+    const { approvalId: _a, ...payload } = args.meta as OfflineMeta & Record<string, unknown>;
+    const sentTo = args.meta.sentTo && args.endpoint && pathFitsEndpoint(args.endpoint, args.meta.sentTo) ? args.meta.sentTo : null;
+    await recordAttention(args.service, {
+      tenantId: args.tenantId,
+      kind: args.kind,
+      reason,
+      message,
+      department: actor?.department ?? null,
+      recordType: record?.type ?? null,
+      recordRef: record?.ref ?? null,
+      clientRef: clientRef ?? null,
+      endpoint: sentTo,
+      detail: { payload, offlineAt: offlineAt?.toISOString() ?? null, serverAt: now.toISOString(), clockSkewMs: args.meta.clockSkewMs ?? 0, ...(status ? { status } : {}) },
+      createdBy: actor?.userId ?? args.userId ?? null,
+      createdByName: actor?.name ?? null,
+      deviceId,
+      offlineAt: offlineAt?.toISOString() ?? null,
+    });
+  };
+
+  // A manager approving an action held for its age sends it again with the item's id: the age limit is lifted once.
+  const approval =
+    clientRef && args.meta.approvalId && actor && isAttentionManager({ role: actor.role, departmentRole: actor.department })
+      ? await openTooOldItem(args.service, args.tenantId, args.meta.approvalId, clientRef)
+      : null;
+
+  if (!approval && offlineAt && now.getTime() - offlineAt.getTime() > maxAgeHours * 3_600_000) {
+    if (clientRef) await fileAttention("too_old", tooOldMessage(maxAgeHours));
     return refuse(tooOldMessage(maxAgeHours), "too_old", 400);
   }
 
@@ -244,7 +281,13 @@ export async function runOfflineAction(args: {
     throw e;
   }
 
-  if ("refused" in outcome) return refuse(outcome.refused, outcome.code, outcome.status ?? 422);
+  if ("refused" in outcome) {
+    // Someone changed the record while this waited on a device: the person needs to see it wasn't saved.
+    if (clientRef && ctx.tookOffline && (outcome.status === 409 || outcome.code === "conflict")) {
+      await fileAttention("conflict", outcome.refused, undefined, outcome.status ?? 409);
+    }
+    return refuse(outcome.refused, outcome.code, outcome.status ?? 422);
+  }
   if ("duplicate" in outcome) return done("duplicate", 200, { ok: true, duplicate: true, outcome: "duplicate", ...outcome.result });
 
   const name: OfflineOutcomeName = "adjusted" in outcome ? "adjusted" : "needsAttention" in outcome ? "needs_attention" : "ok";
@@ -271,6 +314,18 @@ export async function runOfflineAction(args: {
         clockSkewMs: skew,
         clockOff: ctx.clockOff,
       },
+    });
+  }
+
+  // Saved with a flag, or changed by someone else while it waited: into "Needs attention".
+  if (clientRef && message && (name === "needs_attention" || ctx.tookOffline)) {
+    await fileAttention(name === "needs_attention" ? "needs_attention" : "conflict", message, { type: outcome.entityType, ref: outcome.entityId });
+  }
+  if (approval && actor) {
+    await closeAttention(args.service, args.tenantId, approval, {
+      status: "approved",
+      resolution: "Approved by a manager and sent again.",
+      by: { userId: actor.userId, name: actor.name },
     });
   }
 

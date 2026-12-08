@@ -95,6 +95,15 @@ const TYPE_GROUP: Record<string, AlertGroup> = {
   vendor_bill_approval_needed: "purchasing",
   vendor_bill_approved: "purchasing",
   vendor_bill_rejected: "purchasing",
+
+  // Offline changes the server flagged or refused (the "Needs attention" inbox), one type per app area.
+  offline_attention_housekeeping: "housekeeping",
+  offline_attention_maintenance: "maintenance",
+  offline_attention_kitchen: "kitchen",
+  offline_attention_stock: "stock",
+  offline_attention_front_desk: "front_desk",
+  offline_attention_other: "other",
+  offline_attention_escalated: "other",
 };
 
 export function alertGroupForType(type: string): AlertGroup {
@@ -121,6 +130,13 @@ const TYPE_PAGE: Record<string, string> = {
   cashier_shift_left_open: "cashier/shifts",
   cashier_approval_needed: "cashier",
   cashier_cashup_review: "cashier/reconciliation",
+  offline_attention_housekeeping: "needs-attention",
+  offline_attention_maintenance: "needs-attention",
+  offline_attention_kitchen: "needs-attention",
+  offline_attention_stock: "needs-attention",
+  offline_attention_front_desk: "needs-attention",
+  offline_attention_other: "needs-attention",
+  offline_attention_escalated: "needs-attention",
 };
 
 /** Types that can open the one record they are about: the page, with the record's id filled in. */

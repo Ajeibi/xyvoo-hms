@@ -180,6 +180,8 @@ export function buildBody(item: OutboxItem) {
     clientRef: item.clientRef,
     offlineAt: new Date(serverTimeOf(item)).toISOString(),
     clockSkewMs: clockSkewOf(item),
+    // The real path, so a change the server files in "Needs attention" can be sent again from there.
+    sentTo: item.endpoint,
   };
 }
 

@@ -124,7 +124,7 @@ const QueuedBody = z
     labourMinutes: z.number().min(0).max(100000).optional(),
     photos: mtPhotosSchema,
   })
-  .merge(mtMetaSchema.pick({ offlineAt: true, clockSkewMs: true }));
+  .merge(mtMetaSchema.pick({ offlineAt: true, clockSkewMs: true, deviceId: true, sentTo: true, approvalId: true }));
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -150,7 +150,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       userId: auth.user.id,
       kind: `maintenance-${body.action}`,
       endpoint: "/api/hotel/maintenance/work-orders/[id]",
-      meta: { clientRef: body.clientRef, offlineAt: body.offlineAt, clockSkewMs: body.clockSkewMs },
+      meta: body,
       maxAgeHours: MT_MAX_ACTION_AGE_HOURS,
       handler: async (ctx) => {
         if (await workOrderActionApplied(db, tenantId, body.clientRef)) return { duplicate: true, result: { id } };

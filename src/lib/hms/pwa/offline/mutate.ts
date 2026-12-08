@@ -96,7 +96,7 @@ export async function hmsMutate(spec: MutateSpec, deps: MutateDeps): Promise<Mut
     res = await deps.fetch(spec.endpoint, {
       method,
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...payload, slug: deps.slug, clientRef }),
+      body: JSON.stringify({ ...payload, slug: deps.slug, clientRef, sentTo: spec.endpoint }),
       credentials: "same-origin",
       cache: "no-store",
       signal: ctrl?.signal,

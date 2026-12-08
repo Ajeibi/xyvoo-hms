@@ -4,6 +4,8 @@ import { isDateInClosedPeriod } from "@/lib/hms/accounting-periods";
 import { addDaysToDate, getBusinessDate, zonedDayBounds } from "@/lib/hms/business-date";
 import { splitNoShows } from "@/lib/hms/night-audit-no-shows";
 import { getNightAuditSettings } from "@/lib/hms/night-audit-settings";
+import { openAttentionForAudit } from "@/lib/hms/attention";
+import { ATTENTION_AREA_LABEL, attentionAreaForKind } from "@/lib/hms/attention-rules";
 
 /*
  * What to look at before a day is closed. Each check is either a blocker (the audit can't be
@@ -139,6 +141,25 @@ async function roomOrdersCheck(service: SupabaseClient, tenantId: string, dayEnd
   );
 }
 
+/**
+ * Changes made without a connection that are still open in "Needs attention" (offline plan OF-5): flagged,
+ * clashed with someone else's change, or held for their age. A warning, so the day can still be closed.
+ */
+async function attentionCheck(service: SupabaseClient, tenantId: string, dayEnd: string): Promise<AuditCheck> {
+  const rows = (await openAttentionForAudit(service, tenantId, dayEnd)).map(
+    (i) => `${ATTENTION_AREA_LABEL[attentionAreaForKind(i.kind)]} · ${i.created_by_name ?? "Someone"} · ${i.message}`,
+  );
+  return build(
+    "needs_attention",
+    "Offline changes that need attention",
+    rows,
+    "warning",
+    "These changes were made without a connection and couldn't be saved as they were. Check each one under Needs attention.",
+    "Every change made without a connection was saved or sorted.",
+    "needs-attention",
+  );
+}
+
 export type AuditChecksResult = {
   date: string;
   businessDate: string;
@@ -246,6 +267,7 @@ export async function runAuditChecks(service: SupabaseClient, tenantId: string, 
   );
 
   checks.push(await roomOrdersCheck(service, tenantId, end));
+  checks.push(await attentionCheck(service, tenantId, end));
 
   // Stays that left owing money (or being owed), over the last 45 days.
   const left = (recentOut.data ?? []) as unknown as StayRow[];
