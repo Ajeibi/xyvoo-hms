@@ -20,16 +20,14 @@
  * (src/lib/hms/pwa/offline/page-cache.ts).
  * Bump CACHE_VERSION when these rules change; old caches are deleted on activate.
  */
-const CACHE_VERSION = "v2";
+const CACHE_VERSION = "v3";
 const STATIC_CACHE = "xyvoo-hms-static-" + CACHE_VERSION;
-const SHELL_CACHE = "xyvoo-hms-shell-" + CACHE_VERSION;
-// Remembers whose pages are current for each hotel, so a restarted worker still knows when offline.
-const ACTIVE_CACHE = "xyvoo-hms-active-" + CACHE_VERSION;
+// Remembers whose pages are current for each hotel, so a restarted worker still knows when offline. Not tied to
+// CACHE_VERSION on purpose: an update must not forget whose saved pages to show if the device is offline right after.
+const ACTIVE_CACHE = "xyvoo-hms-active-v2";
 const PAGE_PREFIX = "xyvoo-pages-";
 const MAX_STATIC = 1500;
 const MAX_PAGES = 300;
-// Keep in step with the ?v= in src/app/(platform)/hms/[slug]/offline/[dept]/route.ts: bump both when the shell changes.
-const SHELL_SCRIPT = "/hms-offline-shell.js?v=v3";
 const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(self.location.hostname);
 // How long a page may take before the saved copy is shown instead. A developer machine waits longer: the
 // first compile of a page is slow and is not "offline".
@@ -46,15 +44,11 @@ const pageCacheName = (slug, userId) => PAGE_PREFIX + slug.toLowerCase() + "-" +
 // a dropped connection, so offline can be tested in a browser that has no network toggle. Lost when the worker restarts.
 let simulateOffline = false;
 
-// A new worker waits until the page says it is safe to switch (no unsent items, no half-filled form):
-// the page sends SKIP_WAITING. The very first install has nothing to wait for and activates at once.
-self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches
-      .open(STATIC_CACHE)
-      .then((c) => c.add(SHELL_SCRIPT))
-      .catch(() => undefined),
-  );
+// A new worker takes over at once, so an old one (with its old offline rules) never lingers in a browser. Open
+// pages are not reloaded under the person: each page reloads itself once when it is safe (no unsent items, no
+// half-filled form; src/lib/hms/pwa/offline/offline-manager.ts), else it shows "Update available".
+self.addEventListener("install", () => {
+  self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {
@@ -63,10 +57,19 @@ self.addEventListener("activate", (event) => {
       const names = await caches.keys();
       await Promise.all(
         names
-          .filter((n) => n.startsWith("xyvoo-hms-") && n !== STATIC_CACHE && n !== SHELL_CACHE && n !== ACTIVE_CACHE)
+          // Old build-file caches and the old offline shell's cache (xyvoo-hms-shell-*) go.
+          .filter((n) => n.startsWith("xyvoo-hms-") && n !== STATIC_CACHE && n !== ACTIVE_CACHE)
           .map((n) => caches.delete(n)),
       );
       await self.clients.claim();
+      // A window still showing the old offline shell has no page code to reload itself: send it to the real page.
+      const windows = await self.clients.matchAll({ type: "window" });
+      await Promise.all(
+        windows.map((w) => {
+          const target = oldShellTarget(new URL(w.url).pathname);
+          return target && "navigate" in w ? w.navigate(target).catch(() => undefined) : undefined;
+        }),
+      );
     })(),
   );
 });
@@ -78,7 +81,6 @@ self.addEventListener("message", (event) => {
   const data = event.data || {};
   const source = event.source;
   if (data.type === "SKIP_WAITING") self.skipWaiting();
-  else if (data.type === "PRECACHE_SHELL") event.waitUntil(precacheShell(data));
   else if (data.type === "HMS_APP_HELLO" && source && typeof data.app === "string" && /^[a-z]{2,20}$/.test(data.app)) {
     windowApps.set(source.id, data.app);
   } else if (data.type === "HMS_SESSION" && SLUG.test(data.slug || "") && UUID.test(data.userId || "")) {
@@ -193,33 +195,31 @@ self.addEventListener("sync", (event) => {
   );
 });
 
-/* ---------- Offline shell (kept until OF-12; navigations no longer fall back to it) ---------- */
+/* ---------- Old offline shell addresses ---------- */
 
-const SHELL_PATH = /^\/hms\/([a-z0-9-]+)\/offline\/([a-z]+)$/i;
-
-// Keeps one shell per hotel: the department the person works in. Only a genuine shell is kept (never a
-// sign-in page the server redirected to).
-async function precacheShell(data) {
-  const path = typeof data.path === "string" ? data.path : "";
-  const match = SHELL_PATH.exec(path);
-  if (!match) return;
-  try {
-    const res = await fetch(path, { credentials: "same-origin", cache: "no-store" });
-    const type = res.headers.get("content-type") || "";
-    if (!res.ok || res.redirected || res.headers.get("x-hms-offline-shell") !== "1" || !type.includes("text/html")) return;
-    const cache = await caches.open(SHELL_CACHE);
-    const prefix = "/hms/" + match[1] + "/offline/";
-    for (const key of await cache.keys()) {
-      if (new URL(key.url).pathname.startsWith(prefix)) await cache.delete(key);
-    }
-    await cache.put(path, res);
-    const assets = await caches.open(STATIC_CACHE);
-    await Promise.all(
-      [SHELL_SCRIPT, "/images/apps/" + match[2].toLowerCase() + "/icon-192.png"].map((u) => assets.add(u).catch(() => undefined)),
-    );
-  } catch (e) {
-    /* offline right now: the next page load tries again */
-  }
+// The data-free offline shell (/hms/<hotel>/offline/<department>) is gone. Old installs, alert links and bookmarks
+// still point there: send them to the department's home. Keep in step with homePath in src/lib/hms/pwa/apps.ts
+// (the server route at that address redirects the same way when no worker is involved).
+const OLD_SHELL = /^\/hms\/([a-z0-9-]{1,80})\/offline\/([a-z]+)\/?$/i;
+const APP_HOMES = {
+  reception: "frontdesk",
+  housekeeping: "housekeeping/my-tasks",
+  restaurant: "restaurant-bar",
+  kitchen: "kitchen",
+  maintenance: "maintenance",
+  stores: "inventory",
+  purchasing: "procurement",
+  accounts: "accounts",
+  cashier: "cashier",
+  hr: "hr",
+  outlet: "outlets",
+  manager: "dashboard",
+};
+function oldShellTarget(pathname) {
+  const m = OLD_SHELL.exec(pathname);
+  if (!m) return null;
+  const home = APP_HOMES[m[2].toLowerCase()];
+  return "/hms/" + m[1].toLowerCase() + (home ? "/" + home : "");
 }
 
 /* ---------- Saved pages (per person and hotel) ---------- */
@@ -270,7 +270,7 @@ async function activeUser(slug) {
   return UUID.test(id) ? id : null;
 }
 
-/** Who a page belongs to: the hotel layout renders <span hidden data-hms-page-user=… data-hms-slug=… data-hms-as-of=…>. */
+/** Who a page belongs to: the hotel layout renders <span hidden data-hms-page-user=â€¦ data-hms-slug=â€¦ data-hms-as-of=â€¦>. */
 function pageMarker(html, slug) {
   const m = /data-hms-page-user="([0-9a-f-]{36})"[^>]*?data-hms-slug="([a-z0-9-]+)"[^>]*?data-hms-as-of="(\d+)"/i.exec(html);
   if (!m || !UUID.test(m[1]) || m[2].toLowerCase() !== slug) return null;
@@ -571,6 +571,11 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   if (req.mode === "navigate") {
+    const oldShell = oldShellTarget(path);
+    if (oldShell) {
+      event.respondWith(Response.redirect(new URL(oldShell, self.location.origin).href, 307));
+      return;
+    }
     if (path.startsWith("/hms/")) event.respondWith(navigation(event));
     return;
   }
@@ -582,7 +587,7 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(LOCAL ? networkFirst(event) : staleWhileRevalidate(event));
     return;
   }
-  if (path.startsWith("/images/") || path.startsWith("/fonts/") || path === "/hms-offline-shell.js") {
+  if (path.startsWith("/images/") || path.startsWith("/fonts/")) {
     event.respondWith(staleWhileRevalidate(event));
   }
 });

@@ -46,6 +46,8 @@ export type OfflineState = {
   storageTip: string | null;
 };
 
+const TAKEOVER_RELOAD_KEY = "hms-sw-reloaded-at";
+
 const initial: OfflineState = {
   ready: false,
   online: true,
@@ -82,6 +84,8 @@ export function createOfflineManager(cfg: {
   let registration: ServiceWorkerRegistration | null = null;
   let applying = false;
   let formDirty = false;
+  // A new service worker took over this page (it activates at once). The page reloads once, when safe, to run with it.
+  let takenOver = false;
   const cleanups: (() => void)[] = [];
   let runId = 0;
 
@@ -235,7 +239,10 @@ export function createOfflineManager(cfg: {
   }
 
   function updateBlockedReason(): string | null {
-    if (state.counts.total > 0) return "Send your saved actions first. They are safe on this device.";
+    // A new worker that already took over only waits for sending to finish: items needing a person's review stay safe
+    // in IndexedDB across a reload, and must not hold this page on the old code indefinitely.
+    if (state.syncing || state.counts.pending + state.counts.sending > 0) return "Send your saved actions first. They are safe on this device.";
+    if (!takenOver && state.counts.total > 0) return "Send your saved actions first. They are safe on this device.";
     if (formDirty) return "Finish what you are typing first.";
     return null;
   }
@@ -245,8 +252,17 @@ export function createOfflineManager(cfg: {
     // re-render there resets controlled inputs before React sees the typed character.
     const updateBlocked = state.updateReady || state.updateRequired ? updateBlockedReason() : null;
     if (updateBlocked !== state.updateBlocked) set({ updateBlocked });
-    // Idle with nothing waiting: apply quietly.
-    if (state.updateReady && !state.updateBlocked && document.visibilityState === "hidden") applyUpdate();
+    // Idle with nothing waiting: apply quietly. A worker that already took over is applied as soon as it is safe.
+    if (state.updateReady && !updateBlocked && (document.visibilityState === "hidden" || (takenOver && !reloadedRecently()))) applyUpdate();
+  }
+
+  // Stops a reload loop if workers keep changing: one quiet reload a minute at most, then the prompt waits for a tap.
+  function reloadedRecently() {
+    try {
+      return Date.now() - (Number(sessionStorage.getItem(TAKEOVER_RELOAD_KEY)) || 0) < 60_000;
+    } catch {
+      return false;
+    }
   }
 
   function applyUpdate() {
@@ -254,6 +270,11 @@ export function createOfflineManager(cfg: {
     // A forced update is never held back by the form check: saved actions stay in IndexedDB and migrate.
     if (!state.updateRequired && updateBlockedReason()) return;
     applying = true;
+    try {
+      sessionStorage.setItem(TAKEOVER_RELOAD_KEY, String(Date.now()));
+    } catch {
+      /* private mode: the reload still happens */
+    }
     const waiting = registration?.waiting;
     if (waiting) waiting.postMessage({ type: "SKIP_WAITING" });
     // No new worker waiting (forced update, or a page that is simply old): reload to fetch the new page code.
@@ -262,6 +283,9 @@ export function createOfflineManager(cfg: {
 
   async function registerWorker() {
     if (!("serviceWorker" in navigator)) return;
+    // Controlled by an older worker when this page loaded: a takeover then means "reload into the new one".
+    // The very first install has nothing to replace.
+    const hadController = Boolean(navigator.serviceWorker.controller);
     try {
       registration = await navigator.serviceWorker.register(SW_URL, { scope: SW_SCOPE, updateViaCache: "none" });
     } catch {
@@ -284,7 +308,14 @@ export function createOfflineManager(cfg: {
     };
     watch(registration);
     const onControllerChange = () => {
-      if (applying) window.location.reload();
+      if (applying) {
+        window.location.reload();
+        return;
+      }
+      if (!hadController) return;
+      takenOver = true;
+      set({ updateReady: true });
+      evaluateUpdate();
     };
     navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
     cleanups.push(() => navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange));

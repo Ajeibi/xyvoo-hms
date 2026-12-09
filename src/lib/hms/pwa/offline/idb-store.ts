@@ -17,7 +17,7 @@ import type { OutboxStorage } from "@/lib/hms/pwa/offline/sync-engine";
  */
 
 export type SnapshotSummary = {
-  /** Shown by the data-free offline shell: a heading and a few plain lines. */
+  /** A short description of a saved snapshot: a heading and a few plain lines. */
   title: string;
   lines: string[];
 };
@@ -175,7 +175,7 @@ export async function openLocalStore(slug: string, userId: string, app: string) 
     meta,
     snapshots,
     close: () => db.close(),
-    /** Deletes the whole database, and the pointer the offline shell reads. */
+    /** Deletes the whole database, and this hotel's pointer to it. */
     async wipe() {
       db.close();
       await deleteDb(name);

@@ -2,7 +2,7 @@ import { newClientRef, type EnqueueInput } from "@/lib/hms/pwa/offline/outbox-co
 
 /*
  * Kitchen status moves that can wait on the device (plan section 7). Pure builders, used by the board through
- * useHmsMutate, tested in Node and copied (by hand) into public/hms-offline-shell.js. Only forward moves are queued.
+ * useHmsMutate, tested in Node. Only forward moves are queued.
  * Each carries an overlay on the "kitchen-items" list (offline plan OF-4), so it shows at once as "Not synced yet".
  * Never queued: sold out (it changes the POS menu) and anything about new tickets (they arrive from other devices).
  */

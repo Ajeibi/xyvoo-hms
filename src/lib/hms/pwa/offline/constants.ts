@@ -27,6 +27,5 @@ export const NO_SNAPSHOT_APPS: readonly string[] = ["accounts", "hr", "purchasin
 export const DEFAULT_MAX_ACTION_AGE_HOURS = 72;
 
 export const dbNameFor = (slug: string, userId: string) => `xyvoo-${slug}-${userId}`;
-/** Which user's store is current for a hotel on this device (read by the data-free offline shell). */
+/** Which user's store is current for a hotel on this device (used to retire another person's store). */
 export const activePointerKey = (slug: string) => `xyvoo-hms-active:${slug}`;
-export const shellPath = (slug: string, dept: string) => `/hms/${slug}/offline/${dept}`;

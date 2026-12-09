@@ -49,7 +49,7 @@ function TestNote() {
       });
       const lines = [`Note: ${body.slice(0, 60)}`, ...recent].slice(0, 5);
       setRecent(lines);
-      // Keep a saved copy too, so the offline shell has something to show.
+      // Keep a saved copy too (a test of the device's snapshot store).
       await manager.saveSnapshot("demo-notes", { lines }, { title: "Test notes made on this device", lines });
       setText("");
       setConflict(false);
