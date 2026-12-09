@@ -31,6 +31,8 @@ export type PostPaymentInput = {
   metadata?: Record<string, unknown>;
   /** Refuse a payment dated in a closed accounting month. */
   enforceOpenPeriod?: boolean;
+  /** Money taken offline: the shift that was open when it was taken (it may be closed now). */
+  shiftId?: string | null;
 };
 
 export type PostPaymentResult =
@@ -72,7 +74,7 @@ export async function postFolioPayment(auth: FolioAuth, input: PostPaymentInput,
   if (!terminal.ok) return { ok: false, error: terminal.error, status: 400 };
 
   // The shift this money belongs to. Cash is counted in the float; other methods only carry the shift id.
-  let session = await getActiveCashFloatSession(auth.service, auth.tenant.id);
+  let session: Record<string, unknown> | null = input.shiftId ? { id: input.shiftId } : await getActiveCashFloatSession(auth.service, auth.tenant.id);
   let cashFloatAutoOpened = false;
   if (!session && input.requireOpenShift) {
     return { ok: false, status: 409, code: "no_open_shift", error: "Open your shift before you record a payment." };

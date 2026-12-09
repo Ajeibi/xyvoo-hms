@@ -8,10 +8,12 @@ import { discountNeedsPin, discountRows, planDiscount, type DiscountRequest } fr
 import type { ExtraNightReservation } from "@/lib/hms/folio-extra-nights";
 import { isAdminLikeRole } from "@/lib/hms/department-access";
 import { normalizePricingSetup } from "@/lib/hms/room-pricing";
+import { offlineMetaSchema, runOfflineAction } from "@/lib/hms/offline-contract";
+import { AFTER_CHECKOUT_STATUSES, balanceAfterCheckoutMessage } from "@/lib/hms/offline-money";
 import { loadFolioPayload, loadReservation } from "../_lib";
 
-const BodySchema = z
-  .object({
+const BodySchema = offlineMetaSchema
+  .extend({
     slug: z.string().min(1),
     reservationId: z.string().uuid(),
     target: z.enum(["room", "bill"]).optional(),
@@ -56,49 +58,63 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, preview: true, lines: plan.lines, total: plan.total, needsPin });
     }
 
-    if (needsPin) {
-      const allowed = await verifyManagerPin(auth.service, auth.tenant.id, body.managerPin, auth.role);
-      if (!allowed) {
-        return NextResponse.json(
-          {
-            error: body.managerPin ? "That manager PIN isn't right." : "This discount needs a manager's PIN.",
-            requiresPin: true,
+    const out = await runOfflineAction({
+      service: auth.service,
+      tenantId: auth.tenant.id,
+      userId: auth.user.id,
+      kind: "folio-discount",
+      endpoint: "/api/hotel/folio/discounts",
+      meta: body,
+      handler: async (ctx) => {
+        if (needsPin) {
+          const allowed = await verifyManagerPin(auth.service, auth.tenant.id, body.managerPin, auth.role);
+          if (!allowed) {
+            return { refused: body.managerPin ? "That manager PIN isn't right." : "This discount needs a manager's PIN.", code: "requires_pin", status: 403 };
+          }
+        }
+
+        const rows = discountRows(plan, {
+          tenantId: auth.tenant.id,
+          reservationId: body.reservationId,
+          postedBy: auth.user.id,
+          currency: pricing.currency,
+          splitLeg: body.splitLeg ?? "guest",
+          windowSet: Boolean(body.splitLeg),
+          request,
+          source: body.source ?? "folio",
+        });
+        const { data: inserted, error } = await auth.service.schema("hotel").from("folio_transactions").insert(rows).select("id");
+        if (error || !inserted?.length) return { refused: "Could not apply the discount.", status: 500 };
+
+        await writeAuditLog({
+          tenantId: auth.tenant.id,
+          actorUserId: auth.user.id,
+          action: "folio_discount_applied",
+          entityType: "folio_transaction",
+          entityId: inserted[0]!.id as string,
+          after: {
+            ...request,
+            total: plan.total,
+            percentOfBill: plan.percentOfBill,
+            source: body.source ?? "folio",
+            managerPinUsed: needsPin,
+            ...(ctx.tookOffline && ctx.offlineAt ? { takenOfflineAt: ctx.offlineAt.toISOString() } : {}),
           },
-          { status: 403 },
-        );
-      }
-    }
-
-    const rows = discountRows(plan, {
-      tenantId: auth.tenant.id,
-      reservationId: body.reservationId,
-      postedBy: auth.user.id,
-      currency: pricing.currency,
-      splitLeg: body.splitLeg ?? "guest",
-      windowSet: Boolean(body.splitLeg),
-      request,
-      source: body.source ?? "folio",
-    });
-    const { data: inserted, error } = await auth.service.schema("hotel").from("folio_transactions").insert(rows).select("id");
-    if (error || !inserted?.length) return NextResponse.json({ error: "Could not apply the discount." }, { status: 500 });
-
-    await writeAuditLog({
-      tenantId: auth.tenant.id,
-      actorUserId: auth.user.id,
-      action: "folio_discount_applied",
-      entityType: "folio_transaction",
-      entityId: inserted[0]!.id as string,
-      after: {
-        ...request,
-        total: plan.total,
-        percentOfBill: plan.percentOfBill,
-        source: body.source ?? "folio",
-        managerPinUsed: needsPin,
+        });
+        const saved = { entityType: "folio_transaction", entityId: inserted[0]!.id as string, result: { total: plan.total } };
+        if (ctx.tookOffline && AFTER_CHECKOUT_STATUSES.includes(reservation.status as string)) {
+          return { needsAttention: balanceAfterCheckoutMessage(`A discount of ${plan.total.toFixed(2)}`, reservation.folio_number ?? null), ...saved };
+        }
+        return { ok: true, ...saved };
       },
     });
 
-    const payload = await loadFolioPayload(auth, body.reservationId);
-    return NextResponse.json({ ok: true, total: plan.total, folio: payload?.folio, stay: payload?.stay });
+    if (out.status === 200 && out.body.ok !== false) {
+      const payload = await loadFolioPayload(auth, body.reservationId);
+      return NextResponse.json({ ...out.body, folio: payload?.folio, stay: payload?.stay });
+    }
+    // The folio screen asks for the PIN when it sees requiresPin.
+    return NextResponse.json({ ...out.body, ...(out.body.code === "requires_pin" ? { requiresPin: true } : {}) }, { status: out.status });
   } catch (e) {
     if (e instanceof z.ZodError) {
       return NextResponse.json({ error: e.issues[0]?.message }, { status: 400 });

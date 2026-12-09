@@ -2,12 +2,12 @@ import { newClientRef, type EnqueueInput, type OutboxItem } from "@/lib/hms/pwa/
 
 /*
  * Reception offline (plan sections 7 and 8). Read-only saved copy plus request logging.
- * Pure and browser-free, so the same shapes are used by the desk panel, tested in Node and copied (by hand)
- * into public/hms-offline-shell.js.
+ * Pure and browser-free, so the same shapes are used by the desk panel and tested in Node.
  *
  * What the saved copy holds, and nothing more: guest name, room, dates, phone, balance owed as of the saved time.
  * It never holds ID numbers, email, date of birth, payment methods or folio lines.
- * Never queued: check-in, check-out, room assignment, folio charges, payments, refunds, reservation changes.
+ * Queued since OF-6: payments (cash or card machine) with a receipt number from this device's own series.
+ * Never queued: check-in, check-out, room assignment, refunds, reservation changes.
  */
 
 export const RC_APP = "reception";
@@ -130,6 +130,45 @@ export function roomNoteAction(roomId: string, roomCode: string, body: string, c
   };
 }
 
+export const RC_PAYMENT_KIND = "folio-payment";
+/** Money taken offline is accepted by the server for this long (the cash-up must see it). */
+export const RC_PAYMENT_MAX_AGE_HOURS = 72;
+
+/**
+ * A payment taken with no connection (OF-6). It goes to the same endpoint as the folio screen, under its own
+ * reference, so a resend is recorded once. The receipt number the device printed travels with it.
+ */
+export function paymentAction(
+  stay: Pick<ReceptionStay, "reservationId" | "guestName" | "roomCode">,
+  input: { amount: number; method: "cash" | "pos"; reference?: string; deviceReceiptNo: string | null; deviceId: string | null },
+  clientRef = newClientRef(),
+): ReceptionBuilt {
+  return {
+    maxAgeHours: RC_PAYMENT_MAX_AGE_HOURS,
+    clientRef,
+    kind: RC_PAYMENT_KIND,
+    recordKey: rcStayKey(stay.reservationId),
+    endpoint: "/api/hotel/folio/payments",
+    payload: {
+      reservationId: stay.reservationId,
+      amount: Math.round(input.amount * 100) / 100,
+      method: input.method,
+      reference: input.reference?.trim() || undefined,
+      deviceReceiptNo: input.deviceReceiptNo ?? undefined,
+      deviceId: input.deviceId ?? undefined,
+    },
+    label: `Payment ${input.amount.toFixed(2)} (${input.method === "cash" ? "cash" : "card machine"})${stay.roomCode ? `, room ${stay.roomCode}` : ""}, ${stay.guestName}${input.deviceReceiptNo ? `, receipt ${input.deviceReceiptNo}` : ""}`,
+  };
+}
+
+/** Payments taken on this device for a stay that have not reached the server yet. */
+export function pendingPaymentTotal(items: Pick<OutboxItem, "kind" | "state" | "recordKey" | "payload">[], reservationId: string): number {
+  const key = rcStayKey(reservationId);
+  return items
+    .filter((i) => i.kind === RC_PAYMENT_KIND && i.recordKey === key && i.state !== "synced")
+    .reduce((t, i) => t + (Number((i.payload as { amount?: unknown }).amount) || 0), 0);
+}
+
 /**
  * What stays online only, and why. Shown as disabled buttons with the reason, so the front desk is never
  * left guessing why something will not work. The reasons are the real ones: two desks offline could give
@@ -139,13 +178,12 @@ export const ONLINE_ONLY_ACTIONS: { id: string; label: string; reason: string }[
   { id: "check-in", label: "Check in", reason: "Needs a connection. Two desks offline could give the same room to two guests." },
   { id: "check-out", label: "Check out", reason: "Needs a connection. It closes the bill, and the balance on this device may be out of date." },
   { id: "assign-room", label: "Assign or move room", reason: "Needs a connection. The room may have been taken or blocked since this copy was saved." },
-  { id: "charges", label: "Folio charges", reason: "Needs a connection. The bill may have changed since this copy was saved." },
-  { id: "payments", label: "Payments and refunds", reason: "Needs a connection. Money is only recorded against the live bill." },
+  { id: "refunds", label: "Refunds", reason: "Needs a connection. Money only goes back against the live bill." },
   { id: "reservations", label: "Reservation changes", reason: "Needs a connection. Dates, rates and cancellations must be checked against live availability." },
 ];
 
 export const OFFLINE_LOCK_MESSAGE =
-  "No connection. Check-in, check-out, room assignment, folio charges, payments, refunds and reservation changes need a connection, so they are switched off. Use the Offline desk to look guests up and log requests.";
+  "No connection. Check-in, check-out, room assignment, refunds and reservation changes need a connection, so they are switched off. Use the Offline desk to look guests up, take payments, post charges and log requests.";
 
 /* ---------- Lookups on the saved copy ---------- */
 
@@ -185,7 +223,7 @@ export function savedTime(ms: number): string {
 
 /** Requests and notes made on this device that are not sent yet, newest last. */
 export function waitingReceptionItems(items: Pick<OutboxItem, "kind" | "state" | "label" | "recordKey" | "message" | "seq" | "clientRef">[]) {
-  const kinds: string[] = Object.values(RC_KINDS);
+  const kinds: string[] = [...Object.values(RC_KINDS), RC_PAYMENT_KIND];
   return items.filter((i) => kinds.includes(i.kind) && i.state !== "synced").sort((a, b) => a.seq - b.seq);
 }
 

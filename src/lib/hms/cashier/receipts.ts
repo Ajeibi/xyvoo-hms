@@ -94,10 +94,16 @@ export type IssueReceiptInput = {
   hotelName: string;
   footer: string;
   prefix: string;
+  /** A number a device printed offline (RC-D07-0045), already checked. Without it the register number is used. */
+  receiptNo?: string | null;
+  deviceId?: string | null;
+  deviceCode?: string | null;
+  /** When the money was really taken, for a receipt made offline. */
+  takenOfflineAt?: string | null;
 };
 
 /** Issues the receipt for a payment. Asking again for the same payment returns the receipt it already has. */
-export async function issueReceipt(auth: CashierAuth, input: IssueReceiptInput): Promise<{ ok: true; receipt: ReceiptRow } | { ok: false; error: string }> {
+export async function issueReceipt(auth: Pick<CashierAuth, "service" | "tenant" | "user" | "actor">, input: IssueReceiptInput): Promise<{ ok: true; receipt: ReceiptRow } | { ok: false; error: string }> {
   const existing = await auth.service.schema("hotel").from("cashier_receipts").select("*").eq("tenant_id", auth.tenant.id).eq("folio_transaction_id", input.folioTransactionId).maybeSingle();
   if (existing.data) return { ok: true, receipt: mapReceipt(existing.data as Record<string, unknown>) };
 
@@ -123,6 +129,10 @@ export async function issueReceipt(auth: CashierAuth, input: IssueReceiptInput):
       footer: input.footer,
       cashier_id: auth.user.id,
       cashier_name: auth.actor.name,
+      ...(input.receiptNo ? { receipt_no: input.receiptNo } : {}),
+      ...(input.deviceId ? { device_id: input.deviceId } : {}),
+      ...(input.deviceCode ? { device_code: input.deviceCode } : {}),
+      ...(input.takenOfflineAt ? { taken_offline_at: input.takenOfflineAt, issued_at: input.takenOfflineAt } : {}),
     },
   });
   if (error || !data) {

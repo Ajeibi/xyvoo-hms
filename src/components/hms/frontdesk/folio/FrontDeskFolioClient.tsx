@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import PhoneInput from "react-phone-number-input";
@@ -23,7 +23,7 @@ import {
 } from "@/components/hms/hms-ui";
 import { HmsFilterChips, HmsSectionIntro } from "@/components/hms/hms-ui-client";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { toastError, toastSuccess } from "@/lib/app-toast";
+import { toastError, toastInfo, toastSuccess } from "@/lib/app-toast";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ExtraNightsNotice, type ExtraNightsInfo } from "@/components/hms/frontdesk/folio/ExtraNightsNotice";
 import { InvoiceActions } from "@/components/hms/frontdesk/folio/InvoiceActions";
@@ -36,6 +36,25 @@ import { CashOnlySwitch } from "@/components/hms/frontdesk/folio/CashOnlySwitch"
 import { WINDOW_LABEL, type WindowSummary } from "@/lib/hms/folio-windows-shared";
 import type { FolioSplitLeg } from "@/lib/hms/folio";
 import type { CardTakings } from "@/lib/hms/folio-refunds";
+import { useOffline } from "@/components/hms/pwa/offline/offline-context";
+import { useHmsMutate } from "@/components/hms/pwa/offline/useHmsMutate";
+import { useReceiptSeries } from "@/components/hms/pwa/offline/useReceiptSeries";
+import { NotSentYet, SavedCopyBanner } from "@/components/hms/pwa/offline/SavedCopyBanner";
+import { printOfflineReceipt } from "@/components/hms/frontdesk/offline-receipt";
+import { describeMutate, type MutateResult, type MutateSpec } from "@/lib/hms/pwa/offline/mutate";
+import {
+  FOLIO_ACTIVE_SNAPSHOT,
+  FOLIO_CHARGE_KIND,
+  FOLIO_DISCOUNT_KIND,
+  FOLIO_MONEY_MAX_AGE_HOURS,
+  FOLIO_PAYMENT_KIND,
+  FOLIO_SNAPSHOT_TTL_MS,
+  FOLIO_VOID_KIND,
+  balanceWithPending,
+  folioRecordKey,
+  folioSnapshotKey,
+  pendingFolioLines,
+} from "@/lib/hms/pwa/offline/folio-actions";
 
 type FolioPayload = {
   reservation: {
@@ -108,7 +127,17 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
   const [loading, setLoading] = useState(false);
   const [activeList, setActiveList] = useState<SearchHit[]>([]);
   const [activeListLoading, setActiveListLoading] = useState(true);
-
+  // Offline (OF-6): the bill and the list are kept on the device each time they load online, and money taken
+  // with no connection waits in the outbox, shown on the bill as "Not synced yet".
+  const { manager, state: offlineState } = useOffline();
+  const mutate = useHmsMutate(slug);
+  const series = useReceiptSeries(slug, offlineState.ready && offlineState.online);
+  const [savedAt, setSavedAt] = useState<number | null>(null);
+  const pending = useMemo(
+    () => (reservationId ? pendingFolioLines(offlineState.items, reservationId) : []),
+    [offlineState.items, reservationId],
+  );
+  const pendingVoids = useMemo(() => new Set(pending.map((p) => p.voidLineId).filter((x): x is string => !!x)), [pending]);
   const loadFolio = useCallback(
     async (id: string) => {
       if (!id) return;
@@ -116,17 +145,37 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
       try {
         const res = await fetch(
           `/api/hotel/folio?slug=${encodeURIComponent(slug)}&reservationId=${encodeURIComponent(id)}`,
-        );
-        if (res.ok) {
+        ).catch(() => null);
+        if (res?.ok) {
           const data = (await res.json()) as FolioPayload;
           setPayload(data);
           setReservationId(id);
+          setSavedAt(null);
+          void manager
+            ?.saveSnapshot(
+              folioSnapshotKey(id),
+              data,
+              {
+                title: `Bill ${data.reservation.folioNumber}`,
+                lines: [`Booking ${data.reservation.confirmationCode}`, `Still to pay: ${data.folio.balance.toFixed(2)}`],
+              },
+              FOLIO_SNAPSHOT_TTL_MS,
+            )
+            .catch(() => undefined);
+        } else if (!res || res.status >= 500 || res.status === 401 || res.status === 408) {
+          // No connection: show the copy saved the last time this bill was opened, if there is one.
+          const snap = await manager?.getSnapshot(folioSnapshotKey(id)).catch(() => null);
+          if (snap?.data) {
+            setPayload(snap.data as FolioPayload);
+            setReservationId(id);
+            setSavedAt(snap.fetchedAt);
+          }
         }
       } finally {
         setLoading(false);
       }
     },
-    [slug],
+    [slug, manager],
   );
 
   const loadCashFloat = useCallback(async () => {
@@ -141,15 +190,69 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
   const loadActiveList = useCallback(async () => {
     setActiveListLoading(true);
     try {
-      const res = await fetch(`/api/hotel/folio/active?slug=${encodeURIComponent(slug)}`);
-      if (res.ok) {
+      const res = await fetch(`/api/hotel/folio/active?slug=${encodeURIComponent(slug)}`).catch(() => null);
+      if (res?.ok) {
         const data = (await res.json()) as { results: SearchHit[] };
         setActiveList(data.results);
+        void manager
+          ?.saveSnapshot(FOLIO_ACTIVE_SNAPSHOT, data.results, { title: "Guest bills", lines: [`${data.results.length} bills open`] }, FOLIO_SNAPSHOT_TTL_MS)
+          .catch(() => undefined);
+      } else {
+        const snap = await manager?.getSnapshot(FOLIO_ACTIVE_SNAPSHOT).catch(() => null);
+        if (Array.isArray(snap?.data)) setActiveList(snap.data as SearchHit[]);
       }
     } finally {
       setActiveListLoading(false);
     }
-  }, [slug]);
+  }, [slug, manager]);
+
+  /** The guest and room for the open bill, from the lists on screen (the bill itself does not carry them). */
+  const stayInfo = () => {
+    const hit = [...hits, ...activeList].find((h) => h.reservationId === reservationId);
+    return {
+      reservationId,
+      guestName: hit?.guestName ?? "Guest",
+      roomCode: hit?.roomCode ?? null,
+      confirmationCode: payload?.reservation.confirmationCode ?? "",
+    };
+  };
+
+  /**
+   * Sends one money change through the shared write path. Saved: the bill reloads. Kept on the device: it shows
+   * at once as a "Not synced yet" line. Refused: the reason is shown and the form keeps what was typed.
+   */
+  // A change made on this device has left the "not synced yet" list (sent, or dropped): load the bill again so
+  // the balance comes from the server rather than the copy taken before it synced.
+  const pendingRefs = pending.map((p) => p.clientRef).join(",");
+  const lastPendingRefs = useRef(pendingRefs);
+  useEffect(() => {
+    const before = lastPendingRefs.current ? lastPendingRefs.current.split(",") : [];
+    lastPendingRefs.current = pendingRefs;
+    const now = new Set(pendingRefs ? pendingRefs.split(",") : []);
+    if (reservationId && before.some((ref) => !now.has(ref))) {
+      void loadFolio(reservationId);
+      void loadActiveList();
+    }
+  }, [pendingRefs, reservationId, loadFolio, loadActiveList]);
+
+  const runMoney = async (form: HTMLFormElement, spec: MutateSpec, done: string, failTitle: string): Promise<MutateResult | null> => {
+    const r = await mutate(spec);
+    const d = describeMutate(r, done);
+    if (!d.ok) {
+      toastError(failTitle, d.error);
+      return null;
+    }
+    if (d.error) toastInfo(done, d.error);
+    else if (r.kind === "queued") toastInfo("Not synced yet", d.notice);
+    else toastSuccess(d.notice);
+    form.reset();
+    if (r.kind === "saved") {
+      void loadFolio(reservationId);
+      void loadActiveList();
+      router.refresh();
+    }
+    return r;
+  };
 
   useEffect(() => {
     if (initialId) {
@@ -184,88 +287,105 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
   const postCharge = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!reservationId) return;
-    const fd = new FormData(e.currentTarget);
-    const res = await fetch("/api/hotel/folio/charges", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        slug,
-        reservationId,
-        amount: Number(fd.get("amount")),
-        description: fd.get("description"),
-        department: fd.get("department") || undefined,
-        splitLeg: fd.get("splitLeg") || undefined,
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      toastError("Could not post charge", data.error ?? "Try again.");
-      return;
-    }
-    toastSuccess("Charge posted");
-    e.currentTarget.reset();
-    void loadFolio(reservationId);
-    void loadActiveList();
-    router.refresh();
+    const form = e.currentTarget;
+    const fd = new FormData(form);
+    const amount = Math.round(Number(fd.get("amount")) * 100) / 100;
+    const description = String(fd.get("description") ?? "").trim();
+    await runMoney(
+      form,
+      {
+        endpoint: "/api/hotel/folio/charges",
+        kind: FOLIO_CHARGE_KIND,
+        recordKey: folioRecordKey(reservationId),
+        maxAgeHours: FOLIO_MONEY_MAX_AGE_HOURS,
+        label: `Charge ${amount.toFixed(2)}: ${description}, booking ${payload?.reservation.confirmationCode ?? ""}`,
+        payload: {
+          reservationId,
+          amount,
+          description,
+          department: fd.get("department") || undefined,
+          splitLeg: fd.get("splitLeg") || undefined,
+        },
+      },
+      "Charge posted.",
+      "Could not post charge",
+    );
   };
 
   const postPayment = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!reservationId) return;
-    const fd = new FormData(e.currentTarget);
-    const res = await fetch("/api/hotel/folio/payments", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        slug,
-        reservationId,
-        amount: Number(fd.get("amount")),
-        method: fd.get("method"),
-        posTerminalId: fd.get("method") === "pos" ? fd.get("posTerminalId") || null : null,
-        reference: fd.get("reference") || undefined,
-        splitLeg: fd.get("splitLeg") || undefined,
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      toastError("Could not post payment", data.error ?? "Try again.");
+    const form = e.currentTarget;
+    const fd = new FormData(form);
+    const amount = Math.round(Number(fd.get("amount")) * 100) / 100;
+    const method = String(fd.get("method") ?? "cash");
+    const reference = String(fd.get("reference") ?? "").trim();
+    const online = offlineState.online;
+    if (!online && method === "direct_bill") {
+      toastError("Could not post payment", "Direct bill needs a connection. Take cash or card now, or try again when you are back online.");
       return;
     }
-    toastSuccess("Payment posted");
-    e.currentTarget.reset();
-    void loadFolio(reservationId);
-    void loadActiveList();
-    router.refresh();
+    // Offline, the receipt number comes from this device's own series (RC-D07-0045), so two devices never
+    // print the same number. Online, the server numbers the receipt as usual.
+    const deviceReceiptNo = online ? null : series.take();
+    const r = await runMoney(
+      form,
+      {
+        endpoint: "/api/hotel/folio/payments",
+        kind: FOLIO_PAYMENT_KIND,
+        recordKey: folioRecordKey(reservationId),
+        maxAgeHours: FOLIO_MONEY_MAX_AGE_HOURS,
+        label: `Payment ${amount.toFixed(2)} (${method === "pos" ? "card machine" : method === "cash" ? "cash" : "direct bill"}), booking ${payload?.reservation.confirmationCode ?? ""}${deviceReceiptNo ? `, receipt ${deviceReceiptNo}` : ""}`,
+        payload: {
+          reservationId,
+          amount,
+          method,
+          posTerminalId: method === "pos" ? fd.get("posTerminalId") || null : null,
+          reference: reference || undefined,
+          splitLeg: fd.get("splitLeg") || undefined,
+          ...(deviceReceiptNo ? { deviceReceiptNo } : {}),
+        },
+      },
+      deviceReceiptNo ? `Payment recorded, receipt ${deviceReceiptNo}.` : "Payment posted.",
+      "Could not post payment",
+    );
+    if (r?.kind === "queued" && deviceReceiptNo) {
+      printOfflineReceipt(stayInfo(), currency, { receiptNo: deviceReceiptNo, amount, method, reference, at: new Date().toISOString() });
+    } else if (r?.kind === "queued" && !online) {
+      toastInfo("No receipt number on this device", "Print a receipt from the cashier screen once the payment has synced.");
+    }
   };
 
   const applyDiscount = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!reservationId) return;
-    const fd = new FormData(e.currentTarget);
-    const res = await fetch("/api/hotel/folio/discounts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        slug,
-        reservationId,
-        amount: Number(fd.get("amount")),
-        description: fd.get("description"),
-        splitLeg: fd.get("splitLeg") || undefined,
-        managerPin: fd.get("managerPin") || undefined,
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      toastError("Could not apply discount", data.error ?? "Try again.");
-      return;
-    }
-    toastSuccess("Discount applied");
-    e.currentTarget.reset();
-    void loadFolio(reservationId);
-    void loadActiveList();
-    router.refresh();
+    const form = e.currentTarget;
+    const fd = new FormData(form);
+    const amount = Math.round(Number(fd.get("amount")) * 100) / 100;
+    const description = String(fd.get("description") ?? "").trim();
+    const managerPin = String(fd.get("managerPin") ?? "").trim();
+    await runMoney(
+      form,
+      {
+        endpoint: "/api/hotel/folio/discounts",
+        kind: FOLIO_DISCOUNT_KIND,
+        recordKey: folioRecordKey(reservationId),
+        maxAgeHours: FOLIO_MONEY_MAX_AGE_HOURS,
+        // A manager PIN is never kept on the device: with one, the discount must go through now.
+        offline: managerPin ? "never" : "queue",
+        label: `Discount ${amount.toFixed(2)}: ${description}, booking ${payload?.reservation.confirmationCode ?? ""}`,
+        payload: {
+          reservationId,
+          amount,
+          description,
+          splitLeg: fd.get("splitLeg") || undefined,
+          ...(managerPin ? { managerPin } : {}),
+        },
+      },
+      "Discount applied.",
+      "Could not apply discount",
+    );
   };
-
   const postFxPayment = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!reservationId) return;
@@ -350,6 +470,30 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
     void loadFolio(reservationId);
     router.refresh();
   };
+
+  const voidLine = async (line: FolioLineRow, reason: string, managerPin: string): Promise<boolean> => {
+    const r = await mutate({
+      endpoint: "/api/hotel/folio/lines/void",
+      kind: FOLIO_VOID_KIND,
+      recordKey: folioRecordKey(reservationId),
+      maxAgeHours: FOLIO_MONEY_MAX_AGE_HOURS,
+      // A manager PIN is never kept on the device: with one, the void must go through now.
+      offline: managerPin ? "never" : "queue",
+      label: `Void ${line.description ?? "charge"} (${Number(line.amount).toFixed(2)}), booking ${payload?.reservation.confirmationCode ?? ""}`,
+      payload: { lineId: line.id, reservationId, reason, ...(managerPin ? { managerPin } : {}) },
+    });
+    const d = describeMutate(r, "Charge voided.");
+    if (!d.ok) {
+      toastError("Could not void line", d.error);
+      return false;
+    }
+    if (d.error) toastInfo("Charge voided.", d.error);
+    else if (r.kind === "queued") toastInfo("Not synced yet", d.notice);
+    else toastSuccess(d.notice);
+    return true;
+  };
+
+  const shownBalance = balanceWithPending(payload?.folio.balance ?? 0, pending);
 
   const lines =
     payload?.folio.lines.filter((l) => {
@@ -459,6 +603,30 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
 
           {payload ? (
             <div className="space-y-6">
+              {savedAt ? <SavedCopyBanner fetchedAt={savedAt} /> : null}
+              {pending.length ? (
+                <div role="status" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+                  <p className="font-semibold">Made on this device, not synced yet</p>
+                  <p className="mt-1">These are sent when the connection is back. The amount still to pay below includes them.</p>
+                  <ul className="mt-3 space-y-1.5">
+                    {pending.map((p) => (
+                      <li key={p.clientRef} className="flex flex-wrap items-center justify-between gap-2">
+                        <span>
+                          {p.label}
+                          <NotSentYet />
+                          {p.message ? <span className="block text-xs text-amber-900">{p.message}</span> : null}
+                        </span>
+                        {p.effect ? (
+                          <span className="font-semibold tabular-nums">
+                            {p.effect > 0 ? "+" : "−"}
+                            {formatPricingAmount(Math.abs(p.effect), currency)}
+                          </span>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
               <ExtraNightsNotice
                 slug={slug}
                 reservationId={payload.reservation.id}
@@ -486,7 +654,7 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
                 <HmsStatTile label="Paid and credited" value={formatPricingAmount(payload.folio.credits, currency)} icon={Banknote} meaning="money" hint="Taken off the bill so far" />
                 <HmsStatTile
                   label="Still to pay"
-                  value={formatPricingAmount(payload.folio.balance, currency)}
+                  value={formatPricingAmount(shownBalance, currency)}
                   icon={Wallet}
                   meaning="money"
                   hint={
@@ -542,6 +710,8 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
                   currency={currency}
                   slug={slug}
                   onVoid={() => void loadFolio(reservationId)}
+                  voidLine={voidLine}
+                  pendingVoids={pendingVoids}
                   onTransfer={(lineId) => void transferCharge(lineId)}
                   onReassignSplitLeg={(lineIds, leg) => void reassignSplitLeg(lineIds, leg)}
                   windows={payload.billing?.windows ?? []}
@@ -622,7 +792,19 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
                   </HmsCard>
                 </div>
                 <div className="space-y-6">
-                  <HmsCard id="folio-payment" icon={Banknote} meaning="money" title="Take a payment">
+                  <HmsCard
+                    id="folio-payment"
+                    icon={Banknote}
+                    meaning="money"
+                    title="Take a payment"
+                    description={
+                      offlineState.online
+                        ? undefined
+                        : series.left > 0
+                          ? `No connection. Cash or card machine is kept on this device and synced later. Receipt numbers left on this device: ${series.left}.`
+                          : "No connection, and this device has no receipt numbers saved. The payment is kept and synced later; print the receipt once it has synced."
+                    }
+                  >
                     <form onSubmit={postPayment} className="space-y-4">
                       <F id="payment-amount" label={`Amount (${currency})`}>
                         <input id="payment-amount" name="amount" type="number" step="0.01" min="0.01" required className={hmsInput} />
@@ -982,6 +1164,8 @@ function FolioLineTable({
   currency,
   slug,
   onVoid,
+  voidLine,
+  pendingVoids,
   onTransfer,
   onReassignSplitLeg,
   windows,
@@ -990,6 +1174,10 @@ function FolioLineTable({
   currency: string;
   slug: string;
   onVoid: () => void;
+  /** Sends the void through the shared write path; true when it was taken or kept on the device. */
+  voidLine: (line: FolioLineRow, reason: string, managerPin: string) => Promise<boolean>;
+  /** Lines with a void made on this device that has not synced yet. */
+  pendingVoids: Set<string>;
   onTransfer: (lineId: string) => void;
   onReassignSplitLeg: (lineIds: string[], splitLeg: FolioSplitLeg) => void;
   windows: WindowSummary[];
@@ -1023,17 +1211,8 @@ function FolioLineTable({
     if (!voidTarget || !voidReason.trim()) return;
     setVoiding(true);
     try {
-      const res = await fetch("/api/hotel/folio/lines/void", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug, lineId: voidTarget.id, reason: voidReason.trim(), managerPin: voidPin.trim() || undefined }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        toastError("Could not void line", data.error ?? "Try again.");
-        return;
-      }
-      toastSuccess("Charge voided");
+      const ok = await voidLine(voidTarget, voidReason.trim(), voidPin.trim());
+      if (!ok) return;
       closeVoidDialog();
       onVoid();
     } finally {
@@ -1094,9 +1273,9 @@ function FolioLineTable({
               </div>
               <div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-slate-700">
                 <span>Paid by {l.split_leg === "company" ? "Company" : "Guest"}</span>
-                {l.voided_at ? <HmsPill tone="red">Voided</HmsPill> : null}
+                {l.voided_at ? <HmsPill tone="red">Voided</HmsPill> : pendingVoids.has(l.id) ? <><HmsPill tone="red">Void waiting</HmsPill><NotSentYet /></> : null}
               </div>
-              {!l.voided_at && l.kind === "charge" ? (
+              {!l.voided_at && !pendingVoids.has(l.id) && l.kind === "charge" ? (
                 <div className="mt-3 grid grid-cols-2 gap-2 *:w-full">
                   <button type="button" className={`${hmsButton.small} ${focusRing}`} onClick={() => onTransfer(l.id)}>
                     Transfer<span className="sr-only"> {l.description ?? "charge"}</span>
@@ -1150,6 +1329,11 @@ function FolioLineTable({
                       <span className="ml-2">
                         <HmsPill tone="red">Voided</HmsPill>
                       </span>
+                    ) : pendingVoids.has(l.id) ? (
+                      <span className="ml-2">
+                        <HmsPill tone="red">Void waiting</HmsPill>
+                        <NotSentYet />
+                      </span>
                     ) : null}
                   </td>
                   <td className="py-2.5 pr-4 text-slate-700">{l.split_leg === "company" ? "Company" : "Guest"}</td>
@@ -1157,7 +1341,7 @@ function FolioLineTable({
                     {formatPricingAmount(l.amount, currency)}
                   </td>
                   <td className="py-2.5 pr-3 text-right">
-                    {!l.voided_at && l.kind === "charge" ? (
+                    {!l.voided_at && !pendingVoids.has(l.id) && l.kind === "charge" ? (
                       <div className="flex justify-end gap-1">
                         <button type="button" className={`${hmsButton.quiet} ${focusRing}`} onClick={() => onTransfer(l.id)}>
                           Transfer<span className="sr-only"> {l.description ?? "charge"}</span>
