@@ -15,6 +15,8 @@ import {
   savePriceRule,
   saveRestriction,
 } from "@/lib/hms/rates/admin";
+import { offlineMetaSchema, runOfflineAction } from "@/lib/hms/offline-contract";
+import { changedSince, changedSinceRefusal, pickFields } from "@/lib/hms/offline-clash";
 
 /**
  * GET /api/hotel/rates?slug= — the hotel's rate book: plans, price rules, restrictions.
@@ -52,7 +54,8 @@ export async function GET(req: Request) {
 }
 
 const Body = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("plan"), slug: z.string().min(1), plan: PlanInput }),
+  // A plan change may wait on a device (OF-9); the other changes need a connection.
+  offlineMetaSchema.extend({ action: z.literal("plan"), slug: z.string().min(1), plan: PlanInput }),
   z.object({ action: z.literal("delete_plan"), slug: z.string().min(1), id: z.string().uuid() }),
   z.object({ action: z.literal("default_plan"), slug: z.string().min(1), id: z.string().uuid() }),
   z.object({ action: z.literal("price"), slug: z.string().min(1), price: PriceInput }),
@@ -72,11 +75,31 @@ export async function POST(req: Request) {
     const book = await loadRateBook(auth.service, auth.tenant);
     const withTypes = { ...ctx, roomTypeIds: book.roomTypes.map((t) => t.id) };
 
+    if (body.action === "plan") {
+      // Changed by someone else since the device saw the plan: both versions go to Needs attention to pick one.
+      const out = await runOfflineAction({
+        service: auth.service,
+        tenantId: auth.tenant.id,
+        userId: auth.user.id,
+        kind: "settings-rate-plan",
+        endpoint: "/api/hotel/rates",
+        meta: body,
+        handler: async (c) => {
+          const now = body.plan.id ? book.plans.find((p) => p.id === body.plan.id) : undefined;
+          if (now && changedSince(c.baseVersion, now.updatedAt)) {
+            const current = pickFields(now as unknown as Record<string, unknown>, Object.keys(body.plan));
+            return changedSinceRefusal(`The rate plan "${now.name}"`, current, { type: "rate_plan", ref: now.id });
+          }
+          const r = await savePlan(auth.service, withTypes, body.plan);
+          if (!r.ok) return { refused: r.error ?? "Not saved.", status: 400 };
+          return { ok: true, entityType: "rate_plan", entityId: body.plan.id ?? c.entityId, result: await payload(auth) };
+        },
+      });
+      return NextResponse.json(out.body, { status: out.status });
+    }
+
     let result: { ok: boolean; error?: string };
     switch (body.action) {
-      case "plan":
-        result = await savePlan(auth.service, withTypes, body.plan);
-        break;
       case "delete_plan":
         result = await deletePlan(auth.service, ctx, body.id);
         break;

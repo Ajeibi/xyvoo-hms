@@ -5,7 +5,7 @@ import { recordAudit } from "@/lib/hms/audit";
 import { attributionOf, replaceActor, setOfflineApproval } from "@/lib/hms/attribution";
 import { actingAsSchema, checkActingAs, checkOfflineApproval, offlinePinSchema } from "@/lib/hms/offline-pins";
 import { getSessionUser } from "@/lib/supabase/auth-server";
-import { closeAttention, openTooOldItem, recordAttention } from "@/lib/hms/attention";
+import { closeAttention, openApprovalItem, recordAttention } from "@/lib/hms/attention";
 import { isAttentionManager, pathFitsEndpoint, type AttentionReason } from "@/lib/hms/attention-rules";
 import { CLOCK_TOLERANCE_MS, DEFAULT_MAX_ACTION_AGE_HOURS } from "@/lib/hms/pwa/offline/constants";
 
@@ -83,8 +83,12 @@ export type OfflineOutcome =
   | ({ needsAttention: string } & Saved)
   /** The record had already been made by an earlier send (primary key hit). */
   | { duplicate: true; result?: Record<string, unknown> }
-  /** Not saved, with a plain reason. 422 unless given; 409 for "someone changed it first". */
-  | { refused: string; code?: string; status?: number };
+  /**
+   * Not saved, with a plain reason. 422 unless given; 409 for "someone changed it first".
+   * `current`: the record as it is now, shown next to the offline change in Needs attention (OF-9).
+   * `pick`: the department's head may choose the offline change over the current one there.
+   */
+  | { refused: string; code?: string; status?: number; current?: Record<string, unknown>; pick?: boolean; record?: { type?: string | null; ref?: string | null } };
 
 export type OfflineResponse = { status: number; body: Record<string, unknown> };
 
@@ -193,6 +197,8 @@ export async function runOfflineAction(args: {
   /** Older than this (hours) is refused. Default 72 (plan decision 7). */
   maxAgeHours?: number;
   now?: Date;
+  /** How the route is called, so Needs attention sends a held change back the same way. Default POST. */
+  method?: "POST" | "PATCH" | "PUT" | "DELETE";
   handler: (ctx: OfflineContext) => Promise<OfflineOutcome>;
 }): Promise<OfflineResponse> {
   const now = args.now ?? new Date();
@@ -237,7 +243,13 @@ export async function runOfflineAction(args: {
 
   // "Needs attention" (plan section 7): who made it, and a way to file what the server flagged or refused.
   const actor = attributionOf(args.service)?.actor ?? null;
-  const fileAttention = async (reason: AttentionReason, message: string, record?: { type?: string | null; ref?: string | null }, status?: number) => {
+  const fileAttention = async (
+    reason: AttentionReason,
+    message: string,
+    record?: { type?: string | null; ref?: string | null },
+    status?: number,
+    extra?: { current?: Record<string, unknown>; pick?: boolean },
+  ) => {
     const { approvalId: _a, ...payload } = args.meta as OfflineMeta & Record<string, unknown>;
     const sentTo = args.meta.sentTo && args.endpoint && pathFitsEndpoint(args.endpoint, args.meta.sentTo) ? args.meta.sentTo : null;
     await recordAttention(args.service, {
@@ -250,7 +262,16 @@ export async function runOfflineAction(args: {
       recordRef: record?.ref ?? null,
       clientRef: clientRef ?? null,
       endpoint: sentTo,
-      detail: { payload, offlineAt: offlineAt?.toISOString() ?? null, serverAt: now.toISOString(), clockSkewMs: args.meta.clockSkewMs ?? 0, ...(status ? { status } : {}) },
+      detail: {
+        payload,
+        offlineAt: offlineAt?.toISOString() ?? null,
+        serverAt: now.toISOString(),
+        clockSkewMs: args.meta.clockSkewMs ?? 0,
+        ...(status ? { status } : {}),
+        ...(args.method && args.method !== "POST" ? { method: args.method } : {}),
+        ...(extra?.current ? { current: extra.current } : {}),
+        ...(extra?.pick ? { pick: true } : {}),
+      },
       createdBy: actor?.userId ?? args.userId ?? null,
       createdByName: actor?.name ?? null,
       deviceId,
@@ -259,10 +280,16 @@ export async function runOfflineAction(args: {
   };
 
   // A manager approving an action held for its age sends it again with the item's id: the age limit is lifted once.
+  // OF-9: a settings clash held with both versions comes back the same way when the department's head (or a
+  // manager) picks the offline change; then it is saved over the current one, without the "changed since" check.
   const approval =
-    clientRef && args.meta.approvalId && actor && isAttentionManager({ role: actor.role, departmentRole: actor.department })
-      ? await openTooOldItem(args.service, args.tenantId, args.meta.approvalId, clientRef)
+    clientRef && args.meta.approvalId && actor
+      ? await openApprovalItem(args.service, args.tenantId, args.meta.approvalId, clientRef, {
+          manager: isAttentionManager({ role: actor.role, departmentRole: actor.department }),
+          hodOf: actor.staffLevel === "hod" ? actor.department : null,
+        })
       : null;
+  const picked = Boolean(approval && approval.reason === "conflict");
 
   if (!approval && offlineAt && now.getTime() - offlineAt.getTime() > maxAgeHours * 3_600_000) {
     if (clientRef) await fileAttention("too_old", tooOldMessage(maxAgeHours));
@@ -274,7 +301,7 @@ export async function runOfflineAction(args: {
     entityId: clientRef ? entityIdFor(args.tenantId, clientRef) : randomUUID(),
     offlineAt,
     tookOffline: Boolean(offlineAt && now.getTime() - offlineAt.getTime() > 60_000),
-    baseVersion: args.meta.baseVersion ?? null,
+    baseVersion: picked ? null : (args.meta.baseVersion ?? null),
     deviceId,
     clockOff: Math.abs(skew) > CLOCK_TOLERANCE_MS,
   };
@@ -316,8 +343,8 @@ export async function runOfflineAction(args: {
 
   if ("refused" in outcome) {
     // Someone changed the record while this waited on a device: the person needs to see it wasn't saved.
-    if (clientRef && ctx.tookOffline && (outcome.status === 409 || outcome.code === "conflict")) {
-      await fileAttention("conflict", outcome.refused, undefined, outcome.status ?? 409);
+    if (clientRef && ctx.tookOffline && !approval && (outcome.status === 409 || outcome.code === "conflict")) {
+      await fileAttention("conflict", outcome.refused, outcome.record, outcome.status ?? 409, { current: outcome.current, pick: outcome.pick });
     }
     return refuse(outcome.refused, outcome.code, outcome.status ?? 422);
   }
@@ -359,7 +386,7 @@ export async function runOfflineAction(args: {
   if (approval && actor) {
     await closeAttention(args.service, args.tenantId, approval, {
       status: "approved",
-      resolution: "Approved by a manager and sent again.",
+      resolution: picked ? "The offline change was chosen over the current one and saved." : "Approved by a manager and sent again.",
       by: { userId: actor.userId, name: actor.name },
     });
   }

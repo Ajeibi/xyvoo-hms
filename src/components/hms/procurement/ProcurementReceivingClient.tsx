@@ -10,6 +10,13 @@ import { toastError, toastSuccess } from "@/lib/app-toast";
 import type { InventoryLocationRow } from "@/lib/hms/inventory-types";
 import type { DiscrepancyType, PurchaseOrderWithLines } from "@/lib/hms/procurement-types";
 import type { ProcurementReceipt } from "@/lib/hms/procurement-receiving";
+import { NotSentYet } from "@/components/hms/pwa/offline/SavedCopyBanner";
+import { useHmsMutate } from "@/components/hms/pwa/offline/useHmsMutate";
+import { useWithPending } from "@/components/hms/pwa/offline/useWithPending";
+
+/** Orders with goods received on this device and not sent yet (OF-9). */
+const PROC_AWAITING = "proc-awaiting";
+const orderKey = (o: PurchaseOrderWithLines) => o.id;
 
 const DISCREPANCY_OPTIONS: { value: DiscrepancyType; label: string }[] = [
   { value: "none", label: "No discrepancy" },
@@ -39,6 +46,7 @@ export function ProcurementReceivingClient({
   preselectedOrder: PurchaseOrderWithLines | null;
 }) {
   const [receiveTarget, setReceiveTarget] = useState<PurchaseOrderWithLines | null>(preselectedOrder);
+  const { rows: shownOrders, isPending } = useWithPending(awaitingOrders, { collection: PROC_AWAITING, key: orderKey });
 
   return (
     <div className="space-y-6">
@@ -50,17 +58,18 @@ export function ProcurementReceivingClient({
         meaning="stock"
         flush
       >
-        {awaitingOrders.length === 0 ? (
+        {shownOrders.length === 0 ? (
           <HmsEmptyState bare art="truck" meaning="stock" title="No deliveries expected" description="No purchase orders are currently ordered and awaiting receipt." />
         ) : (
           <ul className="divide-y divide-slate-100">
-            {awaitingOrders.map((o) => {
+            {shownOrders.map((o) => {
               const overdue = o.expected_delivery_date ? new Date(o.expected_delivery_date) < new Date() : false;
               return (
                 <li key={o.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm sm:px-6">
                   <div className="min-w-0">
                     <p className="truncate font-medium text-slate-900">
                       {o.po_number} · {o.vendor_name}
+                      {isPending(o.id) ? <NotSentYet /> : null}
                     </p>
                     <p className="flex flex-wrap items-center gap-2 text-sm text-slate-600">
                       {o.outlet_name ? <HmsPill tone="blue">Deliver to {o.outlet_name}</HmsPill> : null}
@@ -158,6 +167,7 @@ function ReceiveDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const router = useRouter();
+  const run = useHmsMutate(slug);
   const open = Boolean(order);
 
   const initialLines = useMemo<DraftLine[]>(() => {
@@ -246,17 +256,26 @@ function ReceiveDialog({
         return;
       }
 
-      const res = await fetch("/api/hotel/procurement/receiving", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug, poId: order.id, locationId: toOutlet ? "" : locationId, notes: notes.trim() || undefined, lines: payloadLines }),
+      // Offline (OF-9) it waits on this device; if the order is received by someone else first it goes to Needs attention.
+      const r = await run({
+        endpoint: "/api/hotel/procurement/receiving",
+        payload: { poId: order.id, locationId: toOutlet ? "" : locationId, notes: notes.trim() || undefined, lines: payloadLines },
+        kind: "procurement-receive",
+        label: `Goods received: ${order.po_number}`,
+        recordKey: `po:${order.id}`,
+        overlay: [{ collection: PROC_AWAITING, key: order.id, op: "patch", patch: { receivedOffline: true } }],
+        offline: "queue",
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        toastError("Could not record receiving note", data.error ?? "Try again.");
+      if (r.kind === "refused") {
+        toastError("Could not record receiving note", r.code === "conflict" ? `Someone else got there first. ${r.message}` : r.message);
         return;
       }
-      toastSuccess(`Goods receipt ${data.receipt?.receiptNumber ?? ""} recorded`, data.billNote ?? undefined);
+      if (r.kind === "queued") {
+        toastSuccess("Goods receipt kept on this device", "It will be sent when the connection is back.");
+      } else {
+        const data = r.data as { receipt?: { receiptNumber?: string }; billNote?: string | null };
+        toastSuccess(`Goods receipt ${data.receipt?.receiptNumber ?? ""} recorded`, data.billNote ?? r.message ?? undefined);
+      }
       onOpenChange(false);
       router.refresh();
     } finally {

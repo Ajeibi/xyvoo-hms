@@ -55,6 +55,7 @@ export function mapSettings(row: any | null): HrSettings {
     statutoryAccountCode: row.statutory_account_code ?? "2100",
     netPayAccountCode: row.net_pay_account_code ?? "2100",
     bankAccountCode: row.bank_account_code ?? "1010",
+    updatedAt: row.updated_at ?? null,
   };
 }
 
@@ -63,7 +64,7 @@ export async function getHrSettings(service: SupabaseClient, tenantId: string): 
   return mapSettings(data);
 }
 
-export type HrSettingsPatch = Partial<Omit<HrSettings, "hasKioskLink">>;
+export type HrSettingsPatch = Partial<Omit<HrSettings, "hasKioskLink" | "updatedAt">>;
 
 export async function saveHrSettings(service: SupabaseClient, tenantId: string, patch: HrSettingsPatch): Promise<{ error: string | null }> {
   const row: Record<string, unknown> = { tenant_id: tenantId, updated_at: new Date().toISOString() };

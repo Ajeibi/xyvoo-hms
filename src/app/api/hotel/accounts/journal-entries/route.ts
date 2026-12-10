@@ -3,6 +3,8 @@ import { z } from "zod";
 import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { getAccountsCapabilities } from "@/lib/hms/accounts-rbac";
 import { ACCOUNTS_DEPARTMENTS, listJournalEntries, postJournalEntry } from "@/lib/hms/journal-entries";
+import { offlineMetaSchema, runOfflineAction } from "@/lib/hms/offline-contract";
+import { closedPeriodRefusal, isClosedBooksError, periodClosedRefusal } from "@/lib/hms/offline-clash";
 
 const LineSchema = z.object({
   accountId: z.string().uuid(),
@@ -12,9 +14,9 @@ const LineSchema = z.object({
   credit: z.number().min(0),
 });
 
-const PostBody = z.object({
+const PostBody = offlineMetaSchema.extend({
   slug: z.string().min(1),
-  entryDate: z.string().min(1),
+  entryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Pick a date."),
   memo: z.string().min(1).max(240),
   reference: z.string().max(120).nullable().optional(),
   lines: z.array(LineSchema).min(2),
@@ -49,23 +51,42 @@ export async function POST(req: Request) {
     const caps = getAccountsCapabilities({ membershipRole: auth.role, departmentRoles: auth.departmentRoles });
     if (!caps.canPostJournalEntry) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
 
-    const result = await postJournalEntry(auth.service, {
+    // Plan section 6 (OF-9): a journal made offline into a month closed since lands in Needs attention, not the books.
+    const out = await runOfflineAction({
+      service: auth.service,
       tenantId: auth.tenant.id,
-      entryDate: body.entryDate,
-      memo: body.memo,
-      reference: body.reference ?? null,
-      createdBy: auth.user.id,
-      lines: body.lines.map((l) => ({
-        accountId: l.accountId,
-        department: l.department ?? null,
-        description: l.description ?? null,
-        debit: l.debit,
-        credit: l.credit,
-      })),
+      userId: auth.user.id,
+      kind: "accounts-journal",
+      endpoint: "/api/hotel/accounts/journal-entries",
+      meta: body,
+      handler: async (ctx) => {
+        const closed = await closedPeriodRefusal(auth.service, auth.tenant.id, body.entryDate);
+        if (closed) return closed;
+        const result = await postJournalEntry(auth.service, {
+          // A stable id only for an action with a reference: a second send hits the primary key.
+          ...(body.clientRef ? { id: ctx.entityId } : {}),
+          tenantId: auth.tenant.id,
+          entryDate: body.entryDate,
+          memo: body.memo,
+          reference: body.reference ?? null,
+          createdBy: auth.user.id,
+          lines: body.lines.map((l) => ({
+            accountId: l.accountId,
+            department: l.department ?? null,
+            description: l.description ?? null,
+            debit: l.debit,
+            credit: l.credit,
+          })),
+        });
+        if (!result.ok) {
+          if (isClosedBooksError(result.error)) return periodClosedRefusal(body.entryDate);
+          if (/duplicate key|journal_entries_pkey/i.test(result.error)) return { duplicate: true, result: { id: ctx.entityId } };
+          return { refused: result.error, status: 400 };
+        }
+        return { ok: true, entityType: "journal_entry", entityId: result.id, result: { id: result.id } };
+      },
     });
-
-    if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
-    return NextResponse.json({ ok: true, id: result.id });
+    return NextResponse.json(out.body, { status: out.status });
   } catch (e) {
     if (e instanceof z.ZodError) {
       return NextResponse.json({ error: e.issues[0]?.message }, { status: 400 });

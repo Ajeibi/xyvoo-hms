@@ -79,6 +79,8 @@ export async function postJournalEntry(
     reference?: string | null;
     createdBy: string;
     lines: JournalEntryLineInput[];
+    /** The new entry's id: an offline action's stable id, so a second send can't post it twice. */
+    id?: string;
     /** Set only by the year-end close (and its undo): the fiscal year the entry closes. */
     closingYear?: number | null;
   },
@@ -105,6 +107,7 @@ export async function postJournalEntry(
     .schema("hotel")
     .from("journal_entries")
     .insert({
+      ...(params.id ? { id: params.id } : {}),
       tenant_id: params.tenantId,
       entry_date: params.entryDate,
       memo: params.memo.trim(),
@@ -149,7 +152,7 @@ export async function postJournalEntry(
 
 export async function reverseJournalEntry(
   service: SupabaseClient,
-  params: { tenantId: string; journalEntryId: string; actorUserId: string; memo?: string | null },
+  params: { tenantId: string; journalEntryId: string; actorUserId: string; memo?: string | null; id?: string },
 ): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   const original = await getJournalEntryDetail(service, params.tenantId, params.journalEntryId);
   if (!original) return { ok: false, error: "Entry not found." };
@@ -167,6 +170,7 @@ export async function reverseJournalEntry(
   const outletByLine = new Map((tagged ?? []).map((t) => [t.id as string, (t.outlet_id as string | null) ?? null]));
 
   const result = await postJournalEntry(service, {
+    ...(params.id ? { id: params.id } : {}),
     tenantId: params.tenantId,
     entryDate: new Date().toISOString().slice(0, 10),
     memo: params.memo?.trim() || `Reversal of: ${original.memo}`,

@@ -1,4 +1,4 @@
-import { newClientRef, type EnqueueInput, type OverlayOp } from "@/lib/hms/pwa/offline/outbox-core";
+import { newClientRef, type EnqueueInput, type OutboxMethod, type OverlayOp } from "@/lib/hms/pwa/offline/outbox-core";
 import { PIN_FIELDS, type PinVault } from "@/lib/hms/pwa/offline/offline-pins";
 
 /*
@@ -11,8 +11,8 @@ import { PIN_FIELDS, type PinVault } from "@/lib/hms/pwa/offline/offline-pins";
 
 export type MutateSpec = {
   endpoint: string;
-  /** Only POST can wait in the outbox for now; other methods are online-only. */
-  method?: "POST" | "PATCH" | "PUT" | "DELETE";
+  /** Any method can wait in the outbox (OF-9: HR and settings screens send PATCH). */
+  method?: OutboxMethod;
   payload: Record<string, unknown>;
   /** Action type, e.g. "hk-task-advance". */
   kind: string;
@@ -37,7 +37,7 @@ export type MutateResult =
   /** Saved on this device; it is sent when the connection is back. */
   | { kind: "queued"; clientRef: string }
   /** Refused with plain words (not allowed, not found, a clash, too old). */
-  | { kind: "refused"; message: string; code: string | null; status: number };
+  | { kind: "refused"; message: string; code: string | null; status: number; /** The server's whole answer, when there was one. */ data?: Record<string, unknown> };
 
 export type MutateDeps = {
   slug: string;
@@ -62,7 +62,7 @@ const shouldQueue = (status: number) => status === 401 || status === 423 || stat
 export async function hmsMutate(spec: MutateSpec, deps: MutateDeps): Promise<MutateResult> {
   const clientRef = spec.clientRef ?? newClientRef();
   const method = spec.method ?? "POST";
-  const canQueue = spec.offline !== "never" && method === "POST";
+  const canQueue = spec.offline !== "never";
   // Kept inside the payload so a later resend from the outbox carries them too.
   // Someone took the keys on this screen while offline: their actions say so, with a proof of their PIN.
   const actingAs = deps.pins ? await deps.pins.actingClaim(clientRef).catch(() => null) : null;
@@ -92,6 +92,7 @@ export async function hmsMutate(spec: MutateSpec, deps: MutateDeps): Promise<Mut
         kind: spec.kind,
         label: spec.label,
         endpoint: spec.endpoint,
+        method,
         payload: saved,
         recordKey: spec.recordKey,
         maxAgeHours: spec.maxAgeHours,
@@ -137,6 +138,7 @@ export async function hmsMutate(spec: MutateSpec, deps: MutateDeps): Promise<Mut
     message: typeof data.error === "string" ? data.error : "That didn't work. Try again.",
     code: typeof data.code === "string" ? data.code : null,
     status: res.status,
+    data,
   };
 }
 

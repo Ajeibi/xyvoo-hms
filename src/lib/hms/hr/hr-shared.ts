@@ -39,6 +39,8 @@ export type Employee = {
   contractedHoursWeek: number | null;
   hasPin: boolean;
   colour: string | null;
+  /** The record's version, so a change made offline can tell it was changed since (OF-9). */
+  updatedAt?: string | null;
 };
 
 export type EmployeePrivate = {
@@ -134,6 +136,8 @@ export type HrSettings = {
   statutoryAccountCode: string;
   netPayAccountCode: string;
   bankAccountCode: string;
+  /** The settings row's version, so a change made offline can tell it was changed since (OF-9). */
+  updatedAt?: string | null;
 };
 
 export type ShiftStatus = "draft" | "published" | "cancelled";

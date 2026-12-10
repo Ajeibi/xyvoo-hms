@@ -8,6 +8,7 @@ import {
   attentionAlertType,
   attentionAreaForKind,
   attentionVisibilityFilter,
+  canApproveAttention,
   canSeeAttention,
   type AttentionReason,
   type AttentionStatus,
@@ -152,10 +153,20 @@ export async function getAttention(service: SupabaseClient, tenantId: string, id
   return error ? null : ((data as AttentionItem | null) ?? null);
 }
 
-/** The open too-old item for this action, if a manager is approving it. */
-export async function openTooOldItem(service: SupabaseClient, tenantId: string, id: string, clientRef: string): Promise<AttentionItem | null> {
+/**
+ * The open item a resend is approving, if this person may approve it: a too-old action (managers), or a
+ * settings clash held with both versions (managers, or the head of the department it belongs to; OF-9).
+ */
+export async function openApprovalItem(
+  service: SupabaseClient,
+  tenantId: string,
+  id: string,
+  clientRef: string,
+  who: { manager: boolean; hodOf: string | null },
+): Promise<AttentionItem | null> {
   const item = await getAttention(service, tenantId, id);
-  return item && item.status === "open" && item.reason === "too_old" && item.client_ref === clientRef ? item : null;
+  if (!item || item.status !== "open" || item.client_ref !== clientRef) return null;
+  return canApproveAttention(who, item) ? item : null;
 }
 
 /** Closes an item and writes the audit line. Returns false when it was already closed. */

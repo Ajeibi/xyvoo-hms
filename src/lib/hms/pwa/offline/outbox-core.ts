@@ -31,6 +31,8 @@ export type OverlayOp =
 
 export type OutboxState = "pending" | "sending" | "synced" | "needs-review" | "failed";
 
+export type OutboxMethod = "POST" | "PATCH" | "PUT" | "DELETE";
+
 export type OutboxItem = {
   format: number;
   /** The action's own reference. Sent with the action; the server uses it to ignore a second send. */
@@ -45,6 +47,8 @@ export type OutboxItem = {
   /** Actions on the same record replay in the order they were made; different records go in parallel. */
   recordKey: string;
   endpoint: string;
+  /** How it is sent. Missing means POST (everything before OF-9). */
+  method?: OutboxMethod;
   payload: Record<string, unknown>;
   /** Plain words for lists, e.g. "Note: Lift 2 is out". */
   label: string;
@@ -75,6 +79,7 @@ export type EnqueueInput = {
   kind: string;
   recordKey?: string;
   endpoint: string;
+  method?: OutboxMethod;
   payload: Record<string, unknown>;
   label: string;
   maxAgeHours?: number;
@@ -99,6 +104,7 @@ export function createItem(input: EnqueueInput, ctx: { now: number; offsetMs: nu
     kind: input.kind,
     recordKey: input.recordKey ?? clientRef,
     endpoint: input.endpoint,
+    ...(input.method && input.method !== "POST" ? { method: input.method } : {}),
     payload: input.payload,
     label: input.label,
     createdAt: ctx.now,

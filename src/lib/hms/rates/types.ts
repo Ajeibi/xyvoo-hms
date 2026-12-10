@@ -35,6 +35,8 @@ export type RatePlan = {
   isDefault: boolean;
   active: boolean;
   sortOrder: number;
+  /** The plan's version, so a change made offline can tell it was changed since (OF-9). */
+  updatedAt?: string | null;
 };
 
 export type PriceRule = {

@@ -6,6 +6,11 @@ import { Banknote, FileText, IdCard, KeyRound, Trash2, UserRound } from "lucide-
 import { HmsAlert, HmsCard, HmsField, HmsPill, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { PrivateLocked, callHr, checkboxClass } from "@/components/hms/hr/hr-ui";
 import { calculatePay } from "@/lib/hms/hr/payroll-calc";
+import { NotSentYet } from "@/components/hms/pwa/offline/SavedCopyBanner";
+import { useOffline } from "@/components/hms/pwa/offline/offline-context";
+import { useHmsMutate } from "@/components/hms/pwa/offline/useHmsMutate";
+import { useWithPending } from "@/components/hms/pwa/offline/useWithPending";
+import { describeMutate } from "@/lib/hms/pwa/offline/mutate";
 import {
   DOCUMENT_KINDS,
   EMPLOYMENT_TYPES,
@@ -31,8 +36,19 @@ type Props = {
   payrollSwitches: { pensionEnabled: boolean; nsitfEnabled: boolean; itfEnabled: boolean };
 };
 
-function useAction(slug: string, id: string) {
+/** Staff records changed on this device and not sent yet (OF-9). */
+const HR_EMPLOYEE = "hr-employee";
+/** Only these may wait on a device; PIN, private and pay details must reach the server now. */
+const QUEUEABLE = new Set(["details", "status"]);
+
+function useAction(slug: string, id: string, baseVersion?: string | null) {
   const router = useRouter();
+  const mutate = useHmsMutate(slug);
+  const { state: offline } = useOffline();
+  const recordKey = `hr-employee:${id}`;
+  // A change already waiting for this record was made against the same version: the next one rides on it,
+  // so it must not clash with that one once it lands (the first one carries the version check).
+  const queuedBefore = (offline.items ?? []).some((i) => i.recordKey === recordKey && (i.state === "pending" || i.state === "sending"));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
@@ -40,6 +56,29 @@ function useAction(slug: string, id: string) {
     setBusy(true);
     setError("");
     setSaved("");
+    if (QUEUEABLE.has(String(body.action))) {
+      const r = await mutate({
+        endpoint: `/api/hotel/hr/employees/${id}`,
+        method: "PATCH",
+        payload: body,
+        kind: body.action === "details" ? "staff-record" : "staff-status",
+        label: body.action === "details" ? "Staff record: work details" : `Staff record: status ${String(body.status ?? "")}`,
+        recordKey,
+        baseVersion: queuedBefore ? null : (baseVersion ?? null),
+        overlay: [{ collection: HR_EMPLOYEE, key: id, op: "patch", patch: { changedOffline: true } }],
+        offline: "queue",
+      });
+      setBusy(false);
+      const d = describeMutate(r, done);
+      if (!d.ok) {
+        setError(d.error);
+        return false;
+      }
+      if (d.error) setError(d.error);
+      setSaved(d.notice);
+      if (r.kind === "saved") router.refresh();
+      return true;
+    }
     const { error: err } = await callHr(`/api/hotel/hr/employees/${id}`, "PATCH", { slug, ...body });
     setBusy(false);
     if (err) {
@@ -51,6 +90,13 @@ function useAction(slug: string, id: string) {
     return true;
   }
   return { busy, error, saved, run };
+}
+
+/** "Not synced yet" on a staff record with a change still waiting on this device. */
+function PendingMark({ employee }: { employee: Employee }) {
+  const one = useMemo(() => [employee], [employee]);
+  const { isPending } = useWithPending(one, { collection: HR_EMPLOYEE, key: (x) => x.id });
+  return isPending(employee.id) ? <NotSentYet /> : null;
 }
 
 function Saved({ text }: { text: string }) {
@@ -89,7 +135,7 @@ export function EmployeeClient(p: Props) {
 }
 
 function WorkDetails({ slug, employee: e, departments, logins }: Props) {
-  const { busy, error, saved, run } = useAction(slug, e.id);
+  const { busy, error, saved, run } = useAction(slug, e.id, e.updatedAt);
   const [f, setF] = useState({
     firstName: e.firstName,
     lastName: e.lastName,
@@ -105,7 +151,17 @@ function WorkDetails({ slug, employee: e, departments, logins }: Props) {
   });
   const set = (k: keyof typeof f) => (ev: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF((x) => ({ ...x, [k]: ev.target.value }));
   return (
-    <HmsCard title="Work details" icon={UserRound} meaning="team" description={`${e.employeeNumber} · anyone in HR can see these.`}>
+    <HmsCard
+      title="Work details"
+      icon={UserRound}
+      meaning="team"
+      description={
+        <>
+          {e.employeeNumber} · anyone in HR can see these.
+          <PendingMark employee={e} />
+        </>
+      }
+    >
       <form
         className="grid gap-3 sm:grid-cols-2"
         onSubmit={(ev) => {
@@ -223,7 +279,7 @@ function PinCard({ slug, employee: e }: Props) {
 }
 
 function StatusCard({ slug, employee: e }: Props) {
-  const { busy, error, saved, run } = useAction(slug, e.id);
+  const { busy, error, saved, run } = useAction(slug, e.id, e.updatedAt);
   const [endDate, setEndDate] = useState("");
   const [reason, setReason] = useState("");
   return (

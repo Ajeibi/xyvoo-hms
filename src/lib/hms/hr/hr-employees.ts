@@ -43,11 +43,12 @@ export function mapEmployee(r: any): Employee {
     contractedHoursWeek: r.contracted_hours_week === null || r.contracted_hours_week === undefined ? null : num(r.contracted_hours_week),
     hasPin: Boolean(r.clock_pin_hash),
     colour: r.colour ?? null,
+    updatedAt: r.updated_at ?? null,
   };
 }
 
 const EMPLOYEE_COLUMNS =
-  "id, employee_number, first_name, last_name, preferred_name, job_title, department, employment_type, start_date, end_date, leaving_reason, status, work_email, work_phone, user_id, contracted_hours_week, clock_pin_hash, colour";
+  "id, employee_number, first_name, last_name, preferred_name, job_title, department, employment_type, start_date, end_date, leaving_reason, status, work_email, work_phone, user_id, contracted_hours_week, clock_pin_hash, colour, updated_at";
 
 export async function listEmployees(
   service: SupabaseClient,

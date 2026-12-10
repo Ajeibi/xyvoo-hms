@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, CloudOff, Send, Trash2 } from "lucide-react";
 import { HmsEmptyState, hmsButton } from "@/components/hms/hms-ui";
-import { ATTENTION_AREA_LABEL, ATTENTION_REASON_LABEL, attentionActionLabel, attentionAreaForKind } from "@/lib/hms/attention-rules";
+import { ATTENTION_AREA_LABEL, ATTENTION_REASON_LABEL, attentionActionLabel, attentionAreaForKind, isPickItem } from "@/lib/hms/attention-rules";
 import type { AttentionItem } from "@/lib/hms/attention";
 import { toastError, toastSuccess } from "@/lib/app-toast";
 
@@ -14,7 +14,7 @@ const when = (iso: string | null) =>
   iso ? new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—";
 
 /** Field names a person would not recognise, kept out of "What was done". */
-const HIDDEN = new Set(["slug", "clientRef", "offlineAt", "clockSkewMs", "deviceId", "baseVersion", "sentTo", "approvalId", "orderedAt"]);
+const HIDDEN = new Set(["slug", "clientRef", "offlineAt", "clockSkewMs", "deviceId", "baseVersion", "sentTo", "approvalId", "orderedAt", "offlinePin", "actingAs", "updatedAt", "action"]);
 
 function label(key: string) {
   return key.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
@@ -43,6 +43,22 @@ function WhatWasDone({ kind, payload }: { kind: string; payload: Record<string, 
         <div key={k} className="contents">
           <dt className="text-slate-500">{label(k)}</dt>
           <dd className="break-words text-slate-900">{show(v)}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** The record as it is now, beside the offline change (settings and staff record clashes, OF-9). */
+function Fields({ values }: { values: Record<string, unknown> }) {
+  // The fields the offline change touched, empty ones too: "—" is what the later change left there.
+  const rows = Object.entries(values).filter(([k]) => !HIDDEN.has(k));
+  return (
+    <dl className="grid gap-x-3 gap-y-1 text-sm sm:grid-cols-[10rem_1fr]">
+      {rows.map(([k, v]) => (
+        <div key={k} className="contents">
+          <dt className="text-amber-800">{label(k)}</dt>
+          <dd className="break-words text-amber-950">{show(v)}</dd>
         </div>
       ))}
     </dl>
@@ -79,15 +95,16 @@ export function NeedsAttentionClient({ slug, initialItems, ready }: { slug: stri
     setBusy(item.id);
     try {
       const payload = (item.detail.payload ?? {}) as Record<string, unknown>;
+      const method = typeof item.detail.method === "string" ? item.detail.method : "POST";
       const res = await fetch(item.endpoint, {
-        method: "POST",
+        method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...payload, slug, clientRef: item.client_ref, approvalId: item.id }),
       }).catch(() => null);
       if (!res) return toastError("No connection", "Approve it again when you are back online.");
       const data = await res.json().catch(() => ({}));
       if (!res.ok) return toastError("Couldn't save it", data.error ?? "Try again.");
-      toastSuccess("Approved and saved", data.message ?? undefined);
+      toastSuccess(isPickItem(item) ? "The offline change is saved" : "Approved and saved", data.message ?? undefined);
       router.refresh();
     } finally {
       setBusy(null);
@@ -127,21 +144,28 @@ export function NeedsAttentionClient({ slug, initialItems, ready }: { slug: stri
                   <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">What was done offline</h3>
                   <WhatWasDone kind={item.kind} payload={item.detail.payload as Record<string, unknown> | undefined} />
                 </section>
-                <section className="rounded-xl bg-amber-50 p-3">
-                  <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-amber-800">What the hotel found</h3>
-                  <p className="text-sm text-amber-950">{item.message}</p>
-                </section>
+                {item.detail.current && typeof item.detail.current === "object" ? (
+                  <section className="rounded-xl bg-amber-50 p-3" data-testid="attention-current">
+                    <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-amber-800">As it is now (the later change)</h3>
+                    <Fields values={item.detail.current as Record<string, unknown>} />
+                  </section>
+                ) : (
+                  <section className="rounded-xl bg-amber-50 p-3">
+                    <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-amber-800">What the hotel found</h3>
+                    <p className="text-sm text-amber-950">{item.message}</p>
+                  </section>
+                )}
               </div>
               <div className="mt-3 flex flex-wrap gap-2">
                 {item.can.approve ? (
                   <button type="button" disabled={busy === item.id} onClick={() => void approve(item)} className={hmsButton.primary}>
-                    <Send className="h-4 w-4" aria-hidden /> Approve and save
+                    <Send className="h-4 w-4" aria-hidden /> {isPickItem(item) ? "Use the offline change" : "Approve and save"}
                   </button>
                 ) : null}
                 {item.can.resolve ? (
                   <button type="button" disabled={busy === item.id} onClick={() => void close(item, "resolve")} className={hmsButton.secondary}>
                     <CheckCircle2 className="h-4 w-4" aria-hidden />
-                    {item.reason === "needs_attention" ? "Accept as saved" : "Sorted by hand"}
+                    {isPickItem(item) ? "Keep the current one" : item.reason === "needs_attention" ? "Accept as saved" : "Sorted by hand"}
                   </button>
                 ) : null}
                 {item.can.discard ? (

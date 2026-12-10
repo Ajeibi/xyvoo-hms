@@ -102,6 +102,10 @@ const TYPE_GROUP: Record<string, AlertGroup> = {
   offline_attention_kitchen: "kitchen",
   offline_attention_stock: "stock",
   offline_attention_front_desk: "front_desk",
+  offline_attention_accounts: "money",
+  offline_attention_purchasing: "purchasing",
+  offline_attention_staff: "other",
+  offline_attention_settings: "other",
   offline_attention_other: "other",
   offline_attention_escalated: "other",
 };
@@ -135,6 +139,10 @@ const TYPE_PAGE: Record<string, string> = {
   offline_attention_kitchen: "needs-attention",
   offline_attention_stock: "needs-attention",
   offline_attention_front_desk: "needs-attention",
+  offline_attention_accounts: "needs-attention",
+  offline_attention_purchasing: "needs-attention",
+  offline_attention_staff: "needs-attention",
+  offline_attention_settings: "needs-attention",
   offline_attention_other: "needs-attention",
   offline_attention_escalated: "needs-attention",
 };

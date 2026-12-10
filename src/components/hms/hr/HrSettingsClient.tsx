@@ -5,13 +5,23 @@ import { useState } from "react";
 import { Banknote, CalendarDays, Clock, Lock, Palmtree, Tablet } from "lucide-react";
 import { HmsAlert, HmsCard, HmsField, HmsPill, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { callHr, checkboxClass } from "@/components/hms/hr/hr-ui";
+import { useHmsMutate } from "@/components/hms/pwa/offline/useHmsMutate";
+import { describeMutate } from "@/lib/hms/pwa/offline/mutate";
 import type { PublicHoliday } from "@/lib/hms/hr/hr-holidays";
 import type { HrSettings, LeaveType, ShiftTemplate } from "@/lib/hms/hr/hr-shared";
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-function useSave(slug: string, url = "/api/hotel/hr/settings") {
+const SETTINGS_URL = "/api/hotel/hr/settings";
+
+/**
+ * `baseVersion` is the settings row's version when the screen loaded: the "settings" action goes through the
+ * offline write path with it, so a change made offline over someone else's later change goes to Needs attention
+ * for the head to pick (OF-9). Every other action needs a connection, as before.
+ */
+function useSave(slug: string, url = SETTINGS_URL, baseVersion?: string | null) {
   const router = useRouter();
+  const mutate = useHmsMutate(slug);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
@@ -19,6 +29,27 @@ function useSave(slug: string, url = "/api/hotel/hr/settings") {
     setBusy(true);
     setError("");
     setSaved("");
+    if (url === SETTINGS_URL && body.action === "settings") {
+      const r = await mutate({
+        endpoint: SETTINGS_URL,
+        method: "PATCH",
+        payload: body,
+        kind: "settings-hr",
+        label: "HR settings",
+        recordKey: "hr-settings",
+        baseVersion: baseVersion ?? null,
+        offline: "queue",
+      });
+      setBusy(false);
+      const d = describeMutate(r, done);
+      if (!d.ok) {
+        setError(d.error);
+        return null;
+      }
+      setSaved(d.notice);
+      if (r.kind === "saved") router.refresh();
+      return r.kind === "saved" ? r.data : {};
+    }
     const r = await callHr<Record<string, unknown>>(url, method, { slug, ...body });
     setBusy(false);
     if (r.error) {
@@ -68,7 +99,7 @@ export function HrSettingsClient(p: {
 }
 
 function RotaRules({ slug, settings }: { slug: string; settings: HrSettings }) {
-  const { busy, save, status } = useSave(slug);
+  const { busy, save, status } = useSave(slug, SETTINGS_URL, settings.updatedAt);
   const [f, setF] = useState({
     departments: settings.departments.join("\n"),
     weekStartsOn: String(settings.weekStartsOn),
@@ -138,7 +169,7 @@ function RotaRules({ slug, settings }: { slug: string; settings: HrSettings }) {
 }
 
 function ClockScreen({ slug, settings, origin }: { slug: string; settings: HrSettings; origin: string }) {
-  const { busy, save, status } = useSave(slug);
+  const { busy, save, status } = useSave(slug, SETTINGS_URL, settings.updatedAt);
   const [link, setLink] = useState("");
   return (
     <HmsCard id="clock" title="Clock screen" icon={Tablet} meaning="team" description="Open the link on a tablet by the staff entrance. Staff clock in and out, take breaks, swap shifts and ask for leave with their PIN. No login needed.">
@@ -331,7 +362,7 @@ function LeaveTypes({ slug, leaveTypes }: { slug: string; leaveTypes: LeaveType[
 }
 
 function Payroll({ slug, settings }: { slug: string; settings: HrSettings }) {
-  const { busy, save, status } = useSave(slug);
+  const { busy, save, status } = useSave(slug, SETTINGS_URL, settings.updatedAt);
   const [f, setF] = useState({
     pensionEnabled: settings.pensionEnabled,
     nsitfEnabled: settings.nsitfEnabled,

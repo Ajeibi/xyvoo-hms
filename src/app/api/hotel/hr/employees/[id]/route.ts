@@ -14,14 +14,17 @@ import {
   setEmployeeStatus,
   updateEmployee,
 } from "@/lib/hms/hr/hr-employees";
-import { EMPLOYEE_STATUSES, EMPLOYMENT_TYPES, PAY_BASES } from "@/lib/hms/hr/hr-shared";
+import { EMPLOYEE_STATUSES, EMPLOYMENT_TYPES, PAY_BASES, type Employee } from "@/lib/hms/hr/hr-shared";
+import { offlineMetaSchema, runOfflineAction } from "@/lib/hms/offline-contract";
+import { changedSince, changedSinceRefusal, pickFields } from "@/lib/hms/offline-clash";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const text = (max: number) => z.string().max(max).nullable().optional();
 const money = z.number().min(0).max(1_000_000_000);
 
 const Body = z.discriminatedUnion("action", [
-  z.object({
+  // These two may wait on a device (OF-9). PIN, private and pay details are never kept on a device.
+  offlineMetaSchema.extend({
     slug: z.string().min(1),
     action: z.literal("details"),
     firstName: z.string().trim().min(1).max(80).optional(),
@@ -36,7 +39,7 @@ const Body = z.discriminatedUnion("action", [
     userId: z.string().uuid().nullable().optional(),
     contractedHoursWeek: z.number().min(0).max(100).nullable().optional(),
   }),
-  z.object({
+  offlineMetaSchema.extend({
     slug: z.string().min(1),
     action: z.literal("status"),
     status: z.enum(EMPLOYEE_STATUSES),
@@ -132,18 +135,38 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   const employee = await getEmployee(auth.service, tenantId, id);
   if (!employee) return fail("Staff record not found.", 404);
 
+  // Details and status go through the offline write path: changed by someone else since the device saw the
+  // record, it is held in Needs attention with both versions, and the head of department picks (plan section 6).
+  if (body.action === "details" || body.action === "status") {
+    const { slug: _s, action: _a, clientRef: _c, offlineAt: _o, clockSkewMs: _k, deviceId: _d, baseVersion: _b, sentTo: _t, approvalId: _p, offlinePin: _n, actingAs: _g, ...input } = body;
+    void [_s, _a, _c, _o, _k, _d, _b, _t, _p, _n, _g];
+    const touched = body.action === "details" ? Object.keys(input) : ["status", "endDate", "leavingReason"];
+    const out = await runOfflineAction({
+      service: auth.service,
+      tenantId,
+      userId: auth.user.id,
+      kind: body.action === "details" ? "staff-record" : "staff-status",
+      endpoint: `/api/hotel/hr/employees/${id}`,
+      method: "PATCH",
+      meta: body,
+      handler: async (ctx) => {
+        if (changedSince(ctx.baseVersion, employee.updatedAt)) {
+          const current = pickFields(employee as unknown as Record<string, unknown>, touched);
+          return changedSinceRefusal(`${employee.fullName}'s staff record`, current, { type: "hr_employee", ref: id });
+        }
+        const r =
+          body.action === "details"
+            ? await updateEmployee(auth.service, tenantId, id, { ...(input as Partial<Employee>), workEmail: body.workEmail === "" ? null : body.workEmail }, actor)
+            : await setEmployeeStatus(auth.service, tenantId, id, body.status, { endDate: body.endDate, leavingReason: body.leavingReason }, actor);
+        if (r.error) return { refused: r.error, status: 400 };
+        return { ok: true, entityType: "hr_employee", entityId: id };
+      },
+    });
+    return NextResponse.json(out.body, { status: out.status });
+  }
+
   let result: { error: string | null };
   switch (body.action) {
-    case "details": {
-      const { slug: _s, action: _a, ...input } = body;
-      void _s;
-      void _a;
-      result = await updateEmployee(auth.service, tenantId, id, { ...input, workEmail: input.workEmail === "" ? null : input.workEmail }, actor);
-      break;
-    }
-    case "status":
-      result = await setEmployeeStatus(auth.service, tenantId, id, body.status, { endDate: body.endDate, leavingReason: body.leavingReason }, actor);
-      break;
     case "pin":
       result = await setClockPin(auth.service, tenantId, id, body.pin, actor);
       break;

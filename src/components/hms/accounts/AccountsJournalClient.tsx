@@ -13,6 +13,15 @@ import { AccountsSubNav } from "@/components/hms/accounts/AccountsSubNav";
 import { HmsCard, HmsEmptyState, HmsField, HmsPage, HmsPageHeader, HmsPill, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { HmsSectionIntro } from "@/components/hms/hms-ui-client";
 import { CircleAlert, CircleCheck, NotebookPen, Plus, X } from "lucide-react";
+import { NotSentYet } from "@/components/hms/pwa/offline/SavedCopyBanner";
+import { useHmsMutate } from "@/components/hms/pwa/offline/useHmsMutate";
+import { useWithPending } from "@/components/hms/pwa/offline/useWithPending";
+import { describeMutate } from "@/lib/hms/pwa/offline/mutate";
+import { newClientRef } from "@/lib/hms/pwa/offline/outbox-core";
+
+/** Journal entries waiting on this device (OF-9): shown in the list with "Not synced yet" until they sync. */
+const ACC_JOURNAL = "acc-journal";
+const entryKey = (e: JournalEntryRow) => e.id;
 
 type DraftLine = { accountId: string; department: string; description: string; debit: string; credit: string };
 
@@ -39,6 +48,8 @@ export function AccountsJournalClient({
   canAccessAllDepartments: boolean;
 }) {
   const router = useRouter();
+  const run = useHmsMutate(slug);
+  const { rows: shownEntries, isPending } = useWithPending(entries, { collection: ACC_JOURNAL, key: entryKey });
   const [createOpen, setCreateOpen] = useState(false);
   const [entryDate, setEntryDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [memo, setMemo] = useState("");
@@ -94,17 +105,34 @@ export function AccountsJournalClient({
     }
     setSaving(true);
     try {
-      const res = await fetch("/api/hotel/accounts/journal-entries", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug, entryDate, memo: memo.trim(), reference: reference.trim() || undefined, lines: payloadLines }),
+      const clientRef = newClientRef();
+      const total = payloadLines.reduce((sum, l) => sum + l.debit, 0);
+      const row: JournalEntryRow = {
+        id: `pending:${clientRef}`,
+        entryDate,
+        memo: memo.trim(),
+        reference: reference.trim() || null,
+        reversedOf: null,
+        reversedBy: null,
+        total,
+        createdAt: new Date().toISOString(),
+      };
+      const r = await run({
+        endpoint: "/api/hotel/accounts/journal-entries",
+        payload: { entryDate, memo: memo.trim(), reference: reference.trim() || undefined, lines: payloadLines },
+        kind: "accounts-journal",
+        label: `Journal: ${memo.trim()}`,
+        clientRef,
+        overlay: [{ collection: ACC_JOURNAL, key: row.id, op: "add", row }],
+        offline: "queue",
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        toastError("Could not post entry", data.error ?? "Try again.");
+      const d = describeMutate(r, "Journal entry posted.");
+      if (!d.ok) {
+        toastError("Could not post entry", d.error || "Try again.");
         return;
       }
-      toastSuccess("Journal entry posted.");
+      if (d.error) toastError("Posted, with a note", d.error);
+      else toastSuccess(d.notice);
       setCreateOpen(false);
       resetForm();
       router.refresh();
@@ -130,17 +158,22 @@ export function AccountsJournalClient({
     if (!selectedId) return;
     setReversing(true);
     try {
-      const res = await fetch(`/api/hotel/accounts/journal-entries/${selectedId}/reverse`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug }),
+      const memoOf = entries.find((e) => e.id === selectedId)?.memo ?? "entry";
+      const r = await run({
+        endpoint: `/api/hotel/accounts/journal-entries/${selectedId}/reverse`,
+        payload: {},
+        kind: "accounts-journal-reverse",
+        label: `Reverse journal: ${memoOf}`,
+        recordKey: `journal:${selectedId}`,
+        overlay: [{ collection: ACC_JOURNAL, key: selectedId, op: "patch", patch: { reversedBy: "pending" } }],
+        offline: "queue",
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        toastError("Could not reverse entry", data.error ?? "Try again.");
+      const d = describeMutate(r, "Entry reversed.");
+      if (!d.ok) {
+        toastError("Could not reverse entry", d.error || "Try again.");
         return;
       }
-      toastSuccess("Entry reversed.");
+      toastSuccess(d.notice);
       setSelectedId(null);
       setDetail(null);
       router.refresh();
@@ -194,19 +227,21 @@ export function AccountsJournalClient({
         />
       ) : (
         <HmsCard id="accounts-journal-list" title="Posted entries" icon={NotebookPen} meaning="money" flush>
-          {entries.length === 0 ? (
+          {shownEntries.length === 0 ? (
             <HmsEmptyState bare art="page" meaning="money" title="No journal entries posted yet" description="Entries you post will appear here, newest first." />
           ) : (
             <>
             <ul className="divide-y divide-slate-100 md:hidden">
-              {entries.map((e) => (
+              {shownEntries.map((e) => (
                 <li key={e.id} className="space-y-3 p-4">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <p className="font-semibold text-slate-900">{e.memo}</p>
                       <p className="mt-0.5 text-xs text-slate-600">{new Date(e.entryDate).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}</p>
                     </div>
-                    {e.reversedBy ? (
+                    {isPending(e.id) ? (
+                      <NotSentYet />
+                    ) : e.reversedBy ? (
                       <HmsPill tone="slate">Reversed</HmsPill>
                     ) : e.reversedOf ? (
                       <HmsPill tone="amber">Reversal</HmsPill>
@@ -218,7 +253,7 @@ export function AccountsJournalClient({
                     <span className="text-xs font-medium text-slate-600">Total</span>
                     <span className="font-semibold tabular-nums text-slate-900">{e.total.toFixed(2)}</span>
                   </div>
-                  <button type="button" className={`${hmsButton.secondary} w-full`} onClick={() => void openDetail(e.id)}>
+                  <button type="button" className={`${hmsButton.secondary} w-full`} disabled={e.id.startsWith("pending:")} onClick={() => void openDetail(e.id)}>
                     View<span className="sr-only"> entry: {e.memo}</span>
                   </button>
                 </li>
@@ -238,12 +273,14 @@ export function AccountsJournalClient({
                   </tr>
                 </thead>
                 <tbody>
-                  {entries.map((e) => (
+                  {shownEntries.map((e) => (
                     <tr key={e.id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50">
                       <td className="whitespace-nowrap px-5 py-3 text-slate-600">{new Date(e.entryDate).toLocaleDateString()}</td>
                       <td className="px-5 py-3 font-medium text-slate-900">{e.memo}</td>
                       <td className="px-5 py-3">
-                        {e.reversedBy ? (
+                        {isPending(e.id) ? (
+                      <NotSentYet />
+                    ) : e.reversedBy ? (
                           <HmsPill tone="slate">Reversed</HmsPill>
                         ) : e.reversedOf ? (
                           <HmsPill tone="amber">Reversal</HmsPill>
@@ -253,7 +290,7 @@ export function AccountsJournalClient({
                       </td>
                       <td className="whitespace-nowrap px-5 py-3 text-right tabular-nums text-slate-900">{e.total.toFixed(2)}</td>
                       <td className="px-5 py-3 text-right">
-                        <button type="button" className={hmsButton.quiet} onClick={() => void openDetail(e.id)}>
+                        <button type="button" className={hmsButton.quiet} disabled={e.id.startsWith("pending:")} onClick={() => void openDetail(e.id)}>
                           View<span className="sr-only"> entry: {e.memo}</span>
                         </button>
                       </td>

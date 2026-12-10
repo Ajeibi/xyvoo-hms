@@ -35,6 +35,7 @@ export function planFromRow(r: Row): RatePlan {
     isDefault: r.is_default === true,
     active: r.active !== false,
     sortOrder: num(r.sort_order),
+    updatedAt: str(r.updated_at),
   };
 }
 

@@ -17,7 +17,17 @@ export const ATTENTION_REASON_LABEL: Record<AttentionReason, string> = {
 };
 
 /** The app area an action belongs to, from its kind ("hk-task-complete" → housekeeping). */
-export type AttentionArea = "housekeeping" | "maintenance" | "kitchen" | "stock" | "front_desk" | "other";
+export type AttentionArea =
+  | "housekeeping"
+  | "maintenance"
+  | "kitchen"
+  | "stock"
+  | "front_desk"
+  | "accounts"
+  | "purchasing"
+  | "staff"
+  | "settings"
+  | "other";
 
 /** What the person did, in words, for the "What was done offline" side of an item. */
 const ACTION_LABEL: Record<string, string> = {
@@ -34,6 +44,13 @@ const ACTION_LABEL: Record<string, string> = {
   "maintenance-hold": "Put a work order on hold",
   "maintenance-complete": "Finished a work order",
   "maintenance-comment": "Added a note to a work order",
+  "accounts-journal": "Posted a journal entry",
+  "accounts-journal-reverse": "Reversed a journal entry",
+  "procurement-receive": "Received goods against a purchase order",
+  "staff-record": "Changed a staff record",
+  "staff-status": "Changed a staff member's status",
+  "settings-hr": "Changed the HR settings",
+  "settings-rate-plan": "Changed a rate plan",
 };
 
 export function attentionActionLabel(kind: string): string {
@@ -49,6 +66,10 @@ export function attentionAreaForKind(kind: string): AttentionArea {
   if (kind.startsWith("kitchen-") || kind.startsWith("fb-")) return "kitchen";
   if (kind.startsWith("inventory-")) return "stock";
   if (kind.startsWith("rc-")) return "front_desk";
+  if (kind.startsWith("accounts-")) return "accounts";
+  if (kind.startsWith("procurement-")) return "purchasing";
+  if (kind.startsWith("staff-")) return "staff";
+  if (kind.startsWith("settings-")) return "settings";
   return "other";
 }
 
@@ -58,6 +79,10 @@ export const ATTENTION_AREA_LABEL: Record<AttentionArea, string> = {
   kitchen: "Restaurant, bar and kitchen",
   stock: "Stores",
   front_desk: "Front desk",
+  accounts: "Accounts",
+  purchasing: "Purchasing",
+  staff: "Staff records",
+  settings: "Settings",
   other: "Other",
 };
 
@@ -108,17 +133,41 @@ export function attentionVisibilityFilter(v: AttentionViewer): string | null {
   return parts.join(",");
 }
 
+/** A settings clash held with both versions, where the department's head picks one (plan section 6, OF-9). */
+export function isPickItem(item: { reason: AttentionReason; detail?: Record<string, unknown> | null }): boolean {
+  return item.reason === "conflict" && item.detail?.pick === true;
+}
+
+/**
+ * Who may send a held change again: a manager for one refused for its age; a manager or the head of its
+ * department for a settings clash (choosing the offline change over the current one).
+ */
+export function canApproveAttention(
+  who: { manager: boolean; hodOf: string | null },
+  item: { reason: AttentionReason; department: string | null; detail?: Record<string, unknown> | null },
+): boolean {
+  if (item.reason === "too_old") return who.manager;
+  if (isPickItem(item)) return who.manager || (Boolean(who.hodOf) && who.hodOf === item.department);
+  return false;
+}
+
 /** What a viewer may do with an open item. */
-export function attentionActions(v: AttentionViewer, item: { reason: AttentionReason; status: AttentionStatus; endpoint: string | null }) {
+export function attentionActions(
+  v: AttentionViewer,
+  item: { reason: AttentionReason; status: AttentionStatus; endpoint: string | null; department?: string | null; detail?: Record<string, unknown> | null },
+) {
   if (item.status !== "open") return { resolve: false, discard: false, approve: false };
-  const manager = isAttentionManager(v);
+  const who = {
+    manager: isAttentionManager(v),
+    hodOf: v.staffLevel === "hod" && item.department && v.departmentRoles.includes(item.department) ? item.department : null,
+  };
   return {
-    // "Done": the person checked it (accepted the price difference, redid the change by hand).
+    // "Done": the person checked it (accepted the price difference, redid the change by hand, kept the current one).
     resolve: true,
     // "Discard": the change is not wanted after all.
     discard: true,
-    // "Approve and send": only for an action refused for its age, by a manager, when the route is known.
-    approve: manager && item.reason === "too_old" && Boolean(item.endpoint),
+    // "Approve and send" (too old) or "Use the offline change" (settings clash), when the route is known.
+    approve: Boolean(item.endpoint) && canApproveAttention(who, { reason: item.reason, department: item.department ?? null, detail: item.detail }),
   };
 }
 

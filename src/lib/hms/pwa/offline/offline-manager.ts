@@ -113,7 +113,7 @@ export function createOfflineManager(cfg: {
   async function send(item: OutboxItem, body: unknown): Promise<SendResult> {
     try {
       const res = await fetch(item.endpoint, {
-        method: "POST",
+        method: item.method ?? "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
         credentials: "same-origin",
