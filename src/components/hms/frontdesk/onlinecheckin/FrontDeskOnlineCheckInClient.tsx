@@ -4,13 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ExternalLink, Loader2, Smartphone } from "lucide-react";
 import { HmsCard, HmsField, HmsPage, HmsPageHeader, HmsPill, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { toastError, toastSuccess } from "@/lib/app-toast";
-import {
-  ID_POLICIES,
-  ID_POLICY_LABELS,
-  ONLINE_CHECKIN_STATUS_LABEL,
-  type IdPolicy,
-  type OnlineCheckInStatus,
-} from "@/lib/hms/online-checkin-shared";
+import Link from "next/link";
+import { ONLINE_CHECKIN_STATUS_LABEL, type OnlineCheckInStatus } from "@/lib/hms/online-checkin-shared";
 
 type Arrival = {
   reservationId: string;
@@ -24,14 +19,14 @@ type Arrival = {
   due: boolean;
 };
 
-type Settings = { idPolicy: IdPolicy; daysBefore: number };
+type Settings = { daysBefore: number };
 
 const when = (iso: string) => new Date(iso).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
 const away = (d: number) => (d === 0 ? "Today" : d === 1 ? "Tomorrow" : `In ${d} days`);
 
 export function FrontDeskOnlineCheckInClient({ slug }: { slug: string }) {
   const [arrivals, setArrivals] = useState<Arrival[]>([]);
-  const [settings, setSettings] = useState<Settings>({ idPolicy: "foreign", daysBefore: 2 });
+  const [settings, setSettings] = useState<Settings>({ daysBefore: 2 });
   const [canManage, setCanManage] = useState(false);
   const [loading, setLoading] = useState(true);
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -44,7 +39,7 @@ export function FrontDeskOnlineCheckInClient({ slug }: { slug: string }) {
       const res = await fetch(`/api/hotel/frontdesk/online-checkin?slug=${encodeURIComponent(slug)}`, { cache: "no-store" });
       const json = await res.json();
       setArrivals(json.arrivals ?? []);
-      if (json.settings) setSettings(json.settings);
+      if (json.settings) setSettings({ daysBefore: Number(json.settings.daysBefore) || 2 });
       setCanManage(Boolean(json.canManage));
     } finally {
       setLoading(false);
@@ -93,7 +88,7 @@ export function FrontDeskOnlineCheckInClient({ slug }: { slug: string }) {
       const res = await fetch("/api/hotel/frontdesk/online-checkin", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug, ...draft }),
+        body: JSON.stringify({ slug, daysBefore: draft.daysBefore }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -195,7 +190,7 @@ export function FrontDeskOnlineCheckInClient({ slug }: { slug: string }) {
         )}
       </HmsCard>
 
-      <HmsCard id="online-checkin-settings" icon={Smartphone} meaning="guests" title="How it works at your hotel" description="Who must add an ID photo, and how many days before arrival the link is due.">
+      <HmsCard id="online-checkin-settings" icon={Smartphone} meaning="guests" title="How it works at your hotel" description="How many days before arrival the link is due.">
         {draft ? (
           <form
             className="space-y-4"
@@ -205,15 +200,6 @@ export function FrontDeskOnlineCheckInClient({ slug }: { slug: string }) {
             }}
           >
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <HmsField id="oc-policy" label="Who must add a photo of their ID?">
-                <select id="oc-policy" className={hmsInput} value={draft.idPolicy} onChange={(e) => setDraft({ ...draft, idPolicy: e.target.value as IdPolicy })}>
-                  {ID_POLICIES.map((p) => (
-                    <option key={p} value={p}>
-                      {ID_POLICY_LABELS[p]}
-                    </option>
-                  ))}
-                </select>
-              </HmsField>
               <HmsField id="oc-days" label="Send the link this many days before arrival">
                 <input id="oc-days" className={hmsInput} type="number" min={1} max={14} value={draft.daysBefore} onChange={(e) => setDraft({ ...draft, daysBefore: Number(e.target.value) })} />
               </HmsField>
@@ -230,7 +216,11 @@ export function FrontDeskOnlineCheckInClient({ slug }: { slug: string }) {
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
             <p className="text-slate-800">
-              ID photo required from: <strong>{ID_POLICY_LABELS[settings.idPolicy]}</strong>. Link due <strong>{settings.daysBefore}</strong> day{settings.daysBefore === 1 ? "" : "s"} before arrival.
+              Link due <strong>{settings.daysBefore}</strong> day{settings.daysBefore === 1 ? "" : "s"} before arrival. Which details guests must give, including an ID photo, is set in{" "}
+              <Link className="font-medium text-blue-700 underline" href={`/hms/${slug}/settings/checkin-rules`}>
+                Check-in &amp; payment rules
+              </Link>
+              .
             </p>
             {canManage ? (
               <button type="button" className={hmsButton.secondary} onClick={() => setDraft(settings)}>

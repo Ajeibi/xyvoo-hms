@@ -1,3 +1,4 @@
+import { CHECKIN_FIELDS, type CheckInField } from "@/lib/hms/checkin-rules-shared";
 import { newClientRef, type EnqueueInput, type OutboxItem, type OverlayOp } from "@/lib/hms/pwa/offline/outbox-core";
 
 /*
@@ -42,6 +43,8 @@ export type ReceptionStay = {
   isVip: boolean;
   /** What the guest owed when the copy was saved. null when nothing is billed yet. Read-only, never live. */
   balanceOwed: number | null;
+  /** Arrivals only: which details the hotel's check-in rules need that the booking lacks. Names only, never values. */
+  missingDetails?: CheckInField[];
 };
 
 export type ReceptionRoom = {
@@ -342,6 +345,7 @@ export function sanitizeSnapshot(raw: ReceptionSnapshot): ReceptionSnapshot {
     status: s.status,
     isVip: s.isVip,
     balanceOwed: s.balanceOwed,
+    ...(Array.isArray(s.missingDetails) ? { missingDetails: s.missingDetails.filter((f) => (CHECKIN_FIELDS as readonly string[]).includes(f)) } : {}),
   });
   return {
     slug: raw.slug,

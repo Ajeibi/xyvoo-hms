@@ -1,5 +1,6 @@
 "use client";
 
+import { missingMessage } from "@/lib/hms/checkin-rules-shared";
 import { useEffect, useMemo, useState } from "react";
 import { CloudOff, X } from "lucide-react";
 import { useOffline } from "@/components/hms/pwa/offline/offline-context";
@@ -132,6 +133,12 @@ function StayActionForm({
             </select>
           </label>
           {rooms.length === 0 ? <p className="text-[11px] text-amber-900">No other room of this type looked free in the saved copy.</p> : null}
+          {mode === "check-in" && stay.missingDetails?.length ? (
+            <p role="note" className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900">
+              {missingMessage(stay.missingDetails)} The check-in still goes through offline. Take the details from the guest; once it syncs it shows in
+              Needs attention so they can be added on the guest&apos;s profile.
+            </p>
+          ) : null}
           <p className="text-[11px] text-slate-600">Another desk may have given this room out since {savedAt}. If so, the booking is kept without a room when it syncs, and free rooms are suggested.</p>
         </>
       )}

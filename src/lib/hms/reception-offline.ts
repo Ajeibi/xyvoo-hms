@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { computeFolioBalance, mapFolioLineRow } from "@/lib/hms/folio";
 import { queueableMetaSchema } from "@/lib/hms/pwa/queueable";
+import { loadCheckInContext, missingRequired } from "@/lib/hms/checkin-rules";
 import { sanitizeSnapshot, type ReceptionRoom, type ReceptionSnapshot, type ReceptionStay } from "@/lib/hms/pwa/offline/reception-actions";
 
 /*
@@ -24,7 +25,20 @@ const dayRange = (ref: Date) => {
   return { start: start.toISOString(), next: next.toISOString() };
 };
 
-type GuestLite = { id: string; title: string | null; first_name: string; last_name: string; phone: string | null };
+type GuestLite = {
+  id: string;
+  title: string | null;
+  first_name: string;
+  last_name: string;
+  phone: string | null;
+  // Read on the server only to work out which details are missing. Never put on the device.
+  email?: string | null;
+  address?: string | null;
+  nationality?: string | null;
+  id_type?: string | null;
+  id_number?: string | null;
+  id_expiry_date?: string | null;
+};
 type ResRow = {
   id: string;
   confirmation_code: string;
@@ -61,8 +75,8 @@ export async function buildReceptionSnapshot(
   const now = params.now ?? new Date();
   const { start, next } = dayRange(now);
 
-  const guestCols = "id,title,first_name,last_name,phone";
-  const [roomsRes, resRes] = await Promise.all([
+  const guestCols = "id,title,first_name,last_name,phone,email,address,nationality,id_type,id_number,id_expiry_date";
+  const [roomsRes, resRes, checkIn] = await Promise.all([
     service.schema("hotel").from("room_units").select("id,room_code,floor,room_type_code,status").eq("tenant_id", params.tenantId).order("room_code"),
     service
       .schema("hotel")
@@ -73,6 +87,7 @@ export async function buildReceptionSnapshot(
       .eq("tenant_id", params.tenantId)
       // In-house, plus today's expected arrivals. Nothing older or further ahead goes on the device.
       .or(`status.eq.checked_in,and(status.eq.confirmed,arrival_at.gte.${start},arrival_at.lt.${next})`),
+    loadCheckInContext(service, params.tenantId),
   ]);
   if (roomsRes.error) throw new Error("Could not load rooms.");
   if (resRes.error) throw new Error("Could not load stays.");
@@ -113,6 +128,24 @@ export async function buildReceptionSnapshot(
       status: r.status,
       isVip: Boolean(r.vip_flag),
       balanceOwed: balanceOwedFrom(r.folio_transactions),
+      // Only the names of the details the hotel needs that the booking lacks, never the details themselves.
+      ...(r.status === "confirmed"
+        ? {
+            missingDetails: missingRequired(
+              checkIn.rules,
+              {
+                phone: g?.phone,
+                email: g?.email,
+                address: g?.address,
+                nationality: g?.nationality,
+                idType: g?.id_type,
+                idNumber: g?.id_number,
+                idExpiryDate: g?.id_expiry_date,
+              },
+              { hotelCountry: checkIn.hotelCountry, channel: "desk" },
+            ),
+          }
+        : {}),
     };
   });
 

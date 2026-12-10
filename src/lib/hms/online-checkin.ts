@@ -6,14 +6,13 @@ import { whatsappLink } from "@/lib/store/whatsapp";
 import { loadStayRecipient } from "@/lib/hms/guest-messages";
 import { signCheckInToken } from "@/lib/hms/online-checkin-link";
 import { isMinorOn, knownBirthDate } from "@/lib/hms/guest-age";
-import { CHECKIN_FIELD_LABELS, fieldModeFor, isForeignGuest, loadCheckInRules, missingMessage, missingRequired, type CheckInField, type CheckInRules } from "@/lib/hms/checkin-rules";
+import { fieldModeFor, isForeignGuest, loadCheckInRules, missingMessage, missingRequired, type CheckInField, type CheckInRules } from "@/lib/hms/checkin-rules";
 import {
   DEFAULT_DAYS_BEFORE,
   DEFAULT_ID_POLICY,
   ID_POLICIES,
   daysUntil,
   depositDue,
-  idRequired,
   MINOR_ONLINE_CHECKIN_MESSAGE,
   onlineCheckInDue,
   onlineCheckInMessage,
@@ -155,9 +154,9 @@ export async function loadGuestStayView(db: SupabaseClient, tenantId: string, re
     },
     hotel: hotel.name,
     depositDue: depositDue(r.preauth_amount != null ? Number(r.preauth_amount) : null, paidTotal),
-    idRequired: idPhotoRequired(stored.rules, nationality, hotel.countryCode),
+    idRequired: idPhotoRequired(stored, nationality, hotel.countryCode),
     idPhotos: photos.count ?? 0,
-    rules: { fields: stored.rules.fields, foreignRequired: stored.rules.foreignRequired },
+    rules: { fields: stored.fields, foreignRequired: stored.foreignRequired },
     hotelCountry: hotel.countryCode,
   };
 }

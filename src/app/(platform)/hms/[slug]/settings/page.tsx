@@ -167,6 +167,9 @@ export default async function SettingsPage({ params }: { params: Promise<{ slug:
                 <Link href={`/hms/${slug}/settings/apps`} className={hmsButton.secondary}>
                   Department apps
                 </Link>
+                <Link href={`/hms/${slug}/settings/checkin-rules`} className={hmsButton.secondary}>
+                  Check-in &amp; payment rules
+                </Link>
                 <Link href={`/hms/${slug}/setup`} className={hmsButton.secondary}>
                   Open Setup Wizard
                 </Link>

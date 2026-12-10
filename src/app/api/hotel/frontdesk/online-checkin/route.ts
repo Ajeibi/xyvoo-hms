@@ -22,7 +22,8 @@ const SendSchema = z.object({
 
 const SettingsSchema = z.object({
   slug: z.string().min(1),
-  idPolicy: z.enum(ID_POLICIES),
+  /** Moved to the check-in rules screen; still accepted so an older page keeps working. */
+  idPolicy: z.enum(ID_POLICIES).optional(),
   daysBefore: z.coerce.number().int().min(1).max(14),
 });
 
@@ -80,7 +81,8 @@ export async function PATCH(req: Request) {
     const caps = getArrivalsCapabilities(auth.departmentRole ?? auth.role);
     if (!caps.canBulkActions) return NextResponse.json({ error: "Only a manager can change these." }, { status: 403 });
     const before = await loadCheckInSettings(auth.service, auth.tenant.id);
-    const saved = await saveCheckInSettings(auth.service, auth.tenant.id, { idPolicy: body.idPolicy, daysBefore: body.daysBefore });
+    const idPolicy = body.idPolicy ?? before.idPolicy;
+    const saved = await saveCheckInSettings(auth.service, auth.tenant.id, { idPolicy, daysBefore: body.daysBefore });
     if (!saved.ok) return NextResponse.json({ error: "Could not save. The online check-in update may not have been run yet." }, { status: 500 });
     await writeAuditLog({
       tenantId: auth.tenant.id,
@@ -89,9 +91,9 @@ export async function PATCH(req: Request) {
       entityType: "tenant",
       entityId: auth.tenant.id,
       before,
-      after: { idPolicy: body.idPolicy, daysBefore: body.daysBefore },
+      after: { idPolicy, daysBefore: body.daysBefore },
     });
-    return NextResponse.json({ ok: true, settings: { idPolicy: body.idPolicy, daysBefore: body.daysBefore } });
+    return NextResponse.json({ ok: true, settings: { idPolicy, daysBefore: body.daysBefore } });
   } catch (e) {
     if (e instanceof z.ZodError) return NextResponse.json({ error: e.issues[0]?.message }, { status: 400 });
     console.error("[online-checkin settings]", e);
