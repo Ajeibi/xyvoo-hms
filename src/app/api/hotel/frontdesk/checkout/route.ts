@@ -21,25 +21,74 @@ import { executeKeyRevoke } from "@/lib/hms/integrations/smart-lock";
 import { assignInvoiceNumber, sendInvoiceEmail } from "@/lib/hms/folio-invoice";
 import { billWindowsToAccounts, loadWindows, planWindowBilling, summariseWindows } from "@/lib/hms/folio-windows";
 import { postCommissionBill } from "@/lib/hms/folio-commission";
+import { offlineMetaSchema, runOfflineAction, type OfflineOutcome } from "@/lib/hms/offline-contract";
+import { guestContact, resyncChannelsAfterOffline } from "@/lib/hms/offline-stays";
+import { formatMoney } from "@/lib/hms/reports/model";
 
-const CheckoutSchema = z
-  .object({
+const CheckoutSchema = offlineMetaSchema
+  .extend({
     slug: z.string().min(1),
     reservationId: z.string().uuid().optional(),
     roomCode: z.string().min(1).max(20).optional(),
     notes: z.string().max(500).optional(),
     overrideBalance: z.boolean().optional(),
+    /** Offline: the balance the device showed when the guest left (from its saved copy). */
+    localBalance: z.number().optional(),
   })
   .refine((d) => d.reservationId || d.roomCode, {
     message: "reservationId or roomCode required",
   });
 
+/** A check-out made with no connection is accepted for three days (the folio limit). */
+const CHECK_OUT_MAX_AGE_HOURS = 72;
+
+const when = (iso: string | null | undefined) =>
+  iso ? new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Africa/Lagos" }) : "an unknown time";
+
+/**
+ * Checks a guest out. Sent online, or (offline plan OF-7) from a device that had no connection. One that waited
+ * on a device always stands (the guest has gone): the bill was settled from the saved copy, so anything posted
+ * elsewhere since goes to "Balance after check-out" in Needs attention, with the guest's contact.
+ */
 export async function POST(req: Request) {
   try {
     const body = CheckoutSchema.parse(await req.json());
     const auth = await requireHotelApiSection(body.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
+    const refusal: { balance?: number } = {};
+    const out = await runOfflineAction({
+      service: auth.service,
+      tenantId: auth.tenant.id,
+      userId: auth.user.id,
+      kind: "rc-check-out",
+      endpoint: "/api/hotel/frontdesk/checkout",
+      meta: body,
+      maxAgeHours: CHECK_OUT_MAX_AGE_HOURS,
+      handler: (ctx) => checkOut(req, body, auth, ctx, refusal),
+    });
+    // The checkout dialog shows the amount due beside the refusal.
+    if (out.body.code === "balance_due" && refusal.balance != null) out.body.balance = refusal.balance;
+    return NextResponse.json(out.body, { status: out.status });
+  } catch (e) {
+    if (e instanceof z.ZodError) {
+      return NextResponse.json({ error: e.issues[0]?.message }, { status: 400 });
+    }
+    console.error("[checkout]", e);
+    return NextResponse.json({ error: "Checkout failed." }, { status: 500 });
+  }
+}
+
+type Auth = Exclude<Awaited<ReturnType<typeof requireHotelApiSection>>, { error: string }>;
+
+async function checkOut(
+  req: Request,
+  body: z.infer<typeof CheckoutSchema>,
+  auth: Auth,
+  ctx: { tookOffline: boolean; offlineAt: Date | null },
+  refusal: { balance?: number },
+): Promise<OfflineOutcome> {
+  {
     let query = auth.service
       .schema("hotel")
       .from("reservations")
@@ -59,16 +108,39 @@ export async function POST(req: Request) {
         .eq("tenant_id", auth.tenant.id)
         .eq("room_code", body.roomCode.trim())
         .maybeSingle();
-      if (!unit) return NextResponse.json({ error: "Room not found." }, { status: 404 });
+      if (!unit) return { refused: "Room not found.", status: 404 };
       query = query.eq("room_unit_id", unit.id);
     }
 
     const { data: reservation, error: findError } = await query.maybeSingle();
     if (findError || !reservation) {
-      return NextResponse.json({ error: "No active stay found to check out." }, { status: 404 });
+      // Checked out from another desk while this waited on the device: both versions, into Needs attention.
+      if (ctx.tookOffline && body.reservationId) {
+        const { data: other } = await auth.service
+          .schema("hotel")
+          .from("reservations")
+          .select("status,checked_out_at,confirmation_code")
+          .eq("tenant_id", auth.tenant.id)
+          .eq("id", body.reservationId)
+          .maybeSingle();
+        if (other && other.status !== "checked_in") {
+          const g = await guestContact(auth.service, body.reservationId);
+          const theirs =
+            other.status === "checked_out"
+              ? `Server: already checked out at ${when(other.checked_out_at as string | null)} from another desk.`
+              : `Server: the booking is ${String(other.status).replace("_", " ")}.`;
+          return {
+            refused: `Check-out not saved again for ${g.name} (${other.confirmation_code}). This device: checked out at ${when(ctx.offlineAt?.toISOString())}. ${theirs}`,
+            code: "conflict",
+            status: 409,
+          };
+        }
+      }
+      return { refused: "No active stay found to check out.", status: 404 };
     }
 
-    const nowIso = new Date().toISOString();
+    // Made offline: the guest left when the device says, not when it synced.
+    const nowIso = (ctx.tookOffline && ctx.offlineAt ? ctx.offlineAt : new Date()).toISOString();
     const checkoutAt = new Date(nowIso);
     const pricing = normalizePricingSetup(auth.tenant.pricing_setup);
     const currency = pricing.currency;
@@ -129,16 +201,16 @@ export async function POST(req: Request) {
     const { payers } = await loadWindows(auth.service, auth.tenant.id, reservation.id);
     const windows = summariseWindows(folio.lines, payers, "Guest");
     const { dueNow } = planWindowBilling(windows);
+    // A check-out that waited on a device stands: the guest has gone. What is still owed is flagged below.
     if (
       dueNow > 0.01 &&
+      !ctx.tookOffline &&
       !settings.allowCheckoutWithBalance &&
       !body.overrideBalance &&
       !isAdminLikeRole(auth.role)
     ) {
-      return NextResponse.json(
-        { error: "Outstanding folio balance must be settled before checkout.", balance: dueNow },
-        { status: 409 },
-      );
+      refusal.balance = dueNow;
+      return { refused: "Outstanding folio balance must be settled before checkout.", code: "balance_due", status: 409 };
     }
 
     let unitCode: string | null = null;
@@ -156,7 +228,7 @@ export async function POST(req: Request) {
       currency,
       userId: auth.user.id,
     });
-    if (!billing.ok) return NextResponse.json({ error: billing.error }, { status: 409 });
+    if (!billing.ok) return { refused: billing.error, status: 409 };
     for (const b of billing.billed) {
       await writeAuditLog({
         tenantId: auth.tenant.id,
@@ -168,7 +240,7 @@ export async function POST(req: Request) {
       });
     }
 
-    const wasOverdue = new Date(reservation.departure_at).getTime() < Date.now();
+    const wasOverdue = new Date(reservation.departure_at).getTime() < checkoutAt.getTime();
 
     const bookedTotal = Number(reservation.total_room_charges) || 0;
     const bookedNights = Math.max(1, reservation.nights);
@@ -199,9 +271,7 @@ export async function POST(req: Request) {
       })
       .eq("id", reservation.id);
 
-    if (resError) {
-      return NextResponse.json({ error: "Could not complete checkout." }, { status: 500 });
-    }
+    if (resError) throw new Error(`Could not complete checkout: ${resError.message}`);
 
     await revokeAllKeys(auth.service, {
       tenantId: auth.tenant.id,
@@ -361,8 +431,9 @@ export async function POST(req: Request) {
       console.warn("[checkout] commission not billed", commissionResult.reason);
     }
 
-    return NextResponse.json({
-      ok: true,
+    if (ctx.tookOffline) await resyncChannelsAfterOffline(auth.service, auth.tenant.id, "offline check-out synced");
+
+    const result = {
       confirmationCode: reservation.confirmation_code,
       roomCode,
       earlyCheckoutCredit: earlyCheckoutCredit > 0 ? earlyCheckoutCredit : undefined,
@@ -378,11 +449,21 @@ export async function POST(req: Request) {
       billedToAccounts: billing.billed.length ? billing.billed : undefined,
       invoiceNumber: invoiceNumber ?? undefined,
       receiptEmail: receiptSent ? guest?.email : undefined,
-    });
-  } catch (e) {
-    if (e instanceof z.ZodError) {
-      return NextResponse.json({ error: e.issues[0]?.message }, { status: 400 });
+    };
+
+    // Balance after check-out (plan section 6): charges posted elsewhere after the bill was settled on the device.
+    const owedNow = Math.round(Math.max(0, finalLines.windowBalances.guest) * 100) / 100;
+    if (ctx.tookOffline && owedNow > 0.009) {
+      const g = await guestContact(auth.service, reservation.id);
+      const reach = [g.phone, g.email].filter(Boolean).join(", ") || "no phone or email on file";
+      const shown = body.localBalance != null ? ` The device showed ${formatMoney(body.localBalance, currency)} owed when the guest left.` : "";
+      return {
+        needsAttention: `Balance after check-out: ${formatMoney(owedNow, currency)} still owed by ${g.name} (room ${roomCode}, ${reservation.confirmation_code}).${shown} Contact: ${reach}.`,
+        entityType: "reservation",
+        entityId: reservation.id,
+        result: { ...result, balanceAfterCheckout: owedNow },
+      };
     }
-    return NextResponse.json({ error: "Checkout failed." }, { status: 500 });
+    return { ok: true, entityType: "reservation", entityId: reservation.id, result };
   }
 }

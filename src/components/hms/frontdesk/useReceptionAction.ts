@@ -6,7 +6,7 @@ import type { ReceptionBuilt } from "@/lib/hms/pwa/offline/reception-actions";
 
 export type ReceptionRunResult =
   /** The server took it now. */
-  | { kind: "sent" }
+  | { kind: "sent"; message?: string }
   /** Saved on this device, to be sent when the connection is back. */
   | { kind: "queued" }
   /** The booking or room has moved on: a person reads it and decides. */
@@ -17,7 +17,7 @@ export type ReceptionRunResult =
 /**
  * Runs one request or note. Online it is sent at once with its own reference (a send that gets cut off and
  * repeated is never applied twice). Offline, or if the connection fails mid-send, it is saved in the outbox and
- * sent when the connection is back. Only requests and notes go through here: money and room actions never do.
+ * sent when the connection is back. Used by the offline desk: requests, notes, payments, check-in, check-out, rooms.
  */
 export function useReceptionAction(slug: string) {
   const { manager, state } = useOffline();
@@ -43,7 +43,8 @@ export function useReceptionAction(slug: string) {
           body: JSON.stringify({ ...action.payload, slug, clientRef }),
         });
         const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-        if (res.ok) return { kind: "sent" };
+        // A clash settled by the server (no room, overbooked, owed after check-out) comes back with its words.
+        if (res.ok) return { kind: "sent", message: typeof data.message === "string" ? data.message : undefined };
         const message = typeof data.error === "string" ? data.error : "Try again.";
         if (res.status === 409 || data.code === "conflict") return { kind: "conflict", message };
         if (res.status === 401 || res.status === 423 || res.status === 408 || res.status === 429 || res.status >= 500) return queue();

@@ -55,6 +55,11 @@ import {
 } from "./arrival-movement-ui";
 import { cn } from "@/lib/utils";
 import { StaleDataNotice } from "@/components/hms/StaleDataNotice";
+import { useWithPending } from "@/components/hms/pwa/offline/useWithPending";
+import { NotSentYet } from "@/components/hms/pwa/offline/SavedCopyBanner";
+import { RC_ARRIVALS } from "@/lib/hms/pwa/offline/reception-actions";
+
+const arrivalKey = (r: ArrivalWorkbenchRow) => r.id;
 
 const STATUS_LABEL: Record<string, string> = {
   confirmed: "Confirmed",
@@ -309,8 +314,10 @@ export function FrontDeskArrivalsClient({
 
   useFrontDeskRealtime(tenantId, true, refresh);
 
+  // Check-ins and rooms picked on this device that have not synced yet show on their rows at once.
+  const pending = useWithPending(data.rows, { collection: RC_ARRIVALS, key: arrivalKey });
   const sortedRows = useMemo(() => {
-    const rows = [...data.rows];
+    const rows = [...pending.rows];
     rows.sort((a, b) => {
       let cmp = 0;
       if (sortKey === "arrivalAt") cmp = a.arrivalAt.localeCompare(b.arrivalAt);
@@ -319,7 +326,7 @@ export function FrontDeskArrivalsClient({
       return sortAsc ? cmp : -cmp;
     });
     return rows;
-  }, [data.rows, sortKey, sortAsc]);
+  }, [pending.rows, sortKey, sortAsc]);
 
   const totalPages = Math.max(1, Math.ceil(sortedRows.length / ARRIVALS_PAGE_SIZE));
   // Clamped inline (not via effect-driven setState) for whenever a filter change shrinks the
@@ -710,7 +717,7 @@ export function FrontDeskArrivalsClient({
                       {formatUtcDate(row.bookingDate)}
                     </p>
                   </div>
-                  <HmsPill tone={STATUS_TONE[row.status] ?? "slate"}>{STATUS_LABEL[row.status] ?? row.status}</HmsPill>
+                  <HmsPill tone={STATUS_TONE[row.status] ?? "slate"}>{STATUS_LABEL[row.status] ?? row.status}</HmsPill>{pending.isPending(row.id) ? <NotSentYet /> : null}
                 </div>
 
                 {row.isVip || onlineDone.has(row.id) || accessFlags[row.id]?.length ? (
@@ -1005,7 +1012,7 @@ export function FrontDeskArrivalsClient({
                       </span>
                     </td>
                     <td className={cn(TD, "text-xs", surface)}>
-                      <HmsPill tone={STATUS_TONE[row.status] ?? "slate"}>{STATUS_LABEL[row.status] ?? row.status}</HmsPill>
+                      <HmsPill tone={STATUS_TONE[row.status] ?? "slate"}>{STATUS_LABEL[row.status] ?? row.status}</HmsPill>{pending.isPending(row.id) ? <NotSentYet /> : null}
                     </td>
                     <td className={cn(TD, "text-xs", surface)}>
                       {row.roomReadiness ? (

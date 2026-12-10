@@ -19,6 +19,7 @@ import { useReservationCheckIn, type CheckInRow, type CheckInStep } from "@/lib/
 import { BedDouble, CheckCircle2, CreditCard, DoorOpen, UserCheck } from "lucide-react";
 import { HmsAlert, HmsField, HmsIconBadge, hmsInput } from "@/components/hms/hms-ui";
 import { RoomOrderPinPanel } from "@/components/hms/frontdesk/RoomOrderPinPanel";
+import { CheckInMissingDetails } from "./CheckInMissingDetails";
 
 export type { CheckInRow as ReservationCheckInDialogRow } from "@/lib/hms/useReservationCheckIn";
 
@@ -79,6 +80,11 @@ export function FrontDeskReservationCheckInDialog({
     settlementLabel,
     completeCheckIn,
     roomOrder,
+    doneQueued,
+    missingFields,
+    guestDetails,
+    setGuestDetails,
+    detailsReady,
   } = useReservationCheckIn({
     slug,
     row,
@@ -138,6 +144,9 @@ export function FrontDeskReservationCheckInDialog({
               </dd>
             </div>
           </dl>
+        ) : null}
+        {step === "verify" && detail ? (
+          <CheckInMissingDetails missing={missingFields} value={guestDetails} onChange={setGuestDetails} />
         ) : null}
 
         {step === "payment" && detail && capabilities.canViewFolioFinancials ? (
@@ -242,7 +251,7 @@ export function FrontDeskReservationCheckInDialog({
         {step === "done" ? (
           <p role="status" className="flex items-center gap-2 rounded-xl bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">
             <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden />
-            Guest checked in.
+            {doneQueued ? "Check-in kept on this device. Not synced yet: it is sent when the connection is back." : "Guest checked in."}
           </p>
         ) : null}
         {step === "done" && roomOrder ? (
@@ -258,7 +267,9 @@ export function FrontDeskReservationCheckInDialog({
               <Button
                 type="button"
                 className="rounded-xl font-semibold"
-                onClick={() => setStep(capabilities.canViewFolioFinancials ? "payment" : "room")}
+                onClick={() => {
+                  if (detailsReady()) setStep(capabilities.canViewFolioFinancials ? "payment" : "room");
+                }}
                 disabled={!detail}
               >
                 Next

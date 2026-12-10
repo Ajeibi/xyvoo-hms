@@ -6,6 +6,7 @@ import {
   toGuestInfo,
   type PaymentDisplayStatus,
 } from "@/lib/hms/front-desk-board";
+import { isForeignGuest, loadCheckInContext, missingRequired, type CheckInField } from "@/lib/hms/checkin-rules";
 import { formatAuditMessage } from "@/lib/hms/front-desk-ops";
 import { customLabelMap, listCustomBookingOptionsSafe } from "@/lib/hms/booking-options";
 import { bookingOptionLabel } from "@/lib/hms/booking-options-shared";
@@ -141,6 +142,8 @@ export type ArrivalDetailPayload = {
   auditTimeline: { id: string; message: string; createdAt: string }[];
   activityTimeline: { id: string; message: string; createdAt: string }[];
   assignableRooms: AssignableRoomOption[];
+  /** The hotel's check-in form rules, and which of the guest's details they still need before check-in. */
+  checkIn: { missing: CheckInField[]; foreign: boolean; idType: string | null };
 };
 
 function parseTs(value: string) {
@@ -494,7 +497,7 @@ export async function getArrivalDetail(params: {
 }): Promise<ArrivalDetailPayload | null> {
   const supabase = createServerSupabaseClient();
   const guestSelect =
-    "id,title,first_name,last_name,nationality,id_type,id_number,id_expiry_date,date_of_birth,gender,phone,email,whatsapp,preferred_channel,tags";
+    "id,title,first_name,last_name,nationality,id_type,id_number,id_expiry_date,date_of_birth,gender,phone,email,whatsapp,preferred_channel,tags,address";
 
   const { data: r, error } = await supabase
     .schema("hotel")
@@ -629,6 +632,28 @@ export async function getArrivalDetail(params: {
     ? toGuestInfo(guestEmbed as Parameters<typeof toGuestInfo>[0])
     : null;
 
+  const { rules: checkInRules, hotelCountry } = await loadCheckInContext(supabase, params.tenantId);
+  const ge = (guestEmbed ?? {}) as Record<string, string | null | undefined>;
+  const checkIn = {
+    missing: guestEmbed
+      ? missingRequired(
+          checkInRules,
+          {
+            phone: ge.phone,
+            email: ge.email,
+            address: ge.address,
+            nationality: ge.nationality,
+            idType: ge.id_type,
+            idNumber: ge.id_number,
+            idExpiryDate: ge.id_expiry_date,
+          },
+          { hotelCountry, channel: "desk" },
+        )
+      : [],
+    foreign: isForeignGuest(ge.nationality, hotelCountry),
+    idType: ge.id_type ?? null,
+  };
+
   const folioActivity = folio.lines
     .filter((l) => !l.voided_at)
     .map((l) => ({
@@ -713,6 +738,7 @@ export async function getArrivalDetail(params: {
     },
     auditTimeline,
     activityTimeline,
+    checkIn,
     assignableRooms,
   };
 }

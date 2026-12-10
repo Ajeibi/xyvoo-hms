@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { phoneCountry } from "@/lib/hms/folio-invoice-link";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { emitNotification, writeAuditLog } from "@/lib/hms/front-desk-ops";
 import { createRegistrationCard } from "@/lib/hms/registration-card";
@@ -10,7 +9,6 @@ import { isMinorOn } from "@/lib/hms/guest-age";
 import {
   ARRIVAL_TIMES,
   decodeSignature,
-  loadCheckInSettings,
   loadGuestStayView,
   loadOnlineCheckIn,
   submitOnlineCheckIn,
@@ -39,7 +37,8 @@ const EXPIRED ={ error: "This link has expired or isn't right. Ask the hotel to 
 const NO_STORE = { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex", "Referrer-Policy": "no-referrer" };
 
 const AnswerSchema = z.object({
-  phone: z.string().trim().min(6, "Enter a phone number we can reach you on.").max(30),
+  // Whether phone and email are needed is the hotel's choice (its check-in rules), checked when saving.
+  phone: z.union([z.string().trim().min(6, "Enter a phone number we can reach you on.").max(30), z.literal("")]).optional().default(""),
   email: z.string().trim().email("That email doesn't look right.").max(200).nullable().optional().default(null),
   nationality: z
     .string()
@@ -69,8 +68,6 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
   const stay = await loadGuestStayView(db, link.tenantId, link.reservationId);
   if (!stay) return NextResponse.json(EXPIRED, { status: 404, headers: NO_STORE });
   const done = await loadOnlineCheckIn(db, link.tenantId, link.reservationId);
-  const settings = await loadCheckInSettings(db, link.tenantId);
-  const { data: profile } = await db.schema("hotel").from("profiles").select("country").eq("tenant_id", link.tenantId).not("country", "is", null).limit(1).maybeSingle();
   return NextResponse.json(
     {
       hotel: stay.hotel,
@@ -86,8 +83,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
       minor: isMinorOn(stay.guest.dateOfBirth, stay.arrivalAt.slice(0, 10)),
       depositDue: stay.depositDue,
       idRequired: stay.idRequired,
-      idPolicy: settings.idPolicy,
-      hotelCountry: phoneCountry(typeof profile?.country === "string" ? profile.country : null),
+      rules: stay.rules,
+      hotelCountry: stay.hotelCountry,
       idPhotos: stay.idPhotos,
       completed: done.status === "completed",
     },

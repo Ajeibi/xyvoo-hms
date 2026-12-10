@@ -5,13 +5,18 @@ import { createReservation } from "@/lib/hms/reservation-create";
 import { assertBookingOptionAllowed } from "@/lib/hms/booking-options";
 import { sendReservationEmail } from "@/lib/hms/reservation-emails";
 import { normalizePricingSetup, normalizeRoomTypes } from "@/lib/hms/room-pricing";
+import { offlineMetaSchema, runOfflineAction, type OfflineOutcome } from "@/lib/hms/offline-contract";
+import { resyncChannelsAfterOffline, suggestFreeRooms } from "@/lib/hms/offline-stays";
 
 /**
  * POST /api/hotel/reservations — make a booking for a future stay.
  * A room type that is sold out is refused unless a manager overrides it (their PIN, or an admin).
+ * Offline (plan OF-7): a booking made with no connection is kept when it syncs. Sold out by then, it is made
+ * anyway, marked "Overbooked" and sent to Needs attention for the reservations head; its room taken by then,
+ * it is made without the room, with free rooms of the type suggested.
  */
 
-const Body = z.object({
+const Body = offlineMetaSchema.extend({
   slug: z.string().min(1),
   arrivalDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose the arrival date."),
   departureDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose the departure date."),
@@ -48,6 +53,9 @@ const Body = z.object({
   restrictionOverrideReason: z.string().trim().max(300).optional(),
 });
 
+/** A booking made with no connection is accepted for three days. */
+const RESERVATION_MAX_AGE_HOURS = 72;
+
 export async function POST(req: Request) {
   try {
     const body = Body.parse(await req.json());
@@ -83,16 +91,26 @@ export async function POST(req: Request) {
       groupBookingId = (a.group_booking_id as string | null) ?? null;
     }
 
-    const result = await createReservation(auth.service, {
+    const out = await runOfflineAction({
+      service: auth.service,
       tenantId: auth.tenant.id,
       userId: auth.user.id,
-      roomTypes: normalizeRoomTypes(auth.tenant.room_types),
+      kind: "rc-reservation-new",
+      endpoint: "/api/hotel/reservations",
+      meta: body,
+      maxAgeHours: RESERVATION_MAX_AGE_HOURS,
+      handler: async (ctx): Promise<OfflineOutcome> => {
+    const roomTypes = normalizeRoomTypes(auth.tenant.room_types);
+    const make = (o: { limit: { reason: string } | null; roomUnitId: string | null | undefined }) => createReservation(auth.service, {
+      tenantId: auth.tenant.id,
+      userId: auth.user.id,
+      roomTypes,
       pricing: normalizePricingSetup(auth.tenant.pricing_setup),
       today: todayDay(),
       arrivalDay: body.arrivalDay,
       departureDay: body.departureDay,
       roomTypeCode: body.roomTypeCode,
-      roomUnitId: body.roomUnitId,
+      roomUnitId: o.roomUnitId,
       requestedRoomUnitId: body.requestedRoomUnitId,
       adults: body.adults,
       children: body.children,
@@ -107,13 +125,29 @@ export async function POST(req: Request) {
       travelAgentId: body.travelAgentId,
       allotmentId: body.allotmentId,
       groupBookingId,
-      overrideLimit,
+      overrideLimit: o.limit,
       ratePlan: body.ratePlan,
       arCustomerId: body.arCustomerId,
       overrideRestrictions,
     });
+    let result = await make({ limit: overrideLimit, roomUnitId: body.roomUnitId });
+    const flags: string[] = [];
+    // Made with no connection: the guest was promised the booking, so it is kept (plan section 6).
+    if (!result.ok && ctx.tookOffline && result.code === "room_taken" && body.roomUnitId) {
+      const roomCode = result.error.match(/Room (\S+)/)?.[1] ?? "the room";
+      result = await make({ limit: overrideLimit, roomUnitId: null });
+      if (result.ok) {
+        const typeName = roomTypes.find((t) => t.id === body.roomTypeCode)?.name ?? null;
+        const free = await suggestFreeRooms(auth.service, { tenantId: auth.tenant.id, roomTypeCode: body.roomTypeCode, arrivalAt: body.arrivalDay, departureAt: body.departureDay, excludeReservationId: result.reservationId });
+        flags.push(`Needs a new room: ${roomCode} was taken by a change that reached the server first, so the booking was made without a room. ${free.length ? `Free ${typeName ? `${typeName} ` : ""}rooms: ${free.join(", ")}.` : "No room of this type is free for those nights."}`);
+      }
+    }
+    if (!result.ok && ctx.tookOffline && result.code === "type_full") {
+      result = await make({ limit: { reason: "Overbooked: made with no connection, and the room type sold out before it synced." }, roomUnitId: null });
+      if (result.ok) flags.push(`Overbooked: ${body.roomTypeCode} was sold out for ${body.arrivalDay} to ${body.departureDay} by the time this booking made offline reached the server. It was kept: move a booking, upgrade or walk a guest.`);
+    }
     if (!result.ok) {
-      return NextResponse.json({ error: result.error, code: result.code ?? null, canOverride: result.code === "type_full", canOverrideRestriction: result.code === "restricted" }, { status: result.code ? 409 : 400 });
+      return { refused: result.error, code: result.code ?? undefined, status: result.code ? 409 : 400 };
     }
 
     let email: { status: string; reason?: string } | null = null;
@@ -121,7 +155,16 @@ export async function POST(req: Request) {
       const sent = await sendReservationEmail(auth.service, { tenantId: auth.tenant.id, reservationId: result.reservationId, kind: "confirmation", userId: auth.user.id });
       email = { status: sent.status, reason: sent.reason };
     }
-    return NextResponse.json({ ok: true, reservationId: result.reservationId, confirmationCode: result.confirmationCode, matchedExistingGuest: result.matchedExistingGuest, grandTotal: result.grandTotal, warnings: result.warnings, email });
+    if (ctx.tookOffline) await resyncChannelsAfterOffline(auth.service, auth.tenant.id, "offline booking synced");
+    const data = { reservationId: result.reservationId, confirmationCode: result.confirmationCode, matchedExistingGuest: result.matchedExistingGuest, grandTotal: result.grandTotal, warnings: result.warnings, email, ...(flags.some((f) => f.startsWith("Overbooked")) ? { overbooked: true } : {}) };
+    if (flags.length) return { needsAttention: `${flags.join(" ")} (${result.confirmationCode})`, entityType: "reservation", entityId: result.reservationId, result: data };
+    return { ok: true, entityType: "reservation", entityId: result.reservationId, result: data };
+      },
+    });
+    // The booking form offers a manager override on these.
+    if (out.body.code === "type_full") out.body.canOverride = true;
+    if (out.body.code === "restricted") out.body.canOverrideRestriction = true;
+    return NextResponse.json(out.body, { status: out.status });
   } catch (e) {
     if (e instanceof z.ZodError) return NextResponse.json({ error: e.issues[0]?.message ?? "Invalid request." }, { status: 400 });
     console.error("[reservations create]", e);

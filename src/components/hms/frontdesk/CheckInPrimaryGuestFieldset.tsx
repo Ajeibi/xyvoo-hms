@@ -7,11 +7,15 @@ import { FrontDeskPopoverSelect } from "@/components/hms/frontdesk/FrontDeskPopo
 import { NationalitySelect } from "@/components/hms/frontdesk/NationalitySelect";
 import { GuestTitleField } from "@/components/hms/frontdesk/GuestTitleField";
 import { Input } from "@/components/ui/input";
+import type { CheckInField, FieldMode } from "@/lib/hms/checkin-rules-shared";
 
 type PurposeOfVisit = "leisure" | "business" | "transit";
 type IdType = "passport" | "national_id" | "drivers_license";
 
-/** Extracted verbatim from FrontDeskCheckInForm.tsx (P2 refactor — no behavior change). */
+/**
+ * The main guest's details. Which of phone, email, address, nationality and ID the desk must fill in is the
+ * hotel's choice (Settings > Check-in & payment rules): `modeOf` says required, optional or hidden per field.
+ */
 export function CheckInPrimaryGuestFieldset({
   guestTitle,
   setGuestTitle,
@@ -24,12 +28,15 @@ export function CheckInPrimaryGuestFieldset({
   primaryEmailInput,
   setPrimaryEmailInput,
   nationality,
+  onNationalityChange,
   idType,
   setIdType,
   idNumber,
   idExpiryDate,
   dateOfBirth,
   onDateOfBirthChange,
+  address,
+  modeOf = defaultModeOf,
 }: {
   guestTitle: string;
   setGuestTitle: (v: string) => void;
@@ -49,7 +56,14 @@ export function CheckInPrimaryGuestFieldset({
   dateOfBirth?: string;
   /** Told whenever the date of birth changes, so the form can ask for a guardian for a minor. */
   onDateOfBirthChange?: (v: string) => void;
+  /** Told when the nationality changes: a guest from abroad may have more to fill in. */
+  onNationalityChange?: (code: string) => void;
+  address?: string | null;
+  /** The hotel's rule for each field, for this guest. */
+  modeOf?: (field: CheckInField) => FieldMode;
 }) {
+  const shown = (f: CheckInField) => modeOf(f) !== "hidden";
+  const req = (f: CheckInField) => modeOf(f) === "required";
   return (
     <fieldset className="space-y-4">
       <legend className="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-900">
@@ -102,10 +116,11 @@ export function CheckInPrimaryGuestFieldset({
           </label>
           <Input id="lastName" name="lastName" required defaultValue={lastName} className="h-10 rounded-xl" />
         </div>
+        {shown("phone") ? (
         <div className="space-y-2">
           <CheckInFieldLabelRow
             htmlFor="phone"
-            required
+            required={req("phone")}
             helpTitle="Phone"
             helpText="Guest phone in international (E.164) format with country code. Used for contact, optional SMS/WhatsApp, and folio notices."
           >
@@ -120,15 +135,17 @@ export function CheckInPrimaryGuestFieldset({
             placeholder="Phone number"
             className="phone-input-wrapper !rounded-xl"
             style={{ ["--PhoneInputCountryFlag-height" as string]: "1.1em" }}
-            aria-required
+            aria-required={req("phone")}
             aria-describedby="phone-hint"
           />
           <p id="phone-hint" className="text-xs text-slate-600">Include the country code, for example +234.</p>
         </div>
+        ) : null}
+        {shown("email") ? (
         <div className="space-y-2">
           <CheckInFieldLabelRow
             htmlFor="email"
-            required
+            required={req("email")}
             helpTitle="Email"
             helpText="Primary email for confirmations, e-folio, and guest communications. Must be reachable for this stay."
           >
@@ -138,22 +155,34 @@ export function CheckInPrimaryGuestFieldset({
             id="email"
             name="email"
             type="email"
-            required
+            required={req("email")}
             value={primaryEmailInput}
             onChange={(e) => setPrimaryEmailInput(e.target.value)}
             className="h-10 rounded-xl"
           />
         </div>
+        ) : null}
+        {shown("address") ? (
+          <div className="space-y-2 sm:col-span-2">
+            <CheckInFieldLabelRow htmlFor="address" required={req("address")} helpTitle="Home address" helpText="Where the guest lives, for the hotel's guest register.">
+              Home address
+            </CheckInFieldLabelRow>
+            <Input id="address" name="address" required={req("address")} defaultValue={address ?? undefined} maxLength={240} className="h-10 rounded-xl" />
+          </div>
+        ) : null}
         <div className="space-y-2">
           <CheckInFieldLabelRow
             htmlFor="nationality"
+            required={req("nationality")}
             helpTitle="Nationality"
             helpText="Guest's country. Search by name. Saved as the two-letter ISO code (e.g. NG). Used for guest statistics, immigration-related flags, and reporting."
           >
             Nationality
           </CheckInFieldLabelRow>
-          <NationalitySelect id="nationality" name="nationality" defaultValue={nationality ?? "NG"} />
+          <NationalitySelect id="nationality" name="nationality" defaultValue={nationality || "NG"} onChange={onNationalityChange} />
         </div>
+        {shown("idNumber") ? (
+        <>
         <div className="space-y-2">
           <CheckInFieldLabelRow
             htmlFor="idType"
@@ -177,19 +206,21 @@ export function CheckInPrimaryGuestFieldset({
         <div className="space-y-2">
           <CheckInFieldLabelRow
             htmlFor="idNumber"
-            required
+            required={req("idNumber")}
             helpTitle="ID number"
             helpText="Number on the guest’s ID document. Used for registration and audit; must match the document shown."
           >
             ID number
           </CheckInFieldLabelRow>
-          <Input id="idNumber" name="idNumber" required defaultValue={idNumber} className="h-10 rounded-xl" />
+          <Input id="idNumber" name="idNumber" required={req("idNumber")} defaultValue={idNumber} className="h-10 rounded-xl" />
         </div>
-        {idType !== "national_id" ? (
+        </>
+        ) : null}
+        {idType !== "national_id" && shown("idNumber") && shown("idExpiry") ? (
           <div className="space-y-2">
             <CheckInFieldLabelRow
               htmlFor="idExpiryDate"
-              required
+              required={req("idExpiry")}
               helpTitle="ID expiry"
               helpText="Expiry date of the ID. The property may refuse check-in if the document is expired per your policy."
             >
@@ -199,7 +230,7 @@ export function CheckInPrimaryGuestFieldset({
               id="idExpiryDate"
               name="idExpiryDate"
               type="date"
-              required
+              required={req("idExpiry")}
               defaultValue={idExpiryDate || undefined}
               className="h-10 rounded-xl"
             />
@@ -227,4 +258,9 @@ export function CheckInPrimaryGuestFieldset({
       </div>
     </fieldset>
   );
+}
+
+/** Before the hotel's rules are loaded: as the desk always was, nationality and ID required. */
+function defaultModeOf(field: CheckInField): FieldMode {
+  return field === "nationality" || field === "idNumber" || field === "idExpiry" ? "required" : "optional";
 }

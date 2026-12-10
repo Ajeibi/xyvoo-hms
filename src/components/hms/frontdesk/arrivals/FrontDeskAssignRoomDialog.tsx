@@ -14,6 +14,7 @@ import { BedDouble } from "lucide-react";
 import { HmsAlert, HmsIconBadge } from "@/components/hms/hms-ui";
 import type { AssignableRoomOption } from "@/lib/hms/arrivals-workbench";
 import { assignRoomApi, FrontDeskAssignRoomPicker } from "./FrontDeskAssignRoomPicker";
+import { useHmsMutate } from "@/components/hms/pwa/offline/useHmsMutate";
 
 export function FrontDeskAssignRoomDialog({
   slug,
@@ -38,6 +39,7 @@ export function FrontDeskAssignRoomDialog({
   onAssigned: () => void;
   canOverrideRoom: boolean;
 }) {
+  const mutate = useHmsMutate(slug);
   const [assignableRooms, setAssignableRooms] = useState<AssignableRoomOption[]>([]);
   const [roomUnitId, setRoomUnitId] = useState("");
   const [floorFilter, setFloorFilter] = useState("");
@@ -70,6 +72,9 @@ export function FrontDeskAssignRoomDialog({
       reservationId,
       roomUnitId,
       managerPin: managerPin || undefined,
+      mutate,
+      label: guestName,
+      roomCode: assignableRooms.find((r) => r.id === roomUnitId)?.roomCode ?? null,
     });
     setLoading(false);
     if (!result.ok) {

@@ -7,6 +7,12 @@ import type { FbOrderWithItems } from "@/lib/hms/fb-types";
 import { formatCurrencySymbol, formatPricingAmount } from "@/lib/hms/room-pricing";
 import { toastError, toastSuccess } from "@/lib/app-toast";
 import { requestNotificationsRefresh } from "@/lib/hms/notifications-bus";
+import { useHmsMutate } from "@/components/hms/pwa/offline/useHmsMutate";
+import { RC_CHECK_OUT_MAX_AGE_HOURS, RC_STAY_KINDS } from "@/lib/hms/pwa/offline/reception-actions";
+import { FOLIO_MONEY_MAX_AGE_HOURS, FOLIO_PAYMENT_KIND, folioRecordKey } from "@/lib/hms/pwa/offline/folio-actions";
+import { useOffline } from "@/components/hms/pwa/offline/offline-context";
+import { useReceiptSeries } from "@/components/hms/pwa/offline/useReceiptSeries";
+import { printOfflineReceipt } from "@/components/hms/frontdesk/offline-receipt";
 import { ExtraNightsNotice, type ExtraNightsInfo } from "@/components/hms/frontdesk/folio/ExtraNightsNotice";
 import { CheckoutStayBill } from "@/components/hms/frontdesk/checkout/CheckoutStayBill";
 import { CheckoutDiscountForm } from "@/components/hms/frontdesk/checkout/CheckoutDiscountForm";
@@ -92,6 +98,9 @@ export function FrontDeskCheckoutDialog({
   initialReservationId?: string;
 }) {
   const router = useRouter();
+  const mutate = useHmsMutate(slug);
+  const { state: offlineState } = useOffline();
+  const series = useReceiptSeries(slug, offlineState.ready && offlineState.online);
   const [step, setStep] = useState<Step>("find");
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
@@ -269,18 +278,49 @@ export function FrontDeskCheckoutDialog({
   }, [open, initialRoomCode, initialReservationId]);
 
   const postManualPayment = async () => {
-    const amount = Number(manualPayAmount);
+    const amount = Math.round(Number(manualPayAmount) * 100) / 100;
     if (!amount || amount <= 0) return true;
-    const res = await fetch("/api/hotel/folio/payments", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ slug, reservationId, amount, method: manualMethod, posTerminalId: manualMethod === "pos" ? manualTerminalId || null : null }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      toastError("Payment failed", data.error ?? "Try again.");
+    const online = offlineState.online;
+    if (!online && manualMethod === "direct_bill") {
+      toastError("Payment failed", "Direct bill needs a connection. Take cash or card now, or try again when you are back online.");
       return false;
     }
+    // Offline (OF-6/OF-7) the payment waits on this device under the stay's key, so it is sent before the
+    // check-out that follows it, with a receipt number from this device's own series.
+    const deviceReceiptNo = online ? null : series.take();
+    const confirmationCode = hits.find((h) => h.reservationId === reservationId)?.confirmationCode ?? "";
+    const r = await mutate({
+      endpoint: "/api/hotel/folio/payments",
+      kind: FOLIO_PAYMENT_KIND,
+      recordKey: folioRecordKey(reservationId),
+      maxAgeHours: FOLIO_MONEY_MAX_AGE_HOURS,
+      label: `Payment ${amount.toFixed(2)} (${manualMethod === "pos" ? "card machine" : manualMethod === "cash" ? "cash" : "direct bill"}), booking ${confirmationCode}${deviceReceiptNo ? `, receipt ${deviceReceiptNo}` : ""}`,
+      payload: {
+        reservationId,
+        amount,
+        method: manualMethod,
+        posTerminalId: manualMethod === "pos" ? manualTerminalId || null : null,
+        ...(deviceReceiptNo ? { deviceReceiptNo } : {}),
+      },
+    });
+    if (r.kind === "refused") {
+      toastError("Payment failed", r.message || "Try again.");
+      return false;
+    }
+    if (r.kind === "queued") {
+      if (deviceReceiptNo) {
+        printOfflineReceipt(
+          { reservationId, guestName: guestName || "Guest", roomCode: roomCode || null, confirmationCode },
+          currency,
+          { receiptNo: deviceReceiptNo, amount, method: manualMethod, reference: "", at: new Date().toISOString() },
+        );
+        toastSuccess(`Payment kept on this device, receipt ${deviceReceiptNo}`, "It is sent when the connection is back. Not synced yet.");
+      } else {
+        toastSuccess("Payment kept on this device", "It is sent when the connection is back. Not synced yet.");
+      }
+      return true;
+    }
+    const data = (r.data ?? {}) as { cashFloatAutoOpened?: boolean };
     if (data.cashFloatAutoOpened) {
       setCashFloatActive(true);
       toastSuccess("Cash float opened", "Drawer session started for this shift.");
@@ -298,25 +338,34 @@ export function FrontDeskCheckoutDialog({
         const paid = await postManualPayment();
         if (!paid) return;
       }
-      const res = await fetch("/api/hotel/frontdesk/checkout", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          slug,
+      const r = await mutate({
+        endpoint: "/api/hotel/frontdesk/checkout",
+        kind: RC_STAY_KINDS.checkOut,
+        label: roomCode ? `Check out room ${roomCode}` : "Check out guest",
+        recordKey: `rc-stay:${reservationId}`,
+        maxAgeHours: RC_CHECK_OUT_MAX_AGE_HOURS,
+        payload: {
           reservationId,
           roomCode: roomCode || undefined,
           overrideBalance,
-        }),
+          // What the bill showed on this device: offline, anything still owed stays on the bill after check-out.
+          localBalance: Math.round(remainingAfterPayment * 100) / 100,
+        },
       });
-      const data = await res.json();
-      if (!res.ok) {
-        const msg =
-          data.balance != null ? `${data.error} (${data.balance})` : data.error ?? "Checkout failed.";
-        setError(msg);
-        toastError("Checkout failed", msg);
+      if (r.kind === "refused") {
+        setError(r.message || "Checkout failed.");
+        toastError("Checkout failed", r.message || "Checkout failed.");
         await loadFolio(reservationId);
         return;
       }
+      if (r.kind === "queued") {
+        toastSuccess(roomCode ? `Room ${roomCode} check-out kept on this device` : "Check-out kept on this device", "It is sent when the connection is back. Not synced yet.");
+        onOpenChange(false);
+        router.refresh();
+        return;
+      }
+      if (r.outcome === "needs_attention" && r.message) toastError("Check-out needs a look", r.message);
+      const data = r.data as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
       toastSuccess(
         roomCode ? `Room ${roomCode} checked out` : "Guest checked out successfully",
         `${

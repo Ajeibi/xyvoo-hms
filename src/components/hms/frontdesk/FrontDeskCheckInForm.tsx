@@ -19,6 +19,7 @@ import { normaliseGuestTitle } from "@/lib/hms/guest-title";
 import { CheckInPrimaryGuestFieldset } from "@/components/hms/frontdesk/CheckInPrimaryGuestFieldset";
 import { CheckInGuardianFieldset, emptyGuardian, validateGuardian } from "@/components/hms/frontdesk/CheckInGuardianFieldset";
 import { isMinorOn } from "@/lib/hms/guest-age";
+import { DEFAULT_CHECKIN_RULES, fieldModeFor, isForeignGuest, missingMessage, missingRequired, type CheckInField, type CheckInRules } from "@/lib/hms/checkin-rules-shared";
 import type { GuardianDetails } from "@/lib/hms/walk-in-check-in-payload";
 import { CheckInRateSummaryCard } from "@/components/hms/frontdesk/CheckInRateSummaryCard";
 import { CheckInRegistrationComplianceFieldset } from "@/components/hms/frontdesk/CheckInRegistrationComplianceFieldset";
@@ -84,6 +85,10 @@ type FrontDeskCheckInFormProps = {
   cards?: boolean;
   /** The hotel's prices (rate plans, seasons, weekends). Without it every night is the room type's Settings rate. */
   rateBook?: RateBook;
+  /** The hotel's check-in form rules: which guest details are required, optional or hidden. */
+  checkInRules?: CheckInRules;
+  /** The hotel's 2-letter country, to tell guests from abroad apart. */
+  hotelCountry?: string;
 };
 
 /** Groups fields into meaning-coloured cards, or plain stacked sections when the page already supplies a card. */
@@ -140,6 +145,8 @@ export function FrontDeskCheckInForm({
   existingReservationId,
   cards,
   rateBook,
+  checkInRules = DEFAULT_CHECKIN_RULES,
+  hotelCountry = "NG",
 }: FrontDeskCheckInFormProps) {
   const useCards = cards ?? mode !== "reserve";
   const router = useRouter();
@@ -222,6 +229,9 @@ export function FrontDeskCheckInForm({
   const [childGuests, setChildGuests] = useState<MinorGuest[]>(initialData?.childGuests ?? []);
   const [infantGuests, setInfantGuests] = useState<MinorGuest[]>(initialData?.infantGuests ?? []);
   const [primaryDob, setPrimaryDob] = useState(initialData?.dateOfBirth ?? "");
+  const [nationalityField, setNationalityField] = useState(() => (initialData?.nationality?.trim() || hotelCountry || "NG").toUpperCase());
+  const guestFromAbroad = isForeignGuest(nationalityField, hotelCountry);
+  const modeOf = (f: CheckInField) => fieldModeFor(checkInRules, f, guestFromAbroad);
   const [guardian, setGuardian] = useState<GuardianDetails>(() => initialData?.guardian ?? emptyGuardian());
   // A main guest under 18 on the arrival day can't check in on their own.
   const primaryIsMinor = isMinorOn(primaryDob, arrivalDate);
@@ -444,8 +454,8 @@ export function FrontDeskCheckInForm({
     setChildrenInput(String(children));
     setInfantsInput(String(infants));
 
-    const phoneE164 = phone?.trim() ?? "";
-    if (!phoneE164 || !isValidPhoneNumber(phoneE164)) {
+    const phoneE164 = modeOf("phone") === "hidden" ? "" : (phone?.trim() ?? "");
+    if (phoneE164 && !isValidPhoneNumber(phoneE164)) {
       setError("Enter a valid phone number, including country code.");
       return;
     }
@@ -483,9 +493,31 @@ export function FrontDeskCheckInForm({
         ? NATIONAL_ID_ID_EXPIRY_PLACEHOLDER
         : String(form.get("idExpiryDate") ?? "").trim();
 
-    if (idTypeField !== "national_id" && !/^\d{4}-\d{2}-\d{2}$/.test(idExpiryDate)) {
-      setError("Enter the ID expiry date.");
+    if (idTypeField !== "national_id" && idExpiryDate && !/^\d{4}-\d{2}-\d{2}$/.test(idExpiryDate)) {
+      setError("Enter the ID expiry date like 2030-01-31.");
       return;
+    }
+
+    // The hotel's check-in form rules: one message listing everything still missing. A booking made ahead
+    // may leave these out; they are asked for when the guest arrives.
+    if (mode === "check_in") {
+      const missing = missingRequired(
+        checkInRules,
+        {
+          phone: phoneE164,
+          email: String(form.get("email") ?? "").trim(),
+          address: String(form.get("address") ?? "").trim(),
+          nationality: nationalityField,
+          idType: idTypeField,
+          idNumber: String(form.get("idNumber") ?? "").trim(),
+          idExpiryDate: idTypeField === "national_id" ? "" : idExpiryDate,
+        },
+        { hotelCountry, channel: "desk" },
+      );
+      if (missing.length) {
+        setError(missingMessage(missing));
+        return;
+      }
     }
 
     const primaryEmail = String(form.get("email") ?? "").trim();
@@ -528,7 +560,8 @@ export function FrontDeskCheckInForm({
       lastName: String(form.get("lastName") ?? "").trim(),
       phone: phoneE164,
       email: String(form.get("email") ?? "").trim(),
-      nationality: String(form.get("nationality") ?? "NG").trim().toUpperCase().slice(0, 2),
+      address: String(form.get("address") ?? "").trim() || null,
+      nationality: nationalityField.trim().toUpperCase().slice(0, 2),
       idType: idTypeField,
       idNumber: String(form.get("idNumber") ?? "").trim(),
       idExpiryDate,
@@ -704,7 +737,10 @@ export function FrontDeskCheckInForm({
             setPhone={setPhone}
             primaryEmailInput={primaryEmailInput}
             setPrimaryEmailInput={setPrimaryEmailInput}
-            nationality={initialData?.nationality}
+            nationality={nationalityField}
+            onNationalityChange={(c) => setNationalityField(c.toUpperCase())}
+            address={initialData?.address}
+            modeOf={modeOf}
             idType={idTypeField}
             setIdType={setIdTypeField}
             idNumber={initialData?.idNumber}

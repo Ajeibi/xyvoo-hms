@@ -6,6 +6,8 @@ import { CalendarDays, Mail } from "lucide-react";
 import { HmsCard, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { CancelBookingDialog } from "@/components/hms/reservations/CancelBookingDialog";
 import { toastError, toastSuccess } from "@/lib/app-toast";
+import { useHmsMutate } from "@/components/hms/pwa/offline/useHmsMutate";
+import { useOffline } from "@/components/hms/pwa/offline/offline-context";
 import type { ReservationEmailLogRow } from "@/lib/hms/reservation-emails";
 
 const KIND_LABEL: Record<string, string> = { confirmation: "Confirmation", change: "Change notice", cancellation: "Cancellation notice" };
@@ -36,6 +38,8 @@ export function ReservationManageCard({
   cancelInfo: string | null;
 }) {
   const router = useRouter();
+  const mutate = useHmsMutate(slug);
+  const { state: offlineState } = useOffline();
   const [arrival, setArrival] = useState(arrivalDay);
   const [departure, setDeparture] = useState(departureDay);
   const [preview, setPreview] = useState<string[] | null>(null);
@@ -83,6 +87,9 @@ export function ReservationManageCard({
   }, [reservationId, slug]);
 
   const send = async (apply: boolean) => {
+    // Offline the price check can't run: the change is kept on the device and the hotel checks the rooms and
+    // prices it when it arrives; a clash lands in Needs attention (offline plan OF-7).
+    if (apply || (offlineState.ready && !offlineState.online)) return applyChange();
     setBusy(true);
     const res = await fetch(`/api/hotel/reservations/${reservationId}/change`, {
       method: "POST",
@@ -112,6 +119,33 @@ export function ReservationManageCard({
       return;
     }
     toastSuccess("Booking changed", "The new dates are saved.");
+    setPreview(null);
+    setRestrictions([]);
+    setOverride(null);
+    router.refresh();
+  };
+
+  // The checked change goes through the shared write path, so a connection that drops here keeps it on the device.
+  const applyChange = async () => {
+    setBusy(true);
+    const r = await mutate({
+      endpoint: `/api/hotel/reservations/${reservationId}/change`,
+      kind: "rc-reservation-change",
+      label: `Change booking dates to ${arrival} – ${departure}`,
+      recordKey: `rc-stay:${reservationId}`,
+      maxAgeHours: 72,
+      payload: { arrivalDay: arrival, departureDay: departure, restrictionOverrideReason: override?.reason.trim() || undefined, managerPin: override?.pin || undefined },
+    });
+    setBusy(false);
+    if (r.kind === "refused") {
+      setPreview(null);
+      if (r.code === "restricted" || r.status === 403) setOverride((o) => o ?? { reason: "", pin: "" });
+      toastError("Not changed", r.message || "Please try again.");
+      return;
+    }
+    if (r.kind === "queued") toastSuccess("Change kept on this device", "The new dates are sent when the connection is back. Not synced yet.");
+    else if (r.outcome === "needs_attention" && r.message) toastSuccess("Booking changed, needs a look", r.message);
+    else toastSuccess("Booking changed", "The new dates are saved.");
     setPreview(null);
     setRestrictions([]);
     setOverride(null);
@@ -170,7 +204,7 @@ export function ReservationManageCard({
               <input type="date" className={`${hmsInput} mt-1`} min={arrival} value={departure} onChange={(e) => { setDeparture(e.target.value); setPreview(null); setRestrictions([]); setOverride(null); }} />
             </label>
             <button type="button" className={hmsButton.small} disabled={busy || !changed || !arrival || !departure} onClick={() => send(false)}>
-              Check the change
+              {offlineState.ready && !offlineState.online ? "Save the change offline" : "Check the change"}
             </button>
           </div>
           {preview ? (

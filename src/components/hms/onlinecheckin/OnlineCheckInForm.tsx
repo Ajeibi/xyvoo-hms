@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Loader2, Camera } from "lucide-react";
 import { SignaturePad } from "@/components/hms/SignaturePad";
 import { ALL_COUNTRIES } from "@/lib/store/countries";
-import { ARRIVAL_TIMES, idRequired, MINOR_ONLINE_CHECKIN_MESSAGE, type IdPolicy } from "@/lib/hms/online-checkin-shared";
+import { ARRIVAL_TIMES, MINOR_ONLINE_CHECKIN_MESSAGE } from "@/lib/hms/online-checkin-shared";
+import { DEFAULT_CHECKIN_RULES, fieldModeFor, isForeignGuest, type CheckInField, type CheckInRules } from "@/lib/hms/checkin-rules-shared";
 import { isMinorOn } from "@/lib/hms/guest-age";
 import { cn } from "@/lib/utils";
 
@@ -21,7 +22,8 @@ type Stay = {
   minor: boolean;
   depositDue: number;
   idRequired: boolean;
-  idPolicy: IdPolicy;
+  /** The hotel's check-in form rules: which details are required, optional or not asked. */
+  rules?: CheckInRules;
   hotelCountry: string;
   idPhotos: number;
   completed: boolean;
@@ -95,7 +97,7 @@ export function OnlineCheckInForm({ token }: { token: string }) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          phone,
+          phone: phone.trim(),
           email: email.trim() || null,
           nationality,
           dateOfBirth,
@@ -143,8 +145,13 @@ export function OnlineCheckInForm({ token }: { token: string }) {
   const minor = stay.minor || isMinorOn(dateOfBirth, arrivalDay);
   if (stay.minor) return <MinorNotice hotel={stay.hotel} />;
 
-  const needId = idRequired(stay.idPolicy, nationality, stay.hotelCountry);
-  const ready = phone.trim().length >= 6 && /^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth) && !minor && agreed && signature && (!needId || photos > 0);
+  const foreign = isForeignGuest(nationality, stay.hotelCountry);
+  const modeOf = (f: CheckInField) => fieldModeFor(stay.rules ?? DEFAULT_CHECKIN_RULES, f, foreign);
+  const needId = modeOf("idPhoto") === "required";
+  const askId = modeOf("idPhoto") !== "hidden";
+  const phoneOk = modeOf("phone") !== "required" || phone.trim().length >= 6;
+  const emailOk = modeOf("email") !== "required" || email.includes("@");
+  const ready = phoneOk && emailOk && /^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth) && !minor && agreed && signature && (!needId || photos > 0);
 
   return (
     <form
@@ -173,14 +180,18 @@ export function OnlineCheckInForm({ token }: { token: string }) {
       ) : null}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <label className="space-y-1 text-sm font-medium text-slate-900">
-          Phone number
-          <input className={fieldClass} inputMode="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
-        </label>
-        <label className="space-y-1 text-sm font-medium text-slate-900">
-          Email (optional)
-          <input className={fieldClass} type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-        </label>
+        {modeOf("phone") !== "hidden" ? (
+          <label className="space-y-1 text-sm font-medium text-slate-900">
+            Phone number{modeOf("phone") === "required" ? "" : " (optional)"}
+            <input className={fieldClass} inputMode="tel" autoComplete="tel" required={modeOf("phone") === "required"} value={phone} onChange={(e) => setPhone(e.target.value)} />
+          </label>
+        ) : null}
+        {modeOf("email") !== "hidden" ? (
+          <label className="space-y-1 text-sm font-medium text-slate-900">
+            Email{modeOf("email") === "required" ? "" : " (optional)"}
+            <input className={fieldClass} type="email" autoComplete="email" required={modeOf("email") === "required"} value={email} onChange={(e) => setEmail(e.target.value)} />
+          </label>
+        ) : null}
         <label className="space-y-1 text-sm font-medium text-slate-900">
           Country you are from
           <select className={cn(fieldClass, "cursor-pointer")} value={nationality} onChange={(e) => setNationality(e.target.value)}>
@@ -224,9 +235,9 @@ export function OnlineCheckInForm({ token }: { token: string }) {
         <textarea className={cn(fieldClass, "min-h-[90px] py-2")} maxLength={500} value={requests} onChange={(e) => setRequests(e.target.value)} />
       </label>
 
-      {needId ? (
+      {askId ? (
         <div className="space-y-2">
-          <p className="text-sm font-medium text-slate-900">Photo of your ID</p>
+          <p className="text-sm font-medium text-slate-900">Photo of your ID{needId ? "" : " (optional)"}</p>
           <p className="text-xs text-slate-600">A passport or national ID. Only the hotel can see it.</p>
           <input
             ref={fileInput}

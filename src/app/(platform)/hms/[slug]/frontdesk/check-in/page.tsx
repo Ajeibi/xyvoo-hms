@@ -11,6 +11,7 @@ import { getSessionUser } from "@/lib/supabase/auth-server";
 import type { CheckInRoomUnit } from "@/lib/hms/check-in-room-units";
 import { normalizePricingSetup, normalizeRoomTypes } from "@/lib/hms/room-pricing";
 import { rateBookFor } from "@/lib/hms/rates/book";
+import { loadCheckInContext } from "@/lib/hms/checkin-rules";
 
 export default async function FrontDeskCheckInPage({
   params,
@@ -27,6 +28,8 @@ export default async function FrontDeskCheckInPage({
   const defaultDepartureTime = pricing.checkOutTime;
 
   const rateBook = tenant?.id ? await rateBookFor(createServerSupabaseClient(), tenant.id, roomTypes, pricing) : undefined;
+  // The hotel's check-in form rules: which guest details are required, optional or hidden.
+  const checkInContext = tenant?.id ? await loadCheckInContext(createServerSupabaseClient(), tenant.id) : null;
   let roomUnits: CheckInRoomUnit[] = [];
   let checkInStaffOptions: Awaited<ReturnType<typeof fetchCheckInStaffOptions>> = [];
 
@@ -112,6 +115,8 @@ export default async function FrontDeskCheckInPage({
               defaultCheckedInByUserId={defaultCheckedInByUserId}
               defaultRoomCode={room}
               pricing={pricing}
+              checkInRules={checkInContext ? { fields: checkInContext.rules.fields, foreignRequired: checkInContext.rules.foreignRequired } : undefined}
+              hotelCountry={checkInContext?.hotelCountry}
               rateBook={rateBook}
               defaultDepartureTime={defaultDepartureTime}
             />

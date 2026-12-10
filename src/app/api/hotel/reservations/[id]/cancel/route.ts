@@ -5,10 +5,17 @@ import { cancelReservation, previewCancellation } from "@/lib/hms/reservation-ca
 import { sendReservationEmail } from "@/lib/hms/reservation-emails";
 import { notifyReservationCancelled } from "@/lib/hms/notification-rules";
 import { REFUND_METHODS } from "@/lib/hms/folio-refunds";
+import { offlineMetaSchema, runOfflineAction, type OfflineOutcome } from "@/lib/hms/offline-contract";
+import { resyncChannelsAfterOffline } from "@/lib/hms/offline-stays";
+
+/** A cancellation made with no connection is accepted for three days. */
+const CANCEL_MAX_AGE_HOURS = 72;
 
 /**
  * GET  /api/hotel/reservations/:id/cancel?slug= — what cancelling now would cost, and the deposits held.
  * POST — cancel it. Waiving the fee or settling a deposit needs a manager (their PIN, or an admin).
+ * Offline (plan OF-7): a cancellation can wait on a device; if the guest checked in meanwhile it is not done,
+ * and both versions go to Needs attention.
  */
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -21,7 +28,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   return NextResponse.json({ ...result.preview, isManager: auth.isAdmin });
 }
 
-const Body = z.object({
+const Body = offlineMetaSchema.extend({
   slug: z.string().min(1),
   reason: z.string().trim().min(1, "Say why the booking is being cancelled.").max(300),
   waiveFee: z.boolean().optional(),
@@ -48,13 +55,32 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       );
     }
 
+    const out = await runOfflineAction({
+      service: auth.service,
+      tenantId: auth.tenant.id,
+      userId: auth.user.id,
+      kind: "rc-reservation-cancel",
+      endpoint: "/api/hotel/reservations/[id]/cancel",
+      meta: body,
+      maxAgeHours: CANCEL_MAX_AGE_HOURS,
+      handler: async (ctx): Promise<OfflineOutcome> => {
     const { data: before } = await auth.service
       .schema("hotel")
       .from("reservations")
-      .select("confirmation_code,reservation_guests(is_primary,guests(first_name,last_name))")
+      .select("confirmation_code,status,checked_in_at,reservation_guests(is_primary,guests(first_name,last_name))")
       .eq("tenant_id", auth.tenant.id)
       .eq("id", id)
       .maybeSingle();
+    if (!before) return { refused: "That booking wasn't found.", status: 404 };
+    // Already cancelled elsewhere: nothing more to do.
+    if (ctx.tookOffline && before.status === "cancelled") return { duplicate: true, result: { alreadyCancelled: true } };
+    if (ctx.tookOffline && before.status !== "confirmed") {
+      return {
+        refused: `Cancellation not saved for ${before.confirmation_code}. This device: cancelled with no connection (${body.reason}). Server: the booking is ${String(before.status).replace("_", " ")}${before.status === "checked_in" ? " (the guest has arrived)" : ""}. Check with the guest.`,
+        code: "conflict",
+        status: 409,
+      };
+    }
 
     const result = await cancelReservation(auth.service, {
       tenantId: auth.tenant.id,
@@ -65,7 +91,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       waiveFee: body.waiveFee,
       depositDecisions: body.depositDecisions,
     });
-    if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
+    if (!result.ok) return { refused: result.error, status: 400 };
 
     type G = { first_name: string; last_name: string };
     const links = (before?.reservation_guests ?? []) as { is_primary: boolean; guests: G | G[] | null }[];
@@ -83,7 +109,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       const sent = await sendReservationEmail(auth.service, { tenantId: auth.tenant.id, reservationId: id, kind: "cancellation", userId: auth.user.id });
       email = { status: sent.status, reason: sent.reason };
     }
-    return NextResponse.json({ ok: true, fee: result.fee, feeStatus: result.feeStatus, depositErrors: result.depositErrors, email });
+    if (ctx.tookOffline) await resyncChannelsAfterOffline(auth.service, auth.tenant.id, "offline cancellation synced");
+    return { ok: true, entityType: "reservation", entityId: id, result: { fee: result.fee, feeStatus: result.feeStatus, depositErrors: result.depositErrors, email } };
+      },
+    });
+    return NextResponse.json(out.body, { status: out.status });
   } catch (e) {
     if (e instanceof z.ZodError) return NextResponse.json({ error: e.issues[0]?.message ?? "Invalid request." }, { status: 400 });
     console.error("[reservations cancel]", e);

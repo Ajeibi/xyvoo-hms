@@ -6,8 +6,35 @@ import { assignRoomApi } from "@/components/hms/frontdesk/arrivals/FrontDeskAssi
 import type { ArrivalDetailPayload, ArrivalWorkbenchRow } from "@/lib/hms/arrivals-workbench";
 import type { ArrivalsRoleCapabilities } from "@/lib/hms/arrivals-rbac";
 import type { CheckInStaffOption } from "@/lib/hms/check-in-staff-options";
+import { useHmsMutate } from "@/components/hms/pwa/offline/useHmsMutate";
+import { useOffline } from "@/components/hms/pwa/offline/offline-context";
+import { CHECKIN_FIELDS, missingMessage, type CheckInField } from "@/lib/hms/checkin-rules-shared";
+import { RC_CHECK_IN_MAX_AGE_HOURS, RC_STAY_KINDS, arrivalOverlay } from "@/lib/hms/pwa/offline/reception-actions";
 
 export type CheckInStep = "verify" | "payment" | "room" | "confirm" | "done";
+
+/** Guest details the hotel's check-in rules ask for that the booking did not have, typed in at the desk. */
+export type MissingGuestDetails = {
+  phone?: string;
+  email?: string;
+  address?: string;
+  nationality?: string;
+  idType?: "passport" | "national_id" | "drivers_license";
+  idNumber?: string;
+  idExpiryDate?: string;
+};
+
+/** Which of the missing fields the desk has not filled in yet. */
+export function stillMissing(missing: CheckInField[], d: MissingGuestDetails): CheckInField[] {
+  return missing.filter((f) => {
+    if (f === "idExpiry") return (d.idType ?? "passport") !== "national_id" && !d.idExpiryDate?.trim();
+    if (f === "phone") return (d.phone ?? "").replace(/\D/g, "").length < 5;
+    if (f === "email") return !(d.email ?? "").includes("@");
+    if (f === "idPhoto") return false;
+    const v = d[f as "address" | "nationality" | "idNumber"];
+    return !v?.trim();
+  });
+}
 
 /** Only these three fields are ever read — kept minimal so any reservation list (Arrivals, the
  * full Reservations list) can drive a check-in without needing the full workbench row shape. */
@@ -36,6 +63,8 @@ export function useReservationCheckIn({
   defaultCheckedInByUserId: string | null;
   onSuccess: () => void;
 }) {
+  const mutate = useHmsMutate(slug);
+  const online = useOffline().state.online;
   const [step, setStep] = useState<CheckInStep>("verify");
   const [detail, setDetail] = useState<ArrivalDetailPayload | null>(null);
   const [loading, setLoading] = useState(false);
@@ -46,14 +75,23 @@ export function useReservationCheckIn({
   const [managerPin, setManagerPin] = useState("");
   const [checkedInByUserId, setCheckedInByUserId] = useState("");
   /** The room-service PIN and "My stay" link made at check-in; shown once on the done step. */
+  const [doneQueued, setDoneQueued] = useState(false);
   const [roomOrder, setRoomOrder] = useState<{ pin: string; linkToken: string | null } | null>(null);
+  /** Fields the hotel's rules need before check-in that the booking lacks, and what the desk typed for them. */
+  const [missingFields, setMissingFields] = useState<CheckInField[]>([]);
+  const [guestDetails, setGuestDetails] = useState<MissingGuestDetails>({});
 
+  const rowId = row?.id ?? null;
+  const staffKey = checkInStaffOptions.map((o) => o.userId).join(",");
   useEffect(() => {
     if (!active || !row) return;
     setStep("verify");
+    setDoneQueued(false);
     setRoomOrder(null);
     setError(null);
     setManagerPin("");
+    setMissingFields([]);
+    setGuestDetails({});
     const staffDefault =
       defaultCheckedInByUserId && checkInStaffOptions.some((o) => o.userId === defaultCheckedInByUserId)
         ? defaultCheckedInByUserId
@@ -70,10 +108,16 @@ export function useReservationCheckIn({
         setDetail(d);
         setRoomUnitId(d.reservation.roomUnitId ?? "");
         setGuestRemarks(d.reservation.guestRemarks ?? "");
+        setMissingFields(Array.isArray(d.checkIn?.missing) ? d.checkIn.missing : []);
+        const idType = d.checkIn?.idType;
+        if (idType === "passport" || idType === "national_id" || idType === "drivers_license") setGuestDetails({ idType });
       })
       .catch((e) => setError(e instanceof Error ? e.message : "Failed to load"))
       .finally(() => setLoading(false));
-  }, [active, row, slug, checkInStaffOptions, defaultCheckedInByUserId]);
+    // Reset only when another booking is opened: the arrivals list refreshes on its own and
+    // hands over fresh row objects, which must not throw the desk back to step 1.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, rowId, slug, staffKey, defaultCheckedInByUserId]);
 
   const settlementLabel = useMemo(() => {
     const m = detail?.reservation.settlementMethod;
@@ -87,6 +131,8 @@ export function useReservationCheckIn({
 
   async function assignRoomIfNeeded() {
     if (!row || !roomUnitId || roomUnitId === detail?.reservation.roomUnitId) return true;
+    // Offline the check-in itself carries the room (and the server re-checks it when it syncs).
+    if (!online) return true;
     const result = await assignRoomApi({
       slug,
       reservationId: row.id,
@@ -101,8 +147,21 @@ export function useReservationCheckIn({
     return true;
   }
 
+  /** Moves past the first step only once the details the hotel's rules need are filled in. */
+  function detailsReady(): boolean {
+    const left = stillMissing(missingFields, guestDetails);
+    if (left.length) {
+      setError(missingMessage(left));
+      setStep("verify");
+      return false;
+    }
+    setError(null);
+    return true;
+  }
+
   async function completeCheckIn() {
     if (!row || !capabilities.canCheckIn) return;
+    if (!detailsReady()) return;
     if (!checkInStaffOptions.length) {
       setError("No hotel staff found. Add team members under Settings before check-in.");
       return;
@@ -118,24 +177,54 @@ export function useReservationCheckIn({
       setLoading(false);
       return;
     }
-    const res = await fetch(`/api/hotel/frontdesk/arrivals/${row.id}/check-in`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        slug,
+    const roomCode = detail?.assignableRooms.find((r) => r.id === roomUnitId)?.roomCode;
+    const r = await mutate({
+      endpoint: `/api/hotel/frontdesk/arrivals/${row.id}/check-in`,
+      kind: RC_STAY_KINDS.checkIn,
+      label: `Check in ${row.guestName}${roomCode ? ` to room ${roomCode}` : ""} (${row.confirmationCode})`,
+      recordKey: `rc-stay:${row.id}`,
+      maxAgeHours: RC_CHECK_IN_MAX_AGE_HOURS,
+      overlay: arrivalOverlay(row.id, {
+        status: "checked_in",
+        ...(roomUnitId ? { roomUnitId, roomCode: roomCode ?? null } : {}),
+      }),
+      payload: {
         checkedInByUserId: checkedInByUserId.trim(),
         roomUnitId: roomUnitId || undefined,
         guestRemarks,
         managerPin: managerPin || undefined,
-      }),
+        ...(missingFields.length ? { guestDetails: sentDetails(missingFields, guestDetails) } : {}),
+      },
     });
-    const data = await res.json();
     setLoading(false);
-    if (!res.ok) {
-      const msg = data.error ?? "Check-in failed";
+    if (r.kind === "refused") {
+      const msg = r.message || "Check-in failed";
       setError(msg);
       toastError("Check-in failed", msg);
-      if (data.requiresPin) setStep("room");
+      if (r.status === 403) setStep("room");
+      if (r.code === "missing_details") {
+        // Rules changed since the booking was opened: ask for what the server says is missing.
+        const fromServer = (r as { missing?: unknown }).missing;
+        if (Array.isArray(fromServer)) setMissingFields(fromServer.filter((f): f is CheckInField => (CHECKIN_FIELDS as readonly string[]).includes(f)));
+        setStep("verify");
+      }
+      return;
+    }
+    if (r.kind === "queued") {
+      toastSuccess("Check-in kept on this device", `${row.confirmationCode} is checked in when the connection is back. Not synced yet.`);
+      setRoomOrder(null);
+      setDoneQueued(true);
+      setStep("done");
+      onSuccess();
+      return;
+    }
+    const data = r.data;
+    if (r.outcome === "needs_attention") {
+      // The server parked it in Needs attention: the guest is not checked in.
+      const msg = r.message || "This check-in needs a look in Needs attention.";
+      setError(msg);
+      toastError("Check-in needs a look", msg);
+      onSuccess();
       return;
     }
     toastSuccess("Guest checked in", row.confirmationCode);
@@ -162,5 +251,25 @@ export function useReservationCheckIn({
     settlementLabel,
     completeCheckIn,
     roomOrder,
+    doneQueued,
+    missingFields,
+    guestDetails,
+    setGuestDetails,
+    detailsReady,
   };
+}
+
+/** Only the fields that were missing go to the server, trimmed. */
+function sentDetails(missing: CheckInField[], d: MissingGuestDetails): MissingGuestDetails {
+  const out: MissingGuestDetails = {};
+  if (missing.includes("phone") && d.phone) out.phone = d.phone.trim();
+  if (missing.includes("email") && d.email) out.email = d.email.trim();
+  if (missing.includes("address") && d.address) out.address = d.address.trim();
+  if (missing.includes("nationality") && d.nationality) out.nationality = d.nationality.trim().toUpperCase();
+  if (missing.includes("idNumber") || missing.includes("idExpiry")) {
+    if (d.idType) out.idType = d.idType;
+    if (d.idNumber) out.idNumber = d.idNumber.trim();
+    if (d.idExpiryDate && d.idType !== "national_id") out.idExpiryDate = d.idExpiryDate;
+  }
+  return out;
 }

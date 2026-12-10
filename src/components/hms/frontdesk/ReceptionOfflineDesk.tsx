@@ -13,7 +13,12 @@ import {
   ONLINE_ONLY_ACTIONS,
   RC_REQUEST_DEPARTMENTS,
   RC_SNAPSHOT,
+  assignRoomAction,
+  checkInAction,
+  checkOutAction,
   formatOwed,
+  freeRoomsAsOf,
+  pendingStayChange,
   guestNoteAction,
   paymentAction,
   pendingPaymentTotal,
@@ -55,8 +60,96 @@ function OnlineOnlyButton({ label, reason }: { label: string; reason: string }) 
 
 function resultText(r: ReceptionRunResult) {
   if (r.kind === "queued") return "Saved on this device. It is sent when the connection is back.";
-  if (r.kind === "sent") return "Sent.";
+  if (r.kind === "sent") return r.message ?? "Sent.";
   return r.message;
+}
+
+/**
+ * Check-in, check-out or a room for a stay, with no connection (OF-7). Rooms offered are the ones free in the saved
+ * copy, of the guest's type, minus any this device has given out since. Another desk may still have taken one: the
+ * server settles that when it syncs (the booking is kept without a room, and free rooms are suggested).
+ */
+function StayActionForm({
+  slug,
+  mode,
+  stay,
+  snapshot,
+  owed,
+  currency,
+  onDone,
+}: {
+  slug: string;
+  mode: "check-in" | "check-out" | "room";
+  stay: ReceptionStay;
+  snapshot: ReceptionSnapshot;
+  owed: number | null;
+  currency: string;
+  onDone: () => void;
+}) {
+  const run = useReceptionAction(slug);
+  const { items } = useOffline().state;
+  const savedAt = new Date(snapshot.generatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const rooms = useMemo(() => freeRoomsAsOf(snapshot, stay, items).filter((r) => r.code !== stay.roomCode), [snapshot, stay, items]);
+  const [roomId, setRoomId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    const room = snapshot.rooms.find((r) => r.id === roomId) ?? null;
+    if (mode === "room" && !room) return setMsg({ ok: false, text: "Pick a room." });
+    if (mode === "check-in" && !room && !stay.roomCode) return setMsg({ ok: false, text: "Pick a room for the guest." });
+    setBusy(true);
+    const result = await run(mode === "check-out" ? checkOutAction(stay, owed) : mode === "room" ? assignRoomAction(stay, room!) : checkInAction(stay, room));
+    setBusy(false);
+    const ok = result.kind === "queued" || result.kind === "sent";
+    setMsg({ ok, text: resultText(result) });
+    // A clash the server settled stays on screen until it is read.
+    if (ok && !(result.kind === "sent" && result.message)) window.setTimeout(onDone, 1600);
+  }
+
+  const heading = mode === "check-out" ? `Check out ${stay.guestName}` : mode === "room" ? `${stay.roomCode ? "Move" : "Give a room to"} ${stay.guestName}` : `Check in ${stay.guestName}`;
+  return (
+    <form onSubmit={submit} className="mt-2 space-y-2 rounded-lg border border-blue-200 bg-blue-50/60 p-3">
+      <p className="text-sm font-semibold text-slate-900">{heading}</p>
+      {mode === "check-out" ? (
+        <p className="text-xs text-slate-700">
+          {owed != null && owed > 0 ? `About ${formatPricingAmount(owed, currency)} still owed as of the saved copy. Take payment first if the guest is paying now. ` : "Nothing owed as of the saved copy. "}
+          The check-out stands when it syncs. Anything still owed then goes to Needs attention with the guest&apos;s contact.
+        </p>
+      ) : (
+        <>
+          <label className="block text-xs font-medium text-slate-700">
+            Room (free as of {savedAt}
+            {stay.roomType ? `, ${stay.roomType}` : ""})
+            <select className={field} value={roomId} onChange={(e) => setRoomId(e.target.value)}>
+              <option value="">{mode === "check-in" && stay.roomCode ? `Keep room ${stay.roomCode}` : "Choose a room"}</option>
+              {rooms.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.code} · {r.status} · floor {r.floor}
+                </option>
+              ))}
+            </select>
+          </label>
+          {rooms.length === 0 ? <p className="text-[11px] text-amber-900">No other room of this type looked free in the saved copy.</p> : null}
+          <p className="text-[11px] text-slate-600">Another desk may have given this room out since {savedAt}. If so, the booking is kept without a room when it syncs, and free rooms are suggested.</p>
+        </>
+      )}
+      <div className="flex items-center gap-2">
+        <button type="submit" className={btnPrimary} disabled={busy || Boolean(msg?.ok)}>
+          {busy ? "Saving…" : mode === "check-out" ? "Check out" : mode === "room" ? "Save room" : "Check in"}
+        </button>
+        <button type="button" className={btn} onClick={onDone}>
+          {msg?.ok ? "Close" : "Cancel"}
+        </button>
+      </div>
+      {msg ? (
+        <p role="status" className={`text-xs font-medium ${msg.ok ? "text-emerald-800" : "text-red-700"}`}>
+          {msg.text}
+        </p>
+      ) : null}
+    </form>
+  );
 }
 
 /** One request or note form, opened under a stay or a room. */
@@ -242,15 +335,19 @@ function PaymentForm({ slug, stay, currency, owed, series, onDone }: { slug: str
   );
 }
 
-function StayRow({ slug, stay, currency, savedAt, tab, series }: { slug: string; stay: ReceptionStay; currency: string; savedAt: number; tab: Tab; series: Series }) {
-  const [open, setOpen] = useState<null | "request" | "housekeeping" | "note" | "payment">(null);
+function StayRow({ slug, stay, snapshot, savedAt, series }: { slug: string; stay: ReceptionStay; snapshot: ReceptionSnapshot; savedAt: number; series: Series }) {
+  const currency = snapshot.currency;
+  const [open, setOpen] = useState<null | "request" | "housekeeping" | "note" | "payment" | "check-in" | "check-out" | "room">(null);
   const { items } = useOffline().state;
   const waiting = waitingReceptionItems(items).filter((i) => i.recordKey === `rc-stay:${stay.reservationId}` || (stay.guestId && i.recordKey === `rc-guest:${stay.guestId}`)).length;
   const pendingPaid = pendingPaymentTotal(items, stay.reservationId);
   const owedNow = stay.balanceOwed == null ? null : Math.round((stay.balanceOwed - pendingPaid) * 100) / 100;
-  const canPay = stay.status === "checked_in";
-  const checkOut = tab !== "arrivals";
-  const action = ONLINE_ONLY_ACTIONS.find((a) => a.id === (checkOut ? "check-out" : "check-in"))!;
+  // What this device did and has not sent yet shows at once, marked "Not synced yet".
+  const local = pendingStayChange(items, stay.reservationId);
+  const localRoom = local.roomId ? (snapshot.rooms.find((r) => r.id === local.roomId)?.code ?? null) : null;
+  const shown: ReceptionStay = { ...stay, roomCode: localRoom ?? stay.roomCode, status: local.checkedIn ? "checked_in" : stay.status };
+  const inHouse = shown.status === "checked_in" && !local.checkedOut;
+  const canPay = inHouse;
   return (
     <li className="rounded-xl border border-slate-200 bg-white p-3">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -259,7 +356,8 @@ function StayRow({ slug, stay, currency, savedAt, tab, series }: { slug: string;
         {waiting ? <NotSentYet /> : null}
       </div>
       <p className="mt-0.5 text-xs text-slate-600">
-        {stay.roomCode ? `Room ${stay.roomCode}` : "No room yet"}
+        {local.checkedOut ? <span className="font-semibold text-amber-900">Checked out on this device · </span> : local.checkedIn ? <span className="font-semibold text-amber-900">Checked in on this device · </span> : null}
+        {shown.roomCode ? `Room ${shown.roomCode}` : "No room yet"}
         {stay.roomType ? ` · ${stay.roomType}` : ""} · {shortDate(stay.arrivalAt)} to {shortDate(stay.departureAt)} · {stay.confirmationCode}
       </p>
       <p className="mt-0.5 text-xs text-slate-600">
@@ -288,17 +386,40 @@ function StayRow({ slug, stay, currency, savedAt, tab, series }: { slug: string;
             Add note
           </button>
         ) : null}
-        <OnlineOnlyButton label={action.label} reason={action.reason} />
+        {stay.status === "confirmed" && !local.checkedIn ? (
+          <>
+            <button type="button" className={btn} onClick={() => setOpen(open === "check-in" ? null : "check-in")}>
+              Check in
+            </button>
+            <button type="button" className={btn} onClick={() => setOpen(open === "room" ? null : "room")}>
+              {shown.roomCode ? "Change room" : "Give a room"}
+            </button>
+          </>
+        ) : null}
+        {inHouse ? (
+          <>
+            <button type="button" className={btn} onClick={() => setOpen(open === "room" ? null : "room")}>
+              Move room
+            </button>
+            <button type="button" className={btn} onClick={() => setOpen(open === "check-out" ? null : "check-out")}>
+              Check out
+            </button>
+          </>
+        ) : null}
       </div>
-      <p className="mt-1 text-[11px] text-slate-500">{action.label}: {action.reason}</p>
-      {open === "payment" ? <PaymentForm slug={slug} stay={stay} currency={currency} owed={owedNow} series={series} onDone={() => setOpen(null)} /> : open ? <EntryForm key={open} slug={slug} mode={open} stay={stay} onDone={() => setOpen(null)} /> : null}
+      {open === "payment" ? (
+        <PaymentForm slug={slug} stay={shown} currency={currency} owed={owedNow} series={series} onDone={() => setOpen(null)} />
+      ) : open === "check-in" || open === "check-out" || open === "room" ? (
+        <StayActionForm key={open} slug={slug} mode={open} stay={shown} snapshot={snapshot} owed={owedNow} currency={currency} onDone={() => setOpen(null)} />
+      ) : open ? (
+        <EntryForm key={open} slug={slug} mode={open} stay={shown} onDone={() => setOpen(null)} />
+      ) : null}
     </li>
   );
 }
 
 function RoomRow({ slug, room }: { slug: string; room: ReceptionRoom }) {
   const [open, setOpen] = useState(false);
-  const assign = ONLINE_ONLY_ACTIONS.find((a) => a.id === "assign-room")!;
   return (
     <li className="rounded-xl border border-slate-200 bg-white p-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -313,9 +434,8 @@ function RoomRow({ slug, room }: { slug: string; room: ReceptionRoom }) {
         <button type="button" className={btn} onClick={() => setOpen(!open)}>
           Add room note
         </button>
-        <OnlineOnlyButton label={assign.label} reason={assign.reason} />
       </div>
-      <p className="mt-1 text-[11px] text-slate-500">{assign.reason}</p>
+      <p className="mt-1 text-[11px] text-slate-500">To put a guest in this room, open the guest under Arrivals or In house.</p>
       {open ? <EntryForm slug={slug} mode="note" room={room} onDone={() => setOpen(false)} /> : null}
     </li>
   );
@@ -323,8 +443,8 @@ function RoomRow({ slug, room }: { slug: string; room: ReceptionRoom }) {
 
 /**
  * The offline desk (plan section 7). Shown only while there is no connection. Reads the saved copy and lets the
- * front desk look guests and rooms up, log requests and notes, and (OF-6) take cash or card-machine payments under
- * this device's own receipt numbers. Rooms, reservations, charges and refunds are shown switched off, with the reason.
+ * front desk look guests and rooms up, log requests and notes, (OF-6) take cash or card-machine payments under
+ * this device's own receipt numbers, and (OF-7) check guests in and out and give or move rooms. Refunds stay off.
  */
 export function ReceptionOfflineDesk({ slug }: { slug: string }) {
   const { manager, state } = useOffline();
@@ -361,7 +481,7 @@ export function ReceptionOfflineDesk({ slug }: { slug: string }) {
     <>
       <div role="status" className="fixed inset-x-0 top-0 z-[60] flex flex-wrap items-center justify-center gap-x-3 gap-y-1 bg-amber-100 px-4 py-2 text-center text-xs font-semibold text-amber-950 shadow">
         <CloudOff className="h-4 w-4" aria-hidden />
-        <span>No connection. Payments can be taken on the offline desk. Check-in, check-out, room assignment, folio charges, refunds and reservation changes are switched off.</span>
+        <span>No connection. Check-in, check-out, rooms and payments work on the offline desk and sync when the connection is back. Refunds are switched off.</span>
         <button type="button" data-offline-exempt className="rounded-md bg-amber-900 px-2.5 py-1 text-white hover:bg-amber-950" onClick={() => setOpen(true)}>
           Open the offline desk{waiting.length ? ` (${waiting.length} not sent)` : ""}
         </button>
@@ -371,7 +491,7 @@ export function ReceptionOfflineDesk({ slug }: { slug: string }) {
           <header className="flex items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-3">
             <div>
               <h2 className="text-base font-semibold text-slate-900">Offline desk</h2>
-              <p className="text-xs text-slate-600">Look guests up, take payments and log requests. Payments reach the bill when the connection is back.</p>
+              <p className="text-xs text-slate-600">Look guests up, check them in and out, give rooms, take payments and log requests. All of it is sent when the connection is back.</p>
             </div>
             <button type="button" className={btn} aria-label="Close the offline desk" onClick={() => setOpen(false)}>
               <X className="h-4 w-4" aria-hidden />
@@ -399,7 +519,7 @@ export function ReceptionOfflineDesk({ slug }: { slug: string }) {
                 <ul className="space-y-2">
                   {tab === "rooms"
                     ? (rows as ReceptionRoom[]).map((r) => <RoomRow key={r.id} slug={slug} room={r} />)
-                    : (rows as ReceptionStay[]).map((s) => <StayRow key={s.reservationId} slug={slug} stay={s} currency={snap.data.currency} savedAt={snap.fetchedAt} tab={tab} series={series} />)}
+                    : (rows as ReceptionStay[]).map((s) => <StayRow key={s.reservationId} slug={slug} stay={s} snapshot={snap.data} savedAt={snap.fetchedAt} series={series} />)}
                 </ul>
               </>
             ) : null}

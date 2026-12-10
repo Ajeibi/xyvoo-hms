@@ -58,12 +58,15 @@ export const walkInCheckInPayloadSchema = z
 
     firstName: z.string().min(1).max(80),
     lastName: z.string().min(1).max(80),
-    phone: z.string().min(5).max(40),
-    email: z.string().email().max(120),
-    nationality: z.string().length(2),
+    // Which of these the main guest must give is the hotel's choice (Settings > Check-in & payment rules).
+    // The route checks them against those rules; here they may be left empty.
+    phone: z.string().trim().max(40).optional().default(""),
+    email: z.union([z.string().trim().email().max(120), z.literal("")]).optional().default(""),
+    address: z.string().trim().max(240).optional().nullable(),
+    nationality: z.union([z.string().trim().length(2), z.literal("")]).optional().default(""),
     idType: z.enum(["passport", "national_id", "drivers_license"]),
-    idNumber: z.string().min(2).max(60),
-    idExpiryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    idNumber: z.string().trim().max(60).optional().default(""),
+    idExpiryDate: z.union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/), z.literal("")]).optional().default(""),
     dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
 
     arrivalDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -236,5 +239,6 @@ export function resolveGuestIdExpiry(
   idExpiryDate: string | null | undefined,
 ): string {
   if (idType === "national_id") return NATIONAL_ID_ID_EXPIRY_PLACEHOLDER;
-  return idExpiryDate?.trim() ?? "";
+  // The column can't be empty: an expiry the hotel does not ask for is kept as the placeholder.
+  return idExpiryDate?.trim() || NATIONAL_ID_ID_EXPIRY_PLACEHOLDER;
 }

@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { ChevronLeft, ChevronRight, Plus, Star } from "lucide-react";
 import { HmsPill, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { toastError, toastSuccess } from "@/lib/app-toast";
+import { useHmsMutate } from "@/components/hms/pwa/offline/useHmsMutate";
 import { addDays, formatDayLong, formatDayShort, freeOnNight } from "@/lib/hms/reservation-availability-shared";
 import type { CalendarBooking, CalendarPayload } from "@/lib/hms/reservation-calendar";
 
@@ -54,6 +55,7 @@ function barClasses(b: CalendarBooking) {
  */
 export function ReservationCalendarClient({ slug, data, currency }: { slug: string; data: CalendarPayload; currency: string }) {
   const router = useRouter();
+  const mutate = useHmsMutate(slug);
   const ids = useId();
   const { days, today } = data;
   const dayIndex = useMemo(() => new Map(days.map((d, i) => [d, i])), [days]);
@@ -148,6 +150,41 @@ export function ReservationCalendarClient({ slug, data, currency }: { slug: stri
     const p = pending.proposal;
     setBusy(true);
     try {
+      if (!pending.inHouse) {
+        const r = await mutate({
+          endpoint: `/api/hotel/reservations/${b.id}/change`,
+          kind: "rc-reservation-change",
+          label: `Change booking ${b.code}`,
+          recordKey: `rc-stay:${b.id}`,
+          maxAgeHours: 72,
+          payload: {
+            arrivalDay: p.arrivalDay,
+            departureDay: p.departureDay,
+            roomUnitId: p.roomUnitId,
+            sendEmail,
+            overrideReason: pending.canOverride && !pending.restricted ? override.reason : undefined,
+            restrictionOverrideReason: pending.canOverride && pending.restricted ? override.reason : undefined,
+            managerPin: pending.canOverride ? override.pin || undefined : undefined,
+          },
+        });
+        if (r.kind === "refused") {
+          if (r.code === "type_full" || r.code === "restricted" || r.status === 403) {
+            setPending({ ...pending, error: r.message, canOverride: true, restricted: pending.restricted || r.code === "restricted" });
+            return;
+          }
+          toastError("Not changed", r.message || "Try again.");
+          return;
+        }
+        const email = r.kind === "saved" ? (r.data.email as { status?: string } | undefined) : undefined;
+        if (r.kind === "queued") toastSuccess("Change kept on this device", `${b.code} is changed when the connection is back. Not synced yet.`);
+        else if (r.outcome === "needs_attention" && r.message) toastSuccess("Booking changed, needs a look", r.message);
+        else toastSuccess("Booking changed", email?.status === "failed" ? `${b.code}. The change email could not be sent.` : b.code);
+        setPending(null);
+        setSelected(null);
+        setOverride({ reason: "", pin: "" });
+        router.refresh();
+        return;
+      }
       const res = pending.inHouse
         ? await fetch(`/api/hotel/frontdesk/arrivals/${b.id}/stay-change`, {
             method: "POST",

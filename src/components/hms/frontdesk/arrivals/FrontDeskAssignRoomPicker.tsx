@@ -5,6 +5,8 @@ import { useId, useMemo } from "react";
 import { HmsField, hmsInput } from "@/components/hms/hms-ui";
 import type { AssignableRoomOption } from "@/lib/hms/arrivals-workbench";
 import { toastError, toastSuccess } from "@/lib/app-toast";
+import type { MutateResult, MutateSpec } from "@/lib/hms/pwa/offline/mutate";
+import { RC_ASSIGN_MAX_AGE_HOURS, RC_STAY_KINDS, arrivalOverlay } from "@/lib/hms/pwa/offline/reception-actions";
 
 export const READINESS_LABEL: Record<string, string> = {
   ready: "Ready",
@@ -128,7 +130,39 @@ export async function assignRoomApi(params: {
   reservationId: string;
   roomUnitId: string | null;
   managerPin?: string;
-}): Promise<{ ok: boolean; error?: string; requiresPin?: boolean; roomCode?: string }> {
+  /** The screen's useHmsMutate: with it, a room picked while offline is kept on the device and sent later. */
+  mutate?: (spec: MutateSpec) => Promise<MutateResult>;
+  /** For the outbox list, e.g. "Ada Obi". */
+  label?: string;
+  /** The picked room's number, shown on the arrivals row while it waits to sync. */
+  roomCode?: string | null;
+}): Promise<{ ok: boolean; error?: string; requiresPin?: boolean; roomCode?: string; queued?: boolean }> {
+  if (params.mutate && params.roomUnitId) {
+    const r = await params.mutate({
+      endpoint: `/api/hotel/frontdesk/arrivals/${params.reservationId}/assign-room`,
+      kind: RC_STAY_KINDS.assignRoom,
+      label: `Room for ${params.label ?? "booking"}`,
+      recordKey: `rc-stay:${params.reservationId}`,
+      maxAgeHours: RC_ASSIGN_MAX_AGE_HOURS,
+      overlay: arrivalOverlay(params.reservationId, { roomUnitId: params.roomUnitId, roomCode: params.roomCode ?? null }),
+      payload: { roomUnitId: params.roomUnitId, managerPin: params.managerPin || undefined },
+    });
+    if (r.kind === "refused") {
+      toastError("Could not assign room", r.message || "Try again.");
+      return { ok: false, error: r.message, requiresPin: r.code === "requires_pin" };
+    }
+    if (r.kind === "queued") {
+      toastSuccess("Room kept on this device", "It is sent when the connection is back. Not synced yet.");
+      return { ok: true, queued: true };
+    }
+    if (r.outcome === "needs_attention" && r.message) {
+      toastError("Room needs a look", r.message);
+      return { ok: true };
+    }
+    const roomCode = typeof r.data.roomCode === "string" ? r.data.roomCode : undefined;
+    toastSuccess(roomCode ? `Room ${roomCode} assigned` : "Room assigned");
+    return { ok: true, roomCode };
+  }
   const res = await fetch(`/api/hotel/frontdesk/arrivals/${params.reservationId}/assign-room`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },

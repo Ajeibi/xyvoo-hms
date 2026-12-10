@@ -6,6 +6,7 @@ import { whatsappLink } from "@/lib/store/whatsapp";
 import { loadStayRecipient } from "@/lib/hms/guest-messages";
 import { signCheckInToken } from "@/lib/hms/online-checkin-link";
 import { isMinorOn, knownBirthDate } from "@/lib/hms/guest-age";
+import { CHECKIN_FIELD_LABELS, fieldModeFor, isForeignGuest, loadCheckInRules, missingMessage, missingRequired, type CheckInField, type CheckInRules } from "@/lib/hms/checkin-rules";
 import {
   DEFAULT_DAYS_BEFORE,
   DEFAULT_ID_POLICY,
@@ -101,7 +102,15 @@ export type GuestStayView = {
   depositDue: number;
   idRequired: boolean;
   idPhotos: number;
+  /** The hotel's check-in form rules, so the guest's page asks for the same details the desk would. */
+  rules: CheckInRules;
+  hotelCountry: string;
 };
+
+/** Whether this hotel needs a photo of the guest's ID, for a guest of this nationality. */
+export function idPhotoRequired(rules: CheckInRules, nationality: string | null | undefined, hotelCountry: string): boolean {
+  return fieldModeFor(rules, "idPhoto", isForeignGuest(nationality, hotelCountry)) === "required";
+}
 
 /** What the guest sees on their check-in page. Null if the booking isn't there. */
 export async function loadGuestStayView(db: SupabaseClient, tenantId: string, reservationId: string): Promise<GuestStayView | null> {
@@ -118,9 +127,9 @@ export async function loadGuestStayView(db: SupabaseClient, tenantId: string, re
   const link = links.find((l) => l.is_primary) ?? links[0];
   const g = (Array.isArray(link?.guests) ? link?.guests[0] : link?.guests) ?? null;
 
-  const [hotel, settings, paid, photos] = await Promise.all([
+  const [hotel, stored, paid, photos] = await Promise.all([
     hotelInfo(db, tenantId),
-    loadCheckInSettings(db, tenantId),
+    loadCheckInRules(db, tenantId),
     db.schema("hotel").from("folio_transactions").select("amount").eq("tenant_id", tenantId).eq("reservation_id", reservationId).eq("kind", "payment").is("voided_at", null),
     db.schema("hotel").from("reservation_id_photos").select("id", { count: "exact", head: true }).eq("tenant_id", tenantId).eq("reservation_id", reservationId),
   ]);
@@ -146,8 +155,10 @@ export async function loadGuestStayView(db: SupabaseClient, tenantId: string, re
     },
     hotel: hotel.name,
     depositDue: depositDue(r.preauth_amount != null ? Number(r.preauth_amount) : null, paidTotal),
-    idRequired: idRequired(settings.idPolicy, nationality, hotel.countryCode),
+    idRequired: idPhotoRequired(stored.rules, nationality, hotel.countryCode),
     idPhotos: photos.count ?? 0,
+    rules: { fields: stored.rules.fields, foreignRequired: stored.rules.foreignRequired },
+    hotelCountry: hotel.countryCode,
   };
 }
 
@@ -293,11 +304,17 @@ export async function submitOnlineCheckIn(db: SupabaseClient, params: { tenantId
   if (isMinorOn(a.dateOfBirth, arrivalDay) || isMinorOn(stay.guest.dateOfBirth, arrivalDay)) {
     return { ok: false as const, error: MINOR_ONLINE_CHECKIN_MESSAGE };
   }
-  // Whether ID is needed depends on where they say they are from.
-  const settings = await loadCheckInSettings(db, params.tenantId);
-  const hotel = await hotelInfo(db, params.tenantId);
-  const needsId = idRequired(settings.idPolicy, a.nationality, hotel.countryCode);
-  if (needsId && stay.idPhotos === 0) return { ok: false as const, error: "Please add a photo of your ID before you sign." };
+  // The hotel's check-in form rules: what is required can depend on where they say they are from.
+  const missing: CheckInField[] = missingRequired(
+    stay.rules,
+    { phone: a.phone || stay.guest.phone, email: a.email || stay.guest.email, nationality: a.nationality, hasIdPhoto: stay.idPhotos > 0 },
+    { hotelCountry: stay.hotelCountry, channel: "online" },
+  );
+  const needsId = idPhotoRequired(stay.rules, a.nationality, stay.hotelCountry);
+  if (missing.length === 1 && missing[0] === "idPhoto") return { ok: false as const, error: "Please add a photo of your ID before you sign." };
+  if (missing.length) {
+    return { ok: false as const, error: (missingMessage(missing) ?? "Some details are missing.").replace("This hotel needs the guest's", "Please add your").replace(" before check-in.", " before you sign.") };
+  }
 
   const path = `${params.tenantId}/${params.reservationId}/signature-${randomUUID()}.png`;
   let upload = await db.storage.from(SIGNATURE_BUCKET).upload(path, a.signature, { contentType: "image/png", upsert: false });

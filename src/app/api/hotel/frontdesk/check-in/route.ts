@@ -22,6 +22,7 @@ import { normalizePricingSetup, normalizeRoomTypes } from "@/lib/hms/room-pricin
 import { rateBookFor } from "@/lib/hms/rates/book";
 import { stayRates } from "@/lib/hms/rates/stay-rates";
 import { isMinorOn } from "@/lib/hms/guest-age";
+import { loadCheckInContext, missingMessage, missingRequired } from "@/lib/hms/checkin-rules";
 import { guestTitleFromPayload, NATIONAL_ID_ID_EXPIRY_PLACEHOLDER, resolveGuestIdExpiry, walkInCheckInPayloadSchema } from "@/lib/hms/walk-in-check-in-payload";
 import type { AccompanyingAdultGuest, MinorGuest, WalkInCheckInPayload } from "@/lib/hms/walk-in-check-in-payload";
 import {
@@ -64,6 +65,7 @@ async function insertGuestProfile(
     dateOfBirth: string;
     phone: string;
     email: string;
+    address?: string | null;
   },
 ) {
   const { data: guest, error } = await service
@@ -82,6 +84,7 @@ async function insertGuestProfile(
       gender: "unspecified",
       phone: fields.phone,
       email: fields.email,
+      address: fields.address?.trim() || null,
       whatsapp: null,
       preferred_channel: "phone",
     })
@@ -102,6 +105,7 @@ function primaryGuestFields(parsed: WalkInCheckInPayload) {
     dateOfBirth: parsed.dateOfBirth,
     phone: parsed.phone,
     email: parsed.email,
+    address: parsed.address ?? null,
   };
 }
 
@@ -146,6 +150,26 @@ export async function POST(req: Request) {
 
     // Who checked the guest in is the signed-in person, whatever the browser sent.
     if (parsed.checkInNow) parsed.checkedInByUserId = user.id;
+
+    // The hotel's check-in form rules decide which of the main guest's details are needed to check in.
+    // A booking made ahead may leave them out: they are asked for when the guest arrives.
+    if (parsed.checkInNow) {
+      const { rules, hotelCountry } = await loadCheckInContext(auth.service, tenant.id);
+      const missing = missingRequired(
+        rules,
+        {
+          phone: parsed.phone,
+          email: parsed.email,
+          address: parsed.address,
+          nationality: parsed.nationality,
+          idType: parsed.idType,
+          idNumber: parsed.idNumber,
+          idExpiryDate: parsed.idExpiryDate,
+        },
+        { hotelCountry, channel: "desk" },
+      );
+      if (missing.length) return NextResponse.json({ error: missingMessage(missing), code: "missing_details", missing }, { status: 400 });
+    }
 
     const roomTypes = normalizeRoomTypes(tenant.room_types);
     const pricing = normalizePricingSetup(tenant.pricing_setup);
@@ -451,13 +475,13 @@ export async function POST(req: Request) {
           title: guestTitleFromPayload(parsed.title),
           first_name: parsed.firstName,
           last_name: parsed.lastName,
-          nationality: parsed.nationality.toUpperCase(),
-          id_type: parsed.idType,
-          id_number: parsed.idNumber,
-          id_expiry_date: resolveGuestIdExpiry(parsed.idType, parsed.idExpiryDate),
           date_of_birth: parsed.dateOfBirth,
-          phone: parsed.phone,
-          email: parsed.email,
+          // A detail the hotel does not ask for (left empty) keeps what the booking already holds.
+          ...(parsed.nationality ? { nationality: parsed.nationality.toUpperCase() } : {}),
+          ...(parsed.idNumber ? { id_type: parsed.idType, id_number: parsed.idNumber, id_expiry_date: resolveGuestIdExpiry(parsed.idType, parsed.idExpiryDate) } : {}),
+          ...(parsed.phone ? { phone: parsed.phone } : {}),
+          ...(parsed.email ? { email: parsed.email } : {}),
+          ...(parsed.address?.trim() ? { address: parsed.address.trim() } : {}),
         })
         .eq("id", existingPrimaryGuestId);
 

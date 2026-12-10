@@ -5,6 +5,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { HmsWarning, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { toastError, toastSuccess } from "@/lib/app-toast";
 import { formatPricingAmount } from "@/lib/hms/room-pricing";
+import { useHmsMutate } from "@/components/hms/pwa/offline/useHmsMutate";
+import { useOffline } from "@/components/hms/pwa/offline/offline-context";
 import { describePolicy, type CancellationPolicy, type CancellationQuote } from "@/lib/hms/reservation-cancellation-shared";
 
 type Preview = {
@@ -45,6 +47,7 @@ export function CancelBookingDialog({
   onDone: () => void;
 }) {
   const ids = useId();
+  const mutate = useHmsMutate(slug);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reason, setReason] = useState("");
@@ -55,6 +58,10 @@ export function CancelBookingDialog({
   const [sendEmail, setSendEmail] = useState(true);
   const [busy, setBusy] = useState(false);
   const [needsPin, setNeedsPin] = useState(false);
+  // Offline the terms can't be loaded: the cancellation is kept on the device with its reason, and the hotel
+  // works out the fee under the booking's policy when it arrives (offline plan OF-7). Deposits wait for a connection.
+  const { state: offlineState } = useOffline();
+  const [noTerms, setNoTerms] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -65,11 +72,17 @@ export function CancelBookingDialog({
     setWaive(false);
     setPin("");
     setNeedsPin(false);
+    setNoTerms(false);
+    if (offlineState.ready && !offlineState.online) {
+      setNoTerms(true);
+      return;
+    }
     fetch(`/api/hotel/reservations/${reservationId}/cancel?slug=${encodeURIComponent(slug)}`)
       .then(async (r) => ({ ok: r.ok, data: await r.json().catch(() => ({})) }))
       .then(({ ok, data }) => {
         if (cancelled) return;
         if (!ok) {
+          if (typeof navigator !== "undefined" && !navigator.onLine) return setNoTerms(true);
           setLoadError(data.error ?? "Could not load the cancellation terms.");
           return;
         }
@@ -79,10 +92,16 @@ export function CancelBookingDialog({
         for (const d of p.deposits) next[d.id] = p.quote.fee >= d.amount && p.quote.fee > 0 ? "keep" : "leave";
         setChoices(next);
       })
-      .catch(() => !cancelled && setLoadError("Could not load the cancellation terms."));
+      .catch(() => {
+        if (cancelled) return;
+        if (typeof navigator !== "undefined" && !navigator.onLine) setNoTerms(true);
+        else setLoadError("Could not load the cancellation terms.");
+      });
     return () => {
       cancelled = true;
     };
+    // Only when the dialog opens: a connection change while it is open must not wipe what was typed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, reservationId, slug]);
 
   const decisions = (preview?.deposits ?? [])
@@ -101,23 +120,60 @@ export function CancelBookingDialog({
   const fee = preview ? (waive ? 0 : preview.quote.fee) : 0;
   const keptTotal = (preview?.deposits ?? []).filter((d) => choices[d.id] === "keep").reduce((s, d) => s + d.amount, 0);
 
+  const submitWithoutTerms = async () => {
+    setBusy(true);
+    try {
+      const r = await mutate({
+        endpoint: `/api/hotel/reservations/${reservationId}/cancel`,
+        kind: "rc-reservation-cancel",
+        label: `Cancel booking (${guestName})`,
+        recordKey: `rc-stay:${reservationId}`,
+        maxAgeHours: 72,
+        payload: { reason, sendEmail },
+      });
+      if (r.kind === "refused") {
+        toastError("Not cancelled", r.message || "Try again.");
+        return;
+      }
+      toastSuccess(
+        r.kind === "queued" ? "Cancellation kept on this device" : "Booking cancelled",
+        r.kind === "queued" ? "It is sent when the connection is back, and any fee is worked out then. Not synced yet." : "Any fee was worked out under the booking's policy.",
+      );
+      onDone();
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const submit = async () => {
+    if (noTerms) return submitWithoutTerms();
     if (!preview) return;
     setBusy(true);
     try {
-      const res = await fetch(`/api/hotel/reservations/${reservationId}/cancel`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug, reason, waiveFee: waive || undefined, depositDecisions: decisions.length ? decisions : undefined, managerPin: pin || undefined, sendEmail }),
+      const r = await mutate({
+        endpoint: `/api/hotel/reservations/${reservationId}/cancel`,
+        kind: "rc-reservation-cancel",
+        label: `Cancel booking ${preview.confirmationCode} (${guestName})`,
+        recordKey: `rc-stay:${reservationId}`,
+        maxAgeHours: 72,
+        // Refunding a deposit moves money, so that part only goes through with a connection.
+        offline: decisions.length ? "never" : "queue",
+        payload: { reason, waiveFee: waive || undefined, depositDecisions: decisions.length ? decisions : undefined, managerPin: pin || undefined, sendEmail },
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        if (data.requiresPin) setNeedsPin(true);
-        toastError("Not cancelled", data.error ?? "Try again.");
+      if (r.kind === "queued") {
+        toastSuccess("Cancellation kept on this device", `${preview.confirmationCode} is cancelled when the connection is back. Not synced yet.`);
+        onDone();
         return;
       }
+      if (r.kind === "refused") {
+        if (r.status === 403) setNeedsPin(true);
+        toastError("Not cancelled", r.message || "Try again.");
+        return;
+      }
+      const data = r.data as { fee?: number; feeStatus?: string; email?: { status: string; reason?: string }; depositErrors?: string[] };
       const notes: string[] = [];
-      if (data.fee > 0) notes.push(`Fee ${formatPricingAmount(data.fee, currency)}${data.feeStatus === "owed" ? " is owed" : ""}.`);
+      if (r.outcome === "duplicate") notes.push("It was already cancelled.");
+      if (data.fee && data.fee > 0) notes.push(`Fee ${formatPricingAmount(data.fee, currency)}${data.feeStatus === "owed" ? " is owed" : ""}.`);
       if (data.email?.status === "failed") notes.push("The cancellation email could not be sent.");
       if (data.email?.status === "skipped" && data.email.reason) notes.push(data.email.reason);
       if (data.depositErrors?.length) notes.push(data.depositErrors.join(" "));
@@ -138,7 +194,24 @@ export function CancelBookingDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {loadError ? (
+        {noTerms && !preview ? (
+          <div className="space-y-4 text-sm text-slate-700">
+            <HmsWarning title="No connection">
+              The cancellation terms can&apos;t be loaded offline. The booking is cancelled when the connection is back, and the hotel works out any fee under the
+              booking&apos;s policy then. Deposits stay held until someone settles them from the booking.
+            </HmsWarning>
+            <div>
+              <label htmlFor={`${ids}-reason`} className="mb-1 block font-medium text-slate-900">
+                Why is it cancelled?
+              </label>
+              <input id={`${ids}-reason`} className={hmsInput} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="For example: guest changed plans" maxLength={300} />
+            </div>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={sendEmail} onChange={(e) => setSendEmail(e.target.checked)} />
+              <span>Email the guest a cancellation notice</span>
+            </label>
+          </div>
+        ) : loadError ? (
           <p role="alert" className="text-sm text-red-700">
             {loadError}
           </p>
@@ -253,7 +326,7 @@ export function CancelBookingDialog({
             type="button"
             className={`inline-flex items-center justify-center gap-2 rounded-xl bg-red-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-red-800 disabled:opacity-50 ${focusRing}`}
             onClick={() => void submit()}
-            disabled={busy || !preview || !reason.trim() || slipMissing}
+            disabled={busy || (!preview && !noTerms) || !reason.trim() || slipMissing}
           >
             {busy ? "Cancelling…" : "Cancel booking"}
           </button>

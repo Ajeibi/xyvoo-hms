@@ -12,6 +12,8 @@ export type CheckInFormInitialData = {
   lastName: string;
   phone: string;
   email: string;
+  /** Home address, when the guest gave one. */
+  address?: string | null;
   nationality: string;
   idType: "passport" | "national_id" | "drivers_license";
   idNumber: string;
@@ -86,6 +88,7 @@ type GuestFullRow = {
   last_name: string;
   phone: string;
   email: string;
+  address?: string | null;
   nationality: string;
   id_type: "passport" | "national_id" | "drivers_license";
   id_number: string;
@@ -94,7 +97,11 @@ type GuestFullRow = {
   tags?: unknown;
 };
 
-const GUEST_SELECT = "id,title,first_name,last_name,phone,email,nationality,id_type,id_number,id_expiry_date,date_of_birth,tags";
+const GUEST_SELECT = "id,title,first_name,last_name,phone,email,address,nationality,id_type,id_number,id_expiry_date,date_of_birth,tags";
+
+/** The booking form saves stand-in values when it does not know a detail yet. The check-in form starts those empty. */
+const realId = (v: string | null | undefined) => (v && !/^PENDING-/i.test(v.trim()) ? v : "");
+const realDate = (v: string) => (v === "9999-12-31" || v === "1900-01-01" ? "" : v);
 
 function ymd(iso: string) {
   return iso.slice(0, 10);
@@ -231,11 +238,12 @@ export async function getCheckInFormInitialData(
     lastName: primary.last_name,
     phone: primary.phone,
     email: primary.email,
+    address: primary.address ?? null,
     nationality: primary.nationality,
     idType: primary.id_type,
-    idNumber: primary.id_number,
-    idExpiryDate: primary.id_type === "national_id" ? "" : ymd(primary.id_expiry_date),
-    dateOfBirth: ymd(primary.date_of_birth),
+    idNumber: realId(primary.id_number),
+    idExpiryDate: primary.id_type === "national_id" ? "" : realDate(ymd(primary.id_expiry_date)),
+    dateOfBirth: realDate(ymd(primary.date_of_birth)),
     arrivalDate: ymd(reservation.arrival_at as string),
     arrivalTime: hhmm(reservation.arrival_at as string),
     departureDate: ymd(reservation.departure_at as string),

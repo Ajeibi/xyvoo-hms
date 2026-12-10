@@ -10,6 +10,7 @@ import { formatPricingAmount } from "@/lib/hms/room-pricing";
 import { addDays, formatDayLong, formatDayShort, nightsBetweenDays } from "@/lib/hms/reservation-availability-shared";
 import type { BookingSource } from "@/lib/hms/reservation-create-shared";
 import { useBookingOptions } from "@/lib/hms/useBookingOptions";
+import { useHmsMutate } from "@/components/hms/pwa/offline/useHmsMutate";
 
 type TypeRow = {
   id: string;
@@ -97,7 +98,8 @@ export function NewReservationClient({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [override, setOverride] = useState<{ reason: string; pin: string } | null>(null);
-  const [done, setDone] = useState<{ id: string; code: string; email: { status: string; reason?: string } | null; matched: boolean; total: number; warnings: string[] } | null>(null);
+  const mutate = useHmsMutate(slug);
+  const [done, setDone] = useState<{ id: string | null; queued?: boolean; code: string; email: { status: string; reason?: string } | null; matched: boolean; total: number; warnings: string[] } | null>(null);
 
   const nights = departure > arrival ? nightsBetweenDays(arrival, departure) : 0;
 
@@ -169,11 +171,13 @@ export function NewReservationClient({
       setBusy(true);
       setError(null);
       try {
-        const res = await fetch("/api/hotel/reservations", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            slug,
+        const guestLabel = mode === "search" ? (picked?.name ?? "guest") : `${first} ${last}`.trim();
+        const r = await mutate({
+          endpoint: "/api/hotel/reservations",
+          kind: "rc-reservation-new",
+          label: `New booking: ${guestLabel || "guest"}, ${formatDayShort(arrival)} to ${formatDayShort(departure)}`,
+          maxAgeHours: 72,
+          payload: {
             arrivalDay: arrival,
             departureDay: departure,
             roomTypeCode: selected.id,
@@ -193,24 +197,31 @@ export function NewReservationClient({
             overrideReason: restrictionOverride ? undefined : withOverride?.reason || undefined,
             restrictionOverrideReason: restrictionOverride ? withOverride?.reason || undefined : undefined,
             managerPin: withOverride?.pin || undefined,
-          }),
+          },
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          if (data.canOverrideRestriction) setRestrictionOverride(true);
-          if (data.canOverride || data.canOverrideRestriction || data.requiresPin) {
-            setOverride((o) => o ?? { reason: "", pin: "" });
-          }
-          setError(data.error ?? "The booking couldn't be made.");
-          if (!data.canOverride && !data.canOverrideRestriction && !data.requiresPin) toastError("Not booked", data.error ?? "Try again.");
+        if (r.kind === "queued") {
+          setDone({ id: null, queued: true, code: "Not synced yet", email: null, matched: false, total: selected.grandTotal ?? 0, warnings: [] });
           return;
         }
-        setDone({ id: data.reservationId, code: data.confirmationCode, email: data.email ?? null, matched: Boolean(data.matchedExistingGuest), total: data.grandTotal, warnings: Array.isArray(data.warnings) ? data.warnings : [] });
+        if (r.kind === "refused") {
+          const canOverride = r.code === "type_full";
+          const canOverrideRestriction = r.code === "restricted";
+          const requiresPin = r.status === 403;
+          if (canOverrideRestriction) setRestrictionOverride(true);
+          if (canOverride || canOverrideRestriction || requiresPin) setOverride((o) => o ?? { reason: "", pin: "" });
+          setError(r.message || "The booking couldn't be made.");
+          if (!canOverride && !canOverrideRestriction && !requiresPin) toastError("Not booked", r.message || "Try again.");
+          return;
+        }
+        const data = r.data as { reservationId?: string; confirmationCode?: string; email?: { status: string; reason?: string } | null; matchedExistingGuest?: boolean; grandTotal?: number; warnings?: unknown };
+        const warnings = Array.isArray(data.warnings) ? (data.warnings as string[]) : [];
+        if (r.outcome === "needs_attention" && r.message) warnings.push(r.message);
+        setDone({ id: data.reservationId ?? null, code: data.confirmationCode ?? "", email: data.email ?? null, matched: Boolean(data.matchedExistingGuest), total: data.grandTotal ?? 0, warnings });
       } finally {
         setBusy(false);
       }
     },
-    [selected, slug, arrival, departure, roomId, requestedRoomId, adults, children, mode, picked, first, last, phone, email, source, agentId, allotmentId, notes, vip, sendEmail, planCode, restrictionOverride],
+    [selected, mutate, arrival, departure, roomId, requestedRoomId, adults, children, mode, picked, first, last, phone, email, source, agentId, allotmentId, notes, vip, sendEmail, planCode, restrictionOverride],
   );
 
   if (done) {
@@ -221,6 +232,7 @@ export function NewReservationClient({
           <p>
             {formatDayLong(arrival)} to {formatDayLong(departure)}, {nights} night{nights === 1 ? "" : "s"}. Total {formatPricingAmount(done.total, currency)} with taxes.
           </p>
+          {done.queued ? <p>No connection, so the booking is kept on this device and sent when the connection is back. It gets its confirmation code then. If the room or type has filled up meanwhile, it shows in Needs attention.</p> : null}
           {done.matched ? <p>This guest was already on file, so the booking is on their existing profile.</p> : null}
           {done.warnings.map((w) => (
             <HmsWarning key={w} title="Heads up">
@@ -237,9 +249,11 @@ export function NewReservationClient({
             </p>
           ) : null}
           <div className="flex flex-wrap gap-2 pt-1">
-            <Link href={`/hms/${slug}/reservations/${done.id}`} className={`${hmsButton.primary} ${focusRing}`}>
-              Open the booking
-            </Link>
+            {done.id ? (
+              <Link href={`/hms/${slug}/reservations/${done.id}`} className={`${hmsButton.primary} ${focusRing}`}>
+                Open the booking
+              </Link>
+            ) : null}
             <Link href={`/hms/${slug}/reservations/calendar`} className={`${hmsButton.secondary} ${focusRing}`}>
               See it on the calendar
             </Link>
