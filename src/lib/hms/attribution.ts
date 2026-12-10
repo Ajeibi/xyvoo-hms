@@ -55,6 +55,39 @@ export function takePendingApprover(tenantId: string, actorUserId: string | null
   return Date.now() - hit.at <= PENDING_MS ? hit.approver : null;
 }
 
+/*
+ * An approval already checked on the device (offline PIN, OF-8). The queued action arrives without the PIN; the
+ * offline contract re-checks the approver and leaves the result here, and verifyManagerPin takes it once.
+ */
+export type OfflineApproval = { approver: Approver | null };
+const offlineApprovals = new WeakMap<object, OfflineApproval>();
+
+export function setOfflineApproval(service: SupabaseClient, approval: OfflineApproval) {
+  offlineApprovals.set(service as unknown as object, approval);
+}
+
+/** Whether an offline approval waits for this request (without taking it). */
+export function hasOfflineApproval(service: SupabaseClient): boolean {
+  return offlineApprovals.has(service as unknown as object);
+}
+
+/** The offline approval for this request, if any. Taken once. */
+export function takeOfflineApproval(service: SupabaseClient): OfflineApproval | null {
+  const hit = offlineApprovals.get(service as unknown as object) ?? null;
+  if (hit) offlineApprovals.delete(service as unknown as object);
+  return hit;
+}
+
+/**
+ * Someone took the keys offline on a shared screen and the server accepted it: what the client stamps and logs
+ * from now on is that person. The stamping wrapper holds the same actor object, so it follows.
+ */
+export function replaceActor(service: SupabaseClient, actor: Actor) {
+  const state = attributionOf(service);
+  if (!state) return;
+  Object.assign(state.actor, actor);
+}
+
 /** A person's display name from what the session token carries. */
 export function actorDisplayName(user: { email?: string | null; user_metadata?: Record<string, unknown> | null }, username?: string | null): string {
   const meta = user.user_metadata ?? {};

@@ -4,7 +4,7 @@ import { hasFullHotelAccess, type HmsSectionKey } from "@/lib/hms/department-acc
 import { sectionsForDepartments } from "@/lib/hms/department-merges";
 import { canDoWithoutApproval, HOD_ACTION_LABELS, type HodAction } from "@/lib/hms/capabilities";
 import { verifyManagerPin } from "@/lib/hms/folio";
-import { attributionOf } from "@/lib/hms/attribution";
+import { attributionOf, hasOfflineApproval } from "@/lib/hms/attribution";
 import { alertApprovalNeeded } from "@/lib/hms/cashier/alerts";
 import { normalizePricingSetup } from "@/lib/hms/room-pricing";
 import { loadCashierSettings, type CashierSettings } from "@/lib/hms/cashier/settings";
@@ -79,12 +79,12 @@ export async function requireApproval(auth: CashierAuth, action: HodAction, pin?
   });
   if (own) return { ok: true, approver: null };
   const label = HOD_ACTION_LABELS[action].label.toLowerCase();
-  if (!pin?.trim()) {
+  if (!pin?.trim() && !hasOfflineApproval(auth.service)) {
     // Tell the managers someone is waiting for them.
     if (what) await alertApprovalNeeded({ tenantId: auth.tenant.id, entityId: what.id, cashierName: auth.actor.name, what: what.text });
     return { ok: false, response: NextResponse.json({ error: `A manager has to approve ${label}. Ask them to key in their PIN.`, requiresPin: true }, { status: 403 }) };
   }
-  const ok = await verifyManagerPin(auth.service, auth.tenant.id, pin, auth.role);
+  const ok = await verifyManagerPin(auth.service, auth.tenant.id, pin ?? undefined, auth.role);
   if (!ok) return { ok: false, response: NextResponse.json({ error: "That manager PIN isn't right.", requiresPin: true }, { status: 403 }) };
   const approver = attributionOf(auth.service)?.approver ?? null;
   return { ok: true, approver: approver ? { userId: approver.userId, name: approver.name } : { userId: null, name: "Manager PIN" } };

@@ -4,6 +4,7 @@ import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { pinOwner } from "@/lib/hms/approvals";
 import { hashPin, isValidPin } from "@/lib/hms/pin";
 import { recordAudit } from "@/lib/hms/audit";
+import { rememberOfflinePin } from "@/lib/hms/offline-pins";
 
 const Schema = z.object({ slug: z.string().min(1), pin: z.string().refine(isValidPin, "Use 4 to 6 digits.") });
 
@@ -18,13 +19,16 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Someone else already uses that PIN. Choose another." }, { status: 409 });
     }
 
+    const pinHash = hashPin(body.pin);
     const { error } = await auth.service
       .schema("hotel")
       .from("memberships")
-      .update({ pin_hash: hashPin(body.pin), pin_failed_count: 0, pin_locked_at: null })
+      .update({ pin_hash: pinHash, pin_failed_count: 0, pin_locked_at: null })
       .eq("tenant_id", auth.tenant.id)
       .eq("user_id", auth.user.id);
     if (error) return NextResponse.json({ error: error.message || "Unable to save the PIN." }, { status: 400 });
+    // The check devices keep for when they are offline (OF-8); devices pick it up on their next sync.
+    await rememberOfflinePin(auth.service, auth.tenant.id, auth.user.id, body.pin, pinHash);
 
     await recordAudit(auth.service, { tenantId: auth.tenant.id, action: "staff_pin_set", entityType: "staff_login", entityId: auth.user.id });
     return NextResponse.json({ ok: true });

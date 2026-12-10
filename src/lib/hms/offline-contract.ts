@@ -2,7 +2,9 @@ import { createHash, randomUUID } from "crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { recordAudit } from "@/lib/hms/audit";
-import { attributionOf } from "@/lib/hms/attribution";
+import { attributionOf, replaceActor, setOfflineApproval } from "@/lib/hms/attribution";
+import { actingAsSchema, checkActingAs, checkOfflineApproval, offlinePinSchema } from "@/lib/hms/offline-pins";
+import { getSessionUser } from "@/lib/supabase/auth-server";
 import { closeAttention, openTooOldItem, recordAttention } from "@/lib/hms/attention";
 import { isAttentionManager, pathFitsEndpoint, type AttentionReason } from "@/lib/hms/attention-rules";
 import { CLOCK_TOLERANCE_MS, DEFAULT_MAX_ACTION_AGE_HOURS } from "@/lib/hms/pwa/offline/constants";
@@ -39,6 +41,10 @@ export const offlineMetaSchema = z.object({
   sentTo: z.string().max(300).optional(),
   /** A manager approving an action refused for its age: the "Needs attention" item that holds it. */
   approvalId: z.string().uuid().optional(),
+  /** A PIN approval checked on the device while offline, in place of the PIN (OF-8). */
+  offlinePin: offlinePinSchema.optional(),
+  /** Someone took the keys on this shared screen while offline (OF-8). */
+  actingAs: actingAsSchema.optional(),
 });
 export type OfflineMeta = z.infer<typeof offlineMetaSchema>;
 
@@ -273,9 +279,36 @@ export async function runOfflineAction(args: {
     clockOff: Math.abs(skew) > CLOCK_TOLERANCE_MS,
   };
 
+  // OF-8: who took the keys offline, and any PIN approval checked on the device, are re-checked now.
+  // Both proofs are tied to the clientRef, so neither means anything without one.
+  const pinFlags: string[] = [];
+  if (args.meta.actingAs && clientRef) {
+    const session = await getSessionUser().catch(() => null);
+    const acting = session
+      ? await checkActingAs(args.service, args.tenantId, session.id, args.meta.actingAs, clientRef)
+      : { actor: null, flag: "Made offline by someone who took the keys, but the screen's login couldn't be checked." };
+    if (acting.actor) replaceActor(args.service, acting.actor);
+    if (acting.flag) pinFlags.push(acting.flag);
+  }
+  if (args.meta.offlinePin && clientRef) {
+    const check = await checkOfflineApproval(args.service, args.tenantId, args.meta.offlinePin, attributionOf(args.service)?.actor ?? null, clientRef);
+    if (!check.ok) {
+      await fileAttention("needs_attention", check.message);
+      return refuse(check.message, "offline_pin", 403);
+    }
+    setOfflineApproval(args.service, { approver: check.approver });
+    if (check.flag) pinFlags.push(check.flag);
+  }
+
   let outcome: OfflineOutcome;
   try {
     outcome = await args.handler(ctx);
+    // Saved, but the PIN behind it changed (or its person can't approve) since: a person has to look.
+    if (pinFlags.length && ("ok" in outcome || "adjusted" in outcome)) {
+      const { entityType, entityId, result } = outcome;
+      const before = "adjusted" in outcome ? `${outcome.adjusted} ` : "";
+      outcome = { needsAttention: `${before}${pinFlags.join(" ")}`, entityType, entityId, result };
+    }
   } catch (e) {
     if (clientRef && tableReady) await release(args.service, args.tenantId, clientRef);
     throw e;
@@ -295,7 +328,7 @@ export async function runOfflineAction(args: {
 
   // A line for every action that waited on a device, every flagged one, and (without the table) every
   // referenced one, since then the audit line is what catches a second send.
-  if (clientRef && (ctx.tookOffline || name !== "ok" || !tableReady)) {
+  if (clientRef && (ctx.tookOffline || name !== "ok" || !tableReady || args.meta.offlinePin || args.meta.actingAs)) {
     await recordAudit(args.service, {
       tenantId: args.tenantId,
       action: "offline_action_synced",
@@ -313,6 +346,8 @@ export async function runOfflineAction(args: {
         serverAt: now.toISOString(),
         clockSkewMs: skew,
         clockOff: ctx.clockOff,
+        ...(args.meta.offlinePin ? { offlinePin: { approverId: args.meta.offlinePin.userId, at: args.meta.offlinePin.at ?? null } } : {}),
+        ...(args.meta.actingAs ? { actingAs: args.meta.actingAs.userId } : {}),
       },
     });
   }

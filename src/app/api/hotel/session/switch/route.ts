@@ -6,6 +6,7 @@ import { getHotelTenantBySlug } from "@/lib/hms/data";
 import { setActiveState } from "@/lib/hms/active-person";
 import { recordAudit } from "@/lib/hms/audit";
 import { verifyPin } from "@/lib/hms/pin";
+import { rememberOfflinePin } from "@/lib/hms/offline-pins";
 import { rateLimitShared } from "@/lib/rate-limit";
 import { listSwitchablePeople, MAX_PIN_ATTEMPTS } from "@/lib/hms/session-switch";
 
@@ -68,6 +69,7 @@ export async function POST(req: Request) {
       .update({ pin_failed_count: 0, pin_locked_at: null })
       .eq("tenant_id", tenant.id)
       .eq("user_id", target.userId);
+    await rememberOfflinePin(service, tenant.id, target.userId, body.pin, (row?.pin_hash as string | null) ?? null);
     await setActiveState(tenant.id, user.id, { userId: target.userId, name: target.name });
     await recordAudit(service, { tenantId: tenant.id, action: "pin_switch", entityType: "session", entityId: target.userId, actor: who, device });
     return NextResponse.json({ ok: true });

@@ -3,6 +3,7 @@ import { rateLimitShared } from "@/lib/rate-limit";
 import { attributionOf, setApprover } from "@/lib/hms/attribution";
 import { recordAudit, lookupActorSnapshot } from "@/lib/hms/audit";
 import { verifyPin } from "@/lib/hms/pin";
+import { rememberOfflinePin } from "@/lib/hms/offline-pins";
 
 /*
  * Approval override. When a member of staff reaches something only a head of department may approve (a
@@ -64,6 +65,8 @@ export async function verifyPersonalApproval(service: SupabaseClient, tenantId: 
     const snapshot = await lookupActorSnapshot(service, tenantId, row.user_id).catch(() => null);
     const approver = { userId: row.user_id, name: snapshot?.name ?? "Manager" };
     setApprover(service, approver);
+    // Keep their offline PIN check in step (OF-8): the server only sees the PIN when it is used.
+    void rememberOfflinePin(service, tenantId, row.user_id, pin, row.pin_hash);
     await recordAudit(service, { tenantId, action: "approval_granted", entityType: "approval", entityId: row.user_id, approver });
     return approver;
   }

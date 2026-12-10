@@ -1,5 +1,6 @@
 import { logFailedApproval, logSharedPinApproval, verifyPersonalApproval } from "@/lib/hms/approvals";
-import { attributionOf } from "@/lib/hms/attribution";
+import { attributionOf, setApprover, takeOfflineApproval } from "@/lib/hms/attribution";
+import { recordAudit } from "@/lib/hms/audit";
 import { createHash } from "crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { PaymentDisplayStatus } from "@/lib/hms/front-desk-board";
@@ -238,6 +239,15 @@ export async function verifyManagerPin(
   role: string,
 ): Promise<boolean> {
   if (isAdminLikeRole(role)) return true;
+  // Approved on the device with a PIN while offline, and re-checked when it arrived (offline plan OF-8).
+  const offline = takeOfflineApproval(supabase);
+  if (offline) {
+    if (offline.approver) {
+      setApprover(supabase, offline.approver);
+      await recordAudit(supabase, { tenantId, action: "approval_granted", entityType: "approval", entityId: offline.approver.userId, approver: offline.approver, after: { offline: true } });
+    } else await logSharedPinApproval(supabase, tenantId);
+    return true;
+  }
   if (!pin?.trim()) return false;
   // A head of department's own PIN names who approved; the hotel's shared PIN still works until each head has one.
   if (await verifyPersonalApproval(supabase, tenantId, pin)) return true;

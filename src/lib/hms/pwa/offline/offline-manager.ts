@@ -6,6 +6,7 @@ import { openLocalStore, retireOtherUsersStore, type LocalStore, type SnapshotSu
 import { clockIsOff, countItems, type Counts, type OutboxItem, type SendResult } from "@/lib/hms/pwa/offline/outbox-core";
 import { createSyncEngine, type SyncEngine } from "@/lib/hms/pwa/offline/sync-engine";
 import { disableDevicePush } from "@/lib/hms/pwa/push-client";
+import { createPinVault, getPinVault, registerPinVault } from "@/lib/hms/pwa/offline/offline-pins";
 
 /*
  * Browser side of offline mode, one per signed-in user and hotel on this page:
@@ -88,6 +89,11 @@ export function createOfflineManager(cfg: {
   let takenOver = false;
   const cleanups: (() => void)[] = [];
   let runId = 0;
+  // Offline PINs (OF-8): kept in this login's store, so a wipe takes them too.
+  const pins = createPinVault({ slug: cfg.slug, deviceId: getDeviceId, meta: () => store?.meta ?? null });
+  registerPinVault(cfg.slug, pins);
+  let pinsAt = 0;
+  const PINS_EVERY_MS = 10 * 60_000;
 
   // Only tell React when something really changed. A re-render on every keystroke put controlled text boxes back to
   // their old value before their onChange ran, so typed text vanished on any screen using useOffline.
@@ -132,6 +138,8 @@ export function createOfflineManager(cfg: {
       store = null;
     }
     engine = null;
+    pins.forget();
+    pinsAt = 0;
     // The saved copies of this hotel's pages go too (Layer 1).
     await wipeSavedPages(cfg.slug);
     set({ ...initial, ready: true, online: state.online, asOf: state.asOf, fromCopy: state.fromCopy, wiped: true, lastMessage: reason ?? null });
@@ -209,10 +217,32 @@ export function createOfflineManager(cfg: {
       if (HMS_APP_VERSION < json.minVersion) void registration?.update().catch(() => undefined);
       // Signed in and reachable: keep the saved screens fresh.
       void warmUp();
+      void refreshPins();
     } catch {
       /* an unreadable answer: nothing to learn */
     } finally {
       window.clearTimeout(timer);
+    }
+  }
+
+  /**
+   * The device's PIN list, every 10 minutes while online, and at once after PINs were used offline (to report
+   * wrong tries and lift the lock). Someone who took the keys offline gives them back: the screen locks so they
+   * take the keys again, checked by the server this time.
+   */
+  async function refreshPins() {
+    if (!store) return;
+    const pending = (await pins.locked()) || Boolean(await pins.actingPerson());
+    if (!pending && Date.now() - pinsAt < PINS_EVERY_MS) return;
+    pinsAt = Date.now();
+    try {
+      const { releasedActing } = await pins.refresh();
+      if (releasedActing) {
+        set({ lastMessage: `The connection is back. ${releasedActing} took the keys while offline; take the keys again to carry on.` });
+        window.dispatchEvent(new CustomEvent("hms:offline-acting-released", { detail: { slug: cfg.slug, name: releasedActing } }));
+      }
+    } catch {
+      pinsAt = 0;
     }
   }
 
@@ -585,6 +615,7 @@ export function createOfflineManager(cfg: {
       if (changeTimer) window.clearTimeout(changeTimer);
       changeTimer = null;
       cleanups.splice(0).forEach((c) => c());
+      if (getPinVault(cfg.slug) === pins) registerPinVault(cfg.slug, null);
       store?.close();
       store = null;
       engine = null;
@@ -625,6 +656,8 @@ export function createOfflineManager(cfg: {
     saveSnapshot: async (key: string, data: unknown, summary: SnapshotSummary, ttlMs?: number) => (store ? store.snapshots.put(key, data, summary, ttlMs) : false),
     getSnapshot: async (key: string) => (store ? store.snapshots.get(key) : null),
     wipe,
+    /** Offline PINs: approvals and taking the keys with no connection (OF-8). */
+    pins,
   };
 }
 

@@ -371,8 +371,8 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
         kind: FOLIO_DISCOUNT_KIND,
         recordKey: folioRecordKey(reservationId),
         maxAgeHours: FOLIO_MONEY_MAX_AGE_HOURS,
-        // A manager PIN is never kept on the device: with one, the discount must go through now.
-        offline: managerPin ? "never" : "queue",
+        // Offline, the manager PIN is checked on this device and only a proof is kept (OF-8).
+        offline: "queue",
         label: `Discount ${amount.toFixed(2)}: ${description}, booking ${payload?.reservation.confirmationCode ?? ""}`,
         payload: {
           reservationId,
@@ -477,8 +477,8 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
       kind: FOLIO_VOID_KIND,
       recordKey: folioRecordKey(reservationId),
       maxAgeHours: FOLIO_MONEY_MAX_AGE_HOURS,
-      // A manager PIN is never kept on the device: with one, the void must go through now.
-      offline: managerPin ? "never" : "queue",
+      // Offline, the manager PIN is checked on this device and only a proof is kept (OF-8).
+      offline: "queue",
       label: `Void ${line.description ?? "charge"} (${Number(line.amount).toFixed(2)}), booking ${payload?.reservation.confirmationCode ?? ""}`,
       payload: { lineId: line.id, reservationId, reason, ...(managerPin ? { managerPin } : {}) },
     });

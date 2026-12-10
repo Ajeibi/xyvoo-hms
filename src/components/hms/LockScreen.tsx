@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { KeyRound, Lock, UserRound, X } from "lucide-react";
 import { toastError, toastSuccess } from "@/lib/app-toast";
+import { getPinVault } from "@/lib/hms/pwa/offline/offline-pins";
 
 export type LockPerson = {
   userId: string;
@@ -37,7 +38,42 @@ const ACTIVITY_EVENTS = ["pointerdown", "keydown", "mousemove", "scroll", "touch
 export default function LockScreen({ slug, locked, people, lockUserId, idleMinutes, switchOpen, onSwitchClose, pinOpen, onPinClose }: Props) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Someone took the keys with no connection (OF-8): the screen is theirs until the connection is back.
+  const [offlineActing, setOfflineActing] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    let off: (() => void) | null = null;
+    let tries = 0;
+    // The offline layer registers its PIN list a moment after the page starts.
+    const attach = () => {
+      const vault = getPinVault(slug);
+      if (!vault) {
+        if (live && tries++ < 30) window.setTimeout(attach, 1000);
+        return;
+      }
+      const sync = () => void vault.actingPerson().then((p) => live && setOfflineActing(p?.name ?? null));
+      sync();
+      off = vault.subscribe(sync);
+    };
+    attach();
+    // Back online: the page reloads so the server's own view of who holds the keys takes over.
+    const released = (e: Event) => {
+      if ((e as CustomEvent<{ slug: string }>).detail?.slug === slug) window.location.reload();
+    };
+    window.addEventListener("hms:offline-acting-released", released);
+    return () => {
+      live = false;
+      off?.();
+      window.removeEventListener("hms:offline-acting-released", released);
+    };
+  }, [slug]);
+
   const lockNow = useCallback(async () => {
+    // Offline, the person who took the keys on this device gives them back; the lock shows again.
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      await getPinVault(slug)?.releaseActing();
+      return;
+    }
     try {
       const res = await fetch("/api/hotel/session/lock", {
         method: "POST",
@@ -91,12 +127,23 @@ export default function LockScreen({ slug, locked, people, lockUserId, idleMinut
     }
   }, [locked, slug]);
 
-  if (locked) {
+  const offlineBadge = offlineActing ? (
+    <div className="fixed bottom-4 left-1/2 z-[190] flex -translate-x-1/2 items-center gap-2 rounded-full bg-slate-900 px-4 py-2 text-xs font-medium text-white shadow-lg">
+      <UserRound className="h-3.5 w-3.5" />
+      {offlineActing} has the keys (offline)
+      <button type="button" onClick={() => void getPinVault(slug)?.releaseActing()} className="ml-1 rounded-full bg-white/15 px-2 py-0.5 hover:bg-white/25">
+        Lock
+      </button>
+    </div>
+  ) : null;
+
+  if (locked && !offlineActing) {
     const mine = lockUserId ? people.filter((p) => p.userId === lockUserId) : people;
     return <PersonPicker slug={slug} people={mine} dismissible={false} onClose={() => {}} />;
   }
   return (
     <>
+      {offlineBadge}
       {switchOpen ? <PersonPicker slug={slug} people={people} dismissible onClose={onSwitchClose} /> : null}
       {pinOpen || autoPin ? (
         <MyPinPanel
@@ -132,23 +179,43 @@ function PersonPicker({ slug, people, dismissible, onClose }: { slug: string; pe
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  // No connection: the PIN is checked on this device instead (offline plan OF-8).
+  const switchOffline = async (person: LockPerson) => {
+    const vault = getPinVault(slug);
+    if (!vault) return setError("We couldn't reach the server. Try again.");
+    const result = await vault.switchTo(person.userId, pin);
+    setPin("");
+    if (!result.ok) return setError(result.message);
+    toastSuccess(`${result.name} has the keys. You're offline, so the PIN was checked on this device.`);
+    onClose();
+  };
+
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!picked) return;
     setError("");
     setBusy(true);
     try {
-      const res = await fetch("/api/hotel/session/switch", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug, userId: picked.userId, pin }),
-      });
+      if (typeof navigator !== "undefined" && !navigator.onLine) return await switchOffline(picked);
+      let res: Response;
+      try {
+        res = await fetch("/api/hotel/session/switch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ slug, userId: picked.userId, pin }),
+        });
+      } catch {
+        return await switchOffline(picked);
+      }
+      // The app's worker answers 503 when the server can't be reached.
+      if (res.status === 503 || res.status === 504) return await switchOffline(picked);
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(typeof data.error === "string" ? data.error : "Unable to switch.");
         setPin("");
         return;
       }
+      await getPinVault(slug)?.releaseActing();
       window.location.reload();
     } catch {
       setError("We couldn't reach the server. Try again.");

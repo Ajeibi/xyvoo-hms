@@ -1,4 +1,5 @@
 import { newClientRef, type EnqueueInput, type OverlayOp } from "@/lib/hms/pwa/offline/outbox-core";
+import { PIN_FIELDS, type PinVault } from "@/lib/hms/pwa/offline/offline-pins";
 
 /*
  * hmsMutate (offline plan OF-3): the one way an HMS screen writes. Online, the write goes straight to the
@@ -47,6 +48,8 @@ export type MutateDeps = {
   enqueue?: (input: Omit<EnqueueInput, "userId" | "slug" | "dept">) => Promise<unknown>;
   /** Called after the server took a write (so the screen on show is saved again for offline use). */
   onSaved?: () => void;
+  /** Offline PINs (OF-8): checks a PIN on the device, and stamps actions of whoever took the keys offline. */
+  pins?: Pick<PinVault, "approve" | "actingClaim"> | null;
 };
 
 export const MUTATE_TIMEOUT_MS = 8000;
@@ -61,22 +64,35 @@ export async function hmsMutate(spec: MutateSpec, deps: MutateDeps): Promise<Mut
   const method = spec.method ?? "POST";
   const canQueue = spec.offline !== "never" && method === "POST";
   // Kept inside the payload so a later resend from the outbox carries them too.
+  // Someone took the keys on this screen while offline: their actions say so, with a proof of their PIN.
+  const actingAs = deps.pins ? await deps.pins.actingClaim(clientRef).catch(() => null) : null;
   const payload: Record<string, unknown> = {
     ...spec.payload,
     ...(deps.deviceId ? { deviceId: deps.deviceId } : {}),
     ...(spec.baseVersion ? { baseVersion: spec.baseVersion } : {}),
+    ...(actingAs ? { actingAs } : {}),
   };
 
   const queue = async (why: string): Promise<MutateResult> => {
     if (!canQueue) return { kind: "refused", message: why, code: "offline", status: 0 };
     if (!deps.enqueue) return { kind: "refused", message: NO_STORE, code: "offline", status: 0 };
+    // A PIN never goes into the outbox (OF-8). It is checked here, and the action carries a proof instead.
+    const saved: Record<string, unknown> = { ...payload };
+    const pin = PIN_FIELDS.map((f) => saved[f]).find((v): v is string => typeof v === "string" && v.trim().length > 0);
+    for (const f of PIN_FIELDS) delete saved[f];
+    if (pin) {
+      if (!deps.pins) return { kind: "refused", message: "A PIN can't be checked offline in this window. Try again when you are back online.", code: "offline_pin", status: 0 };
+      const check = await deps.pins.approve(pin, clientRef);
+      if (!check.ok) return { kind: "refused", message: check.message, code: check.code, status: 0 };
+      saved.offlinePin = check.claim;
+    }
     try {
       await deps.enqueue({
         clientRef,
         kind: spec.kind,
         label: spec.label,
         endpoint: spec.endpoint,
-        payload,
+        payload: saved,
         recordKey: spec.recordKey,
         maxAgeHours: spec.maxAgeHours,
         overlay: spec.overlay,

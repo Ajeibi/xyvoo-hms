@@ -22,6 +22,7 @@ export function useHmsMutate(slug: string) {
         fetch: (...args) => fetch(...args),
         enqueue: manager ? (input) => manager.enqueue(input) : undefined,
         onSaved: manager ? () => manager.noteChange() : undefined,
+        pins: manager?.pins ?? null,
       }),
     [manager, online, slug],
   );
