@@ -90,6 +90,13 @@ export function AccountsNightAuditClient({
   const [reason, setReason] = useState("");
   const [report, setReport] = useState<AuditReport | null>(null);
   const [busyRun, setBusyRun] = useState<string | null>(null);
+  // Figures worked out while offline (or before devices synced) are worked out again once the connection is back.
+  const [onlineTick, setOnlineTick] = useState(0);
+  useEffect(() => {
+    const back = () => setOnlineTick((t) => t + 1);
+    window.addEventListener("online", back);
+    return () => window.removeEventListener("online", back);
+  }, []);
 
   // Reload the checks when a day is closed or reversed, not on every refresh of the page data.
   const runsKey = runs.map((r) => `${r.id}:${r.reversed}`).join(",");
@@ -108,12 +115,14 @@ export function AccountsNightAuditClient({
     return () => {
       cancelled = true;
     };
-  }, [slug, date, runsKey]);
+  }, [slug, date, runsKey, onlineTick]);
 
   const standing = runs.find((r) => r.auditDate === date && !r.reversed);
   const latestStandingId = runs.find((r) => !r.reversed)?.id;
-  const blockers = preview?.checks.blockers ?? 0;
-  const warnings = preview?.checks.warnings ?? 0;
+  // A manager may close past a blocker the hotel made overridable (devices not synced), with a reason.
+  const overridable = (preview?.checks.checks ?? []).filter((c) => c.severity === "blocker" && c.overridable && canChangeSettings).length;
+  const blockers = (preview?.checks.blockers ?? 0) - overridable;
+  const warnings = (preview?.checks.warnings ?? 0) + overridable;
   const reasonMissing = warnings > 0 && reason.trim().length < 3;
   const breakdown = preview?.breakdown ?? null;
 
@@ -347,6 +356,9 @@ export function AccountsNightAuditClient({
                     {running ? "Closing…" : standing ? "Already closed" : `Close ${date}`}
                   </button>
                   {blockers > 0 ? <p className="text-sm text-red-700">Fix the items marked &ldquo;Must fix&rdquo; first.</p> : null}
+                  {blockers === 0 && overridable > 0 ? (
+                    <p className="text-sm text-amber-800">Some devices haven&apos;t synced. As a manager you can close the day anyway; give the reason above.</p>
+                  ) : null}
                 </div>
               </div>
             ) : null}

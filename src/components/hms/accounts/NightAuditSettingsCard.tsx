@@ -106,6 +106,22 @@ export function NightAuditSettingsCard({ slug, settings, businessDate, today }: 
         </fieldset>
 
         <fieldset className="space-y-3">
+          <legend className="text-sm font-semibold text-slate-900">Devices not synced yet</legend>
+          <label className="flex items-start gap-2 text-sm text-slate-700">
+            <input
+              type="checkbox"
+              className={`${checkbox} mt-0.5`}
+              checked={form.blockOnUnsyncedDevices}
+              onChange={(e) => set("blockOnUnsyncedDevices", e.target.checked)}
+            />
+            <span>
+              Don&apos;t close the day while a device still holds changes from it that haven&apos;t synced. When this is off, they are only listed as a warning. A
+              manager can still close the day with a reason.
+            </span>
+          </label>
+        </fieldset>
+
+        <fieldset className="space-y-3">
           <legend className="text-sm font-semibold text-slate-900">Business date</legend>
           <p className="text-sm text-slate-600">
             It is {businessDate} now. It moves on by itself each time a day is closed. To skip a stretch nobody will close (say, a hotel starting out), choose the day it should start from.

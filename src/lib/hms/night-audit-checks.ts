@@ -25,6 +25,8 @@ export type AuditCheck = {
   items: string[];
   /** Where in the hotel software to fix it, as a path after /hms/<slug>/. */
   fixPath?: string;
+  /** A blocker a manager may close the day past, with a reason (devices not synced, when the hotel makes them block). */
+  overridable?: boolean;
 };
 
 export const REQUIRED_ACCOUNTS: [string, string][] = [
@@ -160,6 +162,70 @@ async function attentionCheck(service: SupabaseClient, tenantId: string, dayEnd:
   );
 }
 
+export type UnsyncedDevice = { code: string | null; label: string | null; user: string | null; pending: number; oldestAt: string | null; reportedAt: string | null };
+
+/** One line per device, e.g. "D07 · Front desk tablet · Ada · 3 changes not synced, oldest 22:14". Pure so it can be tested. */
+export function unsyncedDeviceRows(devices: UnsyncedDevice[], timeZone: string): string[] {
+  const time = (iso: string | null) => (iso ? new Date(iso).toLocaleString("en-GB", { timeZone, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : null);
+  return devices.map((d) => {
+    const name = [d.code, d.label, d.user].filter(Boolean).join(" · ") || "A device";
+    const oldest = time(d.oldestAt);
+    const heard = time(d.reportedAt);
+    return `${name} · ${d.pending} change${d.pending === 1 ? "" : "s"} not synced${oldest ? `, oldest ${oldest}` : ""}${heard ? ` (last heard ${heard})` : ""}`;
+  });
+}
+
+/**
+ * Devices that told the server they still hold changes from the day (or before) that haven't synced (OF-10). A
+ * warning, or a blocker a manager can override when the hotel switched that on. Devices quiet for over 3 days are
+ * left out: they are listed as quiet on the Devices list. Before the migration this check is simply OK.
+ */
+async function devicesCheck(service: SupabaseClient, tenantId: string, dayEndIso: string, timeZone: string, block: boolean, now: Date): Promise<AuditCheck> {
+  const title = "Devices with changes not synced";
+  let found: UnsyncedDevice[] = [];
+  try {
+    const { data, error } = await service
+      .schema("hotel")
+      .from("app_devices")
+      .select("device_id, device_label, last_user_name, last_seen_at, pending_changes, pending_oldest_at, pending_reported_at")
+      .eq("tenant_id", tenantId)
+      .gt("pending_changes", 0)
+      .gte("last_seen_at", new Date(now.getTime() - 3 * 86_400_000).toISOString())
+      .limit(100);
+    if (!error && data?.length) {
+      const fromDay = data.filter((d) => !d.pending_oldest_at || (d.pending_oldest_at as string) < dayEndIso);
+      const ids = fromDay.map((d) => d.device_id as string);
+      const codes = new Map<string, string>();
+      if (ids.length) {
+        const { data: series } = await service.schema("hotel").from("device_number_series").select("device_id, device_code").eq("tenant_id", tenantId).in("device_id", ids);
+        for (const s of series ?? []) if (s.device_code) codes.set(s.device_id as string, s.device_code as string);
+      }
+      found = fromDay.map((d) => ({
+        code: codes.get(d.device_id as string) ?? null,
+        label: (d.device_label as string | null) ?? null,
+        user: (d.last_user_name as string | null) ?? null,
+        pending: Number(d.pending_changes) || 0,
+        oldestAt: (d.pending_oldest_at as string | null) ?? null,
+        reportedAt: (d.pending_reported_at as string | null) ?? null,
+      }));
+    }
+  } catch {
+    found = [];
+  }
+  const check = build(
+    "unsynced_devices",
+    title,
+    unsyncedDeviceRows(found, timeZone),
+    block ? "blocker" : "warning",
+    block
+      ? "These devices hold changes from the day that haven't reached the server, so the day's figures are missing them. Connect each device so it syncs, or a manager can close the day with a reason."
+      : "These devices hold changes from the day that haven't reached the server, so the day's figures are missing them. Connect each device so it syncs before closing the day.",
+    "No device is holding changes from the day that haven't synced.",
+    "settings/apps",
+  );
+  return check.severity === "blocker" ? { ...check, overridable: true } : check;
+}
+
 export type AuditChecksResult = {
   date: string;
   businessDate: string;
@@ -268,6 +334,7 @@ export async function runAuditChecks(service: SupabaseClient, tenantId: string, 
 
   checks.push(await roomOrdersCheck(service, tenantId, end));
   checks.push(await attentionCheck(service, tenantId, end));
+  checks.push(await devicesCheck(service, tenantId, end, info.timeZone, settings.blockOnUnsyncedDevices, now));
 
   // Stays that left owing money (or being owed), over the last 45 days.
   const left = (recentOut.data ?? []) as unknown as StayRow[];

@@ -20,6 +20,11 @@ export type NightAuditSettings = {
   nightlyRoomRevenue: boolean;
   /** The first business date this applied from. Set by the audit; once set, it stays on. */
   nightlyRevenueFrom: string | null;
+  /**
+   * Devices still holding changes from the day that haven't synced: off = a warning, on = the day can't be closed
+   * until they sync (a manager can still close it with a reason). OF-10.
+   */
+  blockOnUnsyncedDevices: boolean;
 };
 
 export const DEFAULT_NIGHT_AUDIT_SETTINGS: NightAuditSettings = {
@@ -32,6 +37,7 @@ export const DEFAULT_NIGHT_AUDIT_SETTINGS: NightAuditSettings = {
   noShowMode: "policy",
   emailReport: true,
   extraRecipients: "",
+  blockOnUnsyncedDevices: false,
 };
 
 export const EMAIL_RE = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;

@@ -28,6 +28,8 @@ export async function closeBusinessDay(
     automatic: boolean;
     /** Why the manager is closing the day with warnings open. */
     overrideReason?: string | null;
+    /** A manager (owner or admin) may close past an overridable blocker with a reason; never an automatic run. */
+    canOverride?: boolean;
     now?: Date;
   },
 ): Promise<CloseDayResult> {
@@ -35,8 +37,13 @@ export async function closeBusinessDay(
   const reason = params.overrideReason?.trim() || null;
 
   const checked = await runAuditChecks(service, params.tenantId, params.auditDate, now);
-  const blockers = checked.checks.filter((c) => c.severity === "blocker");
+  const overridable = (c: { overridable?: boolean }) => Boolean(c.overridable) && Boolean(params.canOverride) && !params.automatic;
+  const blockers = checked.checks.filter((c) => c.severity === "blocker" && !overridable(c));
   if (blockers.length > 0) return { ok: false, error: blockers[0].detail, blockers };
+  const overridden = checked.checks.filter((c) => c.severity === "blocker" && overridable(c));
+  if (overridden.length > 0 && !reason) {
+    return { ok: false, error: `${overridden[0].title}: say why you are closing the day anyway.`, needsReason: true, warnings: checked.warnings + overridden.length };
+  }
   if (checked.warnings > 0 && !params.automatic && !reason) {
     return { ok: false, error: "There are things left open. Say why you are closing the day anyway.", needsReason: true, warnings: checked.warnings };
   }

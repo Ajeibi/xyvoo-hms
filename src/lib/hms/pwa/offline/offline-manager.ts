@@ -1,9 +1,9 @@
 import { beaconPlatform, deviceLabel, getDeviceId, isStandaloneApp } from "@/lib/hms/pwa/device-info";
 import { HMS_APP_VERSION } from "@/lib/hms/pwa/offline/constants";
 import { announceSession, askCacheStats, askPageSource, pageAsOf, saveScreens, trimSavedPages, warmScreens, wipeSavedPages } from "@/lib/hms/pwa/offline/page-cache";
-import { lowOnSpace, pagesToKeep, reportQuery, warmDue, warmList, warmPace, type BatteryHint, type NetworkHint, type OfflineReport } from "@/lib/hms/pwa/offline/warm-up";
+import { lowOnSpace, pagesToKeep, pendingQuery, reportQuery, warmDue, warmList, warmPace, type BatteryHint, type NetworkHint, type OfflineReport, type PendingReport } from "@/lib/hms/pwa/offline/warm-up";
 import { openLocalStore, retireOtherUsersStore, type LocalStore, type SnapshotSummary } from "@/lib/hms/pwa/offline/idb-store";
-import { clockIsOff, countItems, type Counts, type OutboxItem, type SendResult } from "@/lib/hms/pwa/offline/outbox-core";
+import { clockIsOff, countItems, serverTimeOf, type Counts, type OutboxItem, type SendResult } from "@/lib/hms/pwa/offline/outbox-core";
 import { createSyncEngine, type SyncEngine } from "@/lib/hms/pwa/offline/sync-engine";
 import { disableDevicePush } from "@/lib/hms/pwa/push-client";
 import { createPinVault, getPinVault, registerPinVault } from "@/lib/hms/pwa/offline/offline-pins";
@@ -147,18 +147,66 @@ export function createOfflineManager(cfg: {
 
   let lastBeat = 0;
   /**
-   * Installed apps only, at most every 10 minutes: tells the server this device has the app (the Devices list),
-   * with how much of the hotel it holds offline, how old that is, and whether the browser keeps its storage.
+   * The pending count the server last heard from this device for this hotel; -1 before the first report. Kept in
+   * localStorage, not memory: every tab of the hotel shares one outbox, so whichever tab sends the changes must also
+   * know what the server was told, and a reload must not forget it.
+   */
+  const pendingKey = `xyvoo-pending-reported:${cfg.slug}`;
+  let pendingMemory = -1;
+  function reportedPending(): number {
+    try {
+      const raw = localStorage.getItem(pendingKey);
+      if (raw == null) return pendingMemory;
+      const v = Number(raw);
+      return Number.isFinite(v) ? v : pendingMemory;
+    } catch {
+      return pendingMemory;
+    }
+  }
+  function setReportedPending(count: number) {
+    pendingMemory = count;
+    try {
+      localStorage.setItem(pendingKey, String(count));
+    } catch {
+      /* private mode: the count is only kept for this page */
+    }
+  }
+
+  /** Changes on this device that haven't reached the server, and when the oldest was made (server time). */
+  function pendingNow(): PendingReport {
+    const waiting = state.items.filter((i) => i.state !== "synced");
+    const oldest = waiting.reduce<number | null>((min, i) => {
+      const at = serverTimeOf(i);
+      return min == null || at < min ? at : min;
+    }, null);
+    return { count: waiting.length, oldestAt: oldest };
+  }
+
+  /** The count the current status request carries; it counts as told only once the server answers. */
+  let sendingPending: number | null = null;
+
+  /**
+   * Installed apps, at most every 10 minutes: tells the server this device has the app (the Devices list), with how
+   * much of the hotel it holds offline, how old that is, and whether the browser keeps its storage. Any device
+   * (browser tab too) also reports at once when the number of changes it holds unsynced changes, so the night audit
+   * knows which devices still hold part of the day (OF-10). A page that never reported says its count once, even zero,
+   * so a count left on the server by an older page or another tab is cleared.
    */
   async function deviceQuery() {
+    sendingPending = null;
     try {
-      if (!isStandaloneApp() || Date.now() - lastBeat < 10 * 60_000) return "";
+      const pending = pendingNow();
+      const beat = isStandaloneApp() && Date.now() - lastBeat >= 10 * 60_000;
+      const told = reportedPending();
+      const pendingChanged = pending.count !== told && (pending.count > 0 || told !== 0 || isStandaloneApp());
+      if (!beat && !pendingChanged) return "";
       const id = getDeviceId();
       if (!id) return "";
-      lastBeat = Date.now();
+      if (beat) lastBeat = Date.now();
+      sendingPending = pending.count;
       const app = sessionStorage.getItem("xyvoo-hms-app") || cfg.app;
-      const report = await offlineReport();
-      return `&d=${id}&app=${encodeURIComponent(app)}&p=${beaconPlatform()}&l=${encodeURIComponent(deviceLabel())}${report ? reportQuery(report) : ""}`;
+      const report = beat ? await offlineReport() : null;
+      return `&d=${id}&app=${encodeURIComponent(app)}&p=${beaconPlatform()}&l=${encodeURIComponent(deviceLabel())}${report ? reportQuery(report) : ""}${pendingQuery(pending)}`;
     } catch {
       return "";
     }
@@ -201,6 +249,7 @@ export function createOfflineManager(cfg: {
       // Any answer means the server is reachable.
       set({ online: true });
       if (!res.ok) return;
+      if (sendingPending != null) setReportedPending(sendingPending);
       const json = (await res.json()) as { minVersion: number; serverTime: number; session: "ok" | "suspended" | "none" };
       const finished = Date.now();
       // Server time was taken about halfway through the round trip.
@@ -265,6 +314,9 @@ export function createOfflineManager(cfg: {
     } finally {
       set({ syncing: false });
       await refresh();
+      // What was sent is no longer on this device: tell the server now, not at the next heartbeat.
+      const told = reportedPending();
+      if (told >= 0 && pendingNow().count !== told) void checkStatus();
     }
   }
 

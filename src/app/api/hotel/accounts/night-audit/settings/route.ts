@@ -15,6 +15,7 @@ const Body = z.object({
   emailReport: z.boolean(),
   extraRecipients: z.string().max(500),
   nightlyRoomRevenue: z.boolean(),
+  blockOnUnsyncedDevices: z.boolean().default(false),
 });
 
 /** Saves the hotel's night audit settings. Owners and admins only. */

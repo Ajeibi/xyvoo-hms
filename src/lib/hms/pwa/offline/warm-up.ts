@@ -106,3 +106,24 @@ export function parseReport(params: URLSearchParams, now = Date.now()) {
 }
 
 export type DeviceOfflineColumns = NonNullable<ReturnType<typeof parseReport>>;
+
+/** Changes this device holds that haven't reached the server, for the night audit (OF-10). */
+export type PendingReport = { count: number; oldestAt: number | null };
+
+export function pendingQuery(p: PendingReport): string {
+  return `&pc=${Math.max(0, Math.round(p.count))}${p.count > 0 && p.oldestAt ? `&po=${Math.round(p.oldestAt)}` : ""}`;
+}
+
+/** The server's reading of the pending part; null when the device didn't send it. */
+export function parsePending(params: URLSearchParams, now = Date.now()) {
+  const count = int(params.get("pc"), 100_000);
+  if (count == null) return null;
+  const oldest = count > 0 ? int(params.get("po"), now + 86_400_000) : null;
+  return {
+    pending_changes: count,
+    pending_oldest_at: oldest && oldest > 1_500_000_000_000 ? new Date(oldest).toISOString() : null,
+    pending_reported_at: new Date(now).toISOString(),
+  };
+}
+
+export type DevicePendingColumns = NonNullable<ReturnType<typeof parsePending>>;

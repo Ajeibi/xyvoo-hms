@@ -4,6 +4,12 @@ import { Printer } from "lucide-react";
 import type { AuditReport } from "@/lib/hms/night-audit-report";
 import { HmsCard, hmsButton } from "@/components/hms/hms-ui";
 
+/** Same wording as the emailed report's "Made offline" line. */
+function offlineSummary(o: NonNullable<AuditReport["offline"]>): string {
+  const flagged = o.flagged ? ` (${o.flagged} needed attention)` : "";
+  return `${o.synced} change${o.synced === 1 ? "" : "s"} made offline and synced${flagged}: ${o.devices.map((d) => `${d.name} (${d.count})`).join(", ")}`;
+}
+
 const money = (n: number) => n.toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 function Row({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
@@ -119,6 +125,12 @@ export function NightAuditReportView({ report, onClose }: { report: AuditReport;
             </ul>
           )}
         </section>
+        {r.offline?.synced ? (
+          <section aria-label="Made offline">
+            <h3 className="mb-1 text-sm font-semibold text-slate-900">Made offline</h3>
+            <p className="text-sm text-slate-700">{offlineSummary(r.offline)}</p>
+          </section>
+        ) : null}
       </div>
     </HmsCard>
   );

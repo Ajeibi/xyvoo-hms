@@ -17,6 +17,7 @@ export async function getNightAuditSettings(service: SupabaseClient, tenantId: s
     extraRecipients: (data.extra_recipients as string | null) ?? "",
     nightlyRoomRevenue: data.nightly_room_revenue !== false,
     nightlyRevenueFrom: (data.nightly_revenue_from as string | null) ?? null,
+    blockOnUnsyncedDevices: data.block_on_unsynced_devices === true,
   };
 }
 
@@ -35,8 +36,7 @@ export async function saveNightAuditSettings(
   if (before.nightlyRevenueFrom && !s.nightlyRoomRevenue) {
     return { ok: false, error: "Room revenue by night has started, so it stays on. Room charges already held are released night by night." };
   }
-  const { error } = await service.schema("hotel").from("night_audit_settings").upsert(
-    {
+  const row: Record<string, unknown> = {
       tenant_id: params.tenantId,
       start_date: s.startDate || null,
       auto_run: s.autoRun,
@@ -48,9 +48,11 @@ export async function saveNightAuditSettings(
       nightly_room_revenue: s.nightlyRoomRevenue,
       updated_by: params.userId,
       updated_at: new Date().toISOString(),
-    },
-    { onConflict: "tenant_id" },
-  );
+  };
+  const table = () => service.schema("hotel").from("night_audit_settings");
+  let { error } = await table().upsert({ ...row, block_on_unsynced_devices: s.blockOnUnsyncedDevices }, { onConflict: "tenant_id" });
+  // Before migration 20270116100000 the column doesn't exist: save the rest (the switch stays off).
+  if (error && /block_on_unsynced_devices/.test(error.message)) ({ error } = await table().upsert(row, { onConflict: "tenant_id" }));
   if (error) return { ok: false, error: error.message };
   await writeAuditLog({
     tenantId: params.tenantId,

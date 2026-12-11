@@ -77,6 +77,7 @@ export async function POST(req: Request) {
       auditDate: body.date,
       automatic: false,
       overrideReason: body.overrideReason,
+      canOverride: isAdminLikeRole(auth.role),
     });
 
     if (!result.ok) {

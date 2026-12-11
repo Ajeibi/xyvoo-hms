@@ -43,7 +43,65 @@ export type AuditReport = {
    * to Other revenue; separate-books outlets are not hotel revenue. Older saved reports don't have it.
    */
   outlets?: { name: string; template: string; books: "hotel" | "separate"; sales: number; total: number; byMethod: Record<string, number> }[];
+  /**
+   * Changes made on the day without a connection that had synced by the close, by device (OF-10), so the figures
+   * show which part came in late. Older saved reports don't have it.
+   */
+  offline?: { synced: number; flagged: number; devices: { name: string; count: number }[] };
 };
+
+type OfflineLine = { deviceId: string | null; offlineAt: string | null; outcome: string | null };
+
+/** Counts the day's offline changes per device. Pure so it can be tested. */
+export function offlineDay(lines: OfflineLine[], dayStart: string, nextDay: string, names: Map<string, string>): NonNullable<AuditReport["offline"]> {
+  const day = lines.filter((l) => l.offlineAt && l.offlineAt >= dayStart && l.offlineAt < nextDay);
+  const byDevice = new Map<string, number>();
+  for (const l of day) {
+    const name = (l.deviceId && names.get(l.deviceId)) || (l.deviceId ? `Device ${l.deviceId.slice(0, 6)}` : "A device");
+    byDevice.set(name, (byDevice.get(name) ?? 0) + 1);
+  }
+  return {
+    synced: day.length,
+    flagged: day.filter((l) => l.outcome && l.outcome !== "ok").length,
+    devices: [...byDevice.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count),
+  };
+}
+
+/** The day's offline changes; never stops the report. */
+async function loadOfflineDay(service: SupabaseClient, tenantId: string, dayStart: string, nextDay: string): Promise<AuditReport["offline"]> {
+  try {
+    const { data, error } = await service
+      .schema("hotel")
+      .from("audit_logs")
+      .select("after_state")
+      .eq("tenant_id", tenantId)
+      .eq("action", "offline_action_synced")
+      .gte("created_at", dayStart)
+      .limit(5000);
+    if (error) return undefined;
+    const lines: OfflineLine[] = (data ?? []).map((r) => {
+      const a = (r.after_state ?? {}) as Record<string, unknown>;
+      return { deviceId: (a.deviceId as string | null) ?? null, offlineAt: (a.offlineAt as string | null) ?? null, outcome: (a.outcome as string | null) ?? null };
+    });
+    const ids = [...new Set(lines.map((l) => l.deviceId).filter((d): d is string => Boolean(d)))];
+    const names = new Map<string, string>();
+    if (ids.length) {
+      const [devices, series] = await Promise.all([
+        service.schema("hotel").from("app_devices").select("device_id, device_label").eq("tenant_id", tenantId).in("device_id", ids),
+        service.schema("hotel").from("device_number_series").select("device_id, device_code").eq("tenant_id", tenantId).in("device_id", ids),
+      ]);
+      const codes = new Map((series.data ?? []).map((s) => [s.device_id as string, s.device_code as string]));
+      for (const id of ids) {
+        const label = (devices.data ?? []).find((d) => d.device_id === id)?.device_label as string | undefined;
+        const name = [codes.get(id), label].filter(Boolean).join(" · ");
+        if (name) names.set(id, name);
+      }
+    }
+    return offlineDay(lines, dayStart, nextDay, names);
+  } catch {
+    return undefined;
+  }
+}
 
 const round = (n: number) => Math.round(n * 100) / 100;
 
@@ -75,7 +133,7 @@ export async function buildAuditReport(
   const res = () => service.schema("hotel").from("reservations");
   const count = (q: PromiseLike<{ count: number | null }>) => q.then((r) => r.count ?? 0);
 
-  const [totalRooms, sold, arrivals, departures, inHouse, inHouseStays, deposits, outletDay] = await Promise.all([
+  const [totalRooms, sold, arrivals, departures, inHouse, inHouseStays, deposits, outletDay, offline] = await Promise.all([
     count(service.schema("hotel").from("room_units").select("id", { count: "exact", head: true }).eq("tenant_id", tenantId)),
     // A room is sold for the night when a stay that checked in covers it: arrived by the end of the day, leaves after it starts.
     count(res().select("id", { count: "exact", head: true }).eq("tenant_id", tenantId).in("status", ["checked_in", "checked_out"]).lt("arrival_at", nextDay).gte("departure_at", nextDay)),
@@ -87,6 +145,7 @@ export async function buildAuditReport(
     // Never let the points of sale stop the audit report.
     // Loaded lazily: the outlet code pulls in server-only helpers the audit's tests don't need.
     import("@/lib/hms/outlet-reports").then((m) => m.loadOutletsDay(service, tenantId, auditDate)).catch(() => []),
+    loadOfflineDay(service, tenantId, dayStart, nextDay),
   ]);
 
   let outstanding = 0;
@@ -122,7 +181,14 @@ export async function buildAuditReport(
     overrideReason: params.overrideReason,
     automatic: params.automatic,
     outlets: outletDay.map((o) => ({ name: o.name, template: o.template, books: o.books, sales: o.sales, total: o.total, byMethod: o.byMethod })),
+    ...(offline ? { offline } : {}),
   };
+}
+
+/** "5 changes made offline and synced (1 needed attention): D07 · Front desk (3), D02 (2)". */
+export function offlineSummary(o: NonNullable<AuditReport["offline"]>): string {
+  const flagged = o.flagged ? ` (${o.flagged} needed attention)` : "";
+  return `${o.synced} change${o.synced === 1 ? "" : "s"} made offline and synced${flagged}: ${o.devices.map((d) => `${d.name} (${d.count})`).join(", ")}`;
 }
 
 const money = (n: number) => n.toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -178,6 +244,7 @@ export async function emailAuditReport(service: SupabaseClient, params: { tenant
               { label: "No-shows", value: String(r.noShows.length) },
               ...(r.outlets ?? []).map((o) => ({ label: `${o.name}${o.books === "separate" ? " (separate books)" : ""}`, value: `${money(o.total)} from ${o.sales} sale${o.sales === 1 ? "" : "s"}` })),
               ...(r.exceptions.length ? [{ label: "Left open", value: r.exceptions.map((e) => `${e.title} (${e.count})`).join(", ") }] : []),
+              ...(r.offline?.synced ? [{ label: "Made offline", value: offlineSummary(r.offline) }] : []),
               ...(r.overrideReason ? [{ label: "Reason given to go ahead", value: r.overrideReason }] : []),
             ]),
           buttons: [{ label: "Open the night audit", href: link }],

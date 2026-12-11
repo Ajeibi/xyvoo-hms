@@ -38,6 +38,8 @@ type DeviceItem = {
   storage_used?: number | null;
   storage_quota?: number | null;
   storage_kept?: boolean | null;
+  pending_changes?: number | null;
+  pending_oldest_at?: string | null;
 };
 
 const ACTIVITY_STYLE = { active: "bg-emerald-50 text-emerald-800", quiet: "bg-amber-50 text-amber-800", stale: "bg-slate-100 text-slate-600" } as const;
@@ -47,7 +49,15 @@ const size = (bytes: number) => (bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024
 
 /** What the device keeps offline, from its last report: "42 screens, 3.1 MB, oldest 5 Dec, 14:05". */
 function OfflineCopy({ d }: { d: DeviceItem }) {
-  if (d.offline_pages == null) return <span className="text-slate-400">Not reported yet</span>;
+  // Changes made on it that haven't reached the server; the night audit lists these devices (OF-10).
+  const pending = d.pending_changes ? (
+    <span className="text-xs font-semibold text-red-700" data-testid="device-pending">
+      {d.pending_changes} {d.pending_changes === 1 ? "change" : "changes"} not synced{d.pending_oldest_at ? `, oldest ${fmt(d.pending_oldest_at)}` : ""}
+    </span>
+  ) : null;
+  if (d.offline_pages == null) {
+    return pending ? <span className="flex flex-col gap-0.5">{pending}</span> : <span className="text-slate-400">Not reported yet</span>;
+  }
   const lowSpace = d.storage_quota && d.storage_used != null && (d.storage_quota - d.storage_used) / d.storage_quota < 0.15;
   return (
     <span className="flex flex-col gap-0.5">
@@ -58,6 +68,7 @@ function OfflineCopy({ d }: { d: DeviceItem }) {
       </span>
       {d.storage_kept === false ? <span className="text-xs font-medium text-amber-700">The browser may clear it when space is short</span> : null}
       {lowSpace ? <span className="text-xs font-medium text-amber-700">Low on space</span> : null}
+      {pending}
     </span>
   );
 }
