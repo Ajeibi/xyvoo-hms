@@ -16,6 +16,7 @@ import { issueStayPinSafely } from "@/lib/hms/room-orders/access";
 import { offlineMetaSchema, runOfflineAction, type OfflineOutcome } from "@/lib/hms/offline-contract";
 import { needsNewRoomMessage, resyncChannelsAfterOffline, suggestFreeRooms } from "@/lib/hms/offline-stays";
 import { CHECKIN_FIELD_LABELS, loadCheckInContext, missingMessage, missingRequired } from "@/lib/hms/checkin-rules";
+import { checkInPaymentFields, settleCheckInPayment } from "@/lib/hms/checkin-payment";
 
 const BodySchema = offlineMetaSchema.extend({
   slug: z.string().min(1),
@@ -24,6 +25,8 @@ const BodySchema = offlineMetaSchema.extend({
   roomUnitId: z.string().uuid().optional(),
   guestRemarks: z.string().max(2000).optional(),
   managerPin: z.string().optional(),
+  /** Payment before check-in (CP-5): money taken in the dialog, or who let the guest in without it. */
+  ...checkInPaymentFields,
   /** Details the hotel's check-in rules ask for that the booking did not have, taken at the desk. */
   guestDetails: z
     .object({
@@ -82,6 +85,8 @@ export async function POST(
 
     /** Set when check-in waits for guest details the hotel's rules ask for: the dialog shows inputs for them. */
     let missingFields: string[] | null = null;
+    /** Set when check-in waits for the money the hotel asks for first: the dialog shows what is due. */
+    let paymentDue: Record<string, unknown> | null = null;
     const out = await runOfflineAction({
       service: auth.service,
       tenantId: auth.tenant.id,
@@ -266,6 +271,25 @@ export async function POST(
           }
         }
 
+        // Payment before check-in (CP-5): what the hotel asks for must be paid, or someone allowed lets them in.
+        const settled = await settleCheckInPayment({
+          service: auth.service,
+          tenantId: auth.tenant.id,
+          userId: auth.user.id,
+          signedInRole: auth.role,
+          reservation,
+          payment: body.checkInPayment,
+          approvalPin: body.approvalPin,
+          overrideReason: body.overrideReason,
+          overridePayment: body.overridePayment,
+          tookOffline: ctx.tookOffline,
+        });
+        if (!settled.ok) {
+          paymentDue = { due: settled.due, requiresApproval: settled.requiresApproval, reasonRequired: settled.reasonRequired };
+          return { refused: settled.error, code: settled.code, status: settled.status };
+        }
+        if (settled.flag) flags.push(settled.flag);
+
         // Made offline: the guest arrived when the device says, not when it synced.
         const nowIso = (ctx.tookOffline && ctx.offlineAt ? ctx.offlineAt : new Date()).toISOString();
         const remarks = body.guestRemarks !== undefined ? body.guestRemarks : reservation.guest_remarks;
@@ -398,6 +422,7 @@ export async function POST(
     // Older answers carried requiresPin: kept for the room step of the check-in dialog.
     if (out.body.code === "requires_pin") out.body.requiresPin = true;
     if (out.body.code === "missing_details" && missingFields) out.body.missing = missingFields;
+    if (out.body.code === "payment_due" && paymentDue) Object.assign(out.body, paymentDue);
     return NextResponse.json(out.body, { status: out.status });
   } catch (e) {
     if (e instanceof z.ZodError) {

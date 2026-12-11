@@ -10,6 +10,7 @@ import { useHmsMutate } from "@/components/hms/pwa/offline/useHmsMutate";
 import { useOffline } from "@/components/hms/pwa/offline/offline-context";
 import { CHECKIN_FIELDS, missingMessage, type CheckInField } from "@/lib/hms/checkin-rules-shared";
 import { RC_CHECK_IN_MAX_AGE_HOURS, RC_STAY_KINDS, arrivalOverlay } from "@/lib/hms/pwa/offline/reception-actions";
+import type { CheckInPaymentExtra, CheckInPaymentRefusal } from "@/components/hms/frontdesk/CheckInPaymentDialog";
 
 export type CheckInStep = "verify" | "payment" | "room" | "confirm" | "done";
 
@@ -80,6 +81,8 @@ export function useReservationCheckIn({
   /** Fields the hotel's rules need before check-in that the booking lacks, and what the desk typed for them. */
   const [missingFields, setMissingFields] = useState<CheckInField[]>([]);
   const [guestDetails, setGuestDetails] = useState<MissingGuestDetails>({});
+  /** Payment before check-in (CP-5): open while the desk takes what is due or gets it approved. */
+  const [paymentRefusal, setPaymentRefusal] = useState<CheckInPaymentRefusal | null>(null);
 
   const rowId = row?.id ?? null;
   const staffKey = checkInStaffOptions.map((o) => o.userId).join(",");
@@ -92,6 +95,7 @@ export function useReservationCheckIn({
     setManagerPin("");
     setMissingFields([]);
     setGuestDetails({});
+    setPaymentRefusal(null);
     const staffDefault =
       defaultCheckedInByUserId && checkInStaffOptions.some((o) => o.userId === defaultCheckedInByUserId)
         ? defaultCheckedInByUserId
@@ -159,9 +163,15 @@ export function useReservationCheckIn({
     return true;
   }
 
-  async function completeCheckIn() {
+  async function completeCheckIn(payment?: CheckInPaymentExtra) {
     if (!row || !capabilities.canCheckIn) return;
     if (!detailsReady()) return;
+    // What the hotel asks for before check-in is asked for here, before the check-in is sent.
+    const due = detail?.checkIn?.due;
+    if (!payment && due && due.short > 0) {
+      setPaymentRefusal({ error: "", due, requiresApproval: true, reasonRequired: due.reasonRequired });
+      return;
+    }
     if (!checkInStaffOptions.length) {
       setError("No hotel staff found. Add team members under Settings before check-in.");
       return;
@@ -194,9 +204,18 @@ export function useReservationCheckIn({
         guestRemarks,
         managerPin: managerPin || undefined,
         ...(missingFields.length ? { guestDetails: sentDetails(missingFields, guestDetails) } : {}),
+        ...(payment ?? {}),
       },
     });
     setLoading(false);
+    if (r.kind === "refused" && r.code === "payment_due") {
+      const body = (r.data ?? {}) as Partial<CheckInPaymentRefusal>;
+      if (body.due) {
+        setPaymentRefusal({ error: r.message || "", due: body.due, requiresApproval: body.requiresApproval ?? true, reasonRequired: body.reasonRequired ?? true });
+        return;
+      }
+    }
+    setPaymentRefusal(null);
     if (r.kind === "refused") {
       const msg = r.message || "Check-in failed";
       setError(msg);
@@ -204,7 +223,7 @@ export function useReservationCheckIn({
       if (r.status === 403) setStep("room");
       if (r.code === "missing_details") {
         // Rules changed since the booking was opened: ask for what the server says is missing.
-        const fromServer = (r as { missing?: unknown }).missing;
+        const fromServer = r.data?.missing ?? (r as { missing?: unknown }).missing;
         if (Array.isArray(fromServer)) setMissingFields(fromServer.filter((f): f is CheckInField => (CHECKIN_FIELDS as readonly string[]).includes(f)));
         setStep("verify");
       }
@@ -256,6 +275,8 @@ export function useReservationCheckIn({
     guestDetails,
     setGuestDetails,
     detailsReady,
+    paymentRefusal,
+    cancelPayment: () => setPaymentRefusal(null),
   };
 }
 

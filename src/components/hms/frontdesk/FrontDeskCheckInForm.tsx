@@ -33,6 +33,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { RoomOrderPinPanel } from "@/components/hms/frontdesk/RoomOrderPinPanel";
+import { CheckInPaymentDialog, isPaymentDueRefusal, type CheckInPaymentRefusal } from "@/components/hms/frontdesk/CheckInPaymentDialog";
 import { BedDouble, ClipboardList, UserRound, Wallet } from "lucide-react";
 import { HmsAlert, HmsCard } from "@/components/hms/hms-ui";
 import type { HmsMeaning } from "@/components/hms/meaning";
@@ -164,6 +165,7 @@ export function FrontDeskCheckInForm({
   const [sendToRestaurant, setSendToRestaurant] = useState(false);
   const [discountCode, setDiscountCode] = useState(initialData?.discountCode ?? "");
   const [managerPin, setManagerPin] = useState("");
+  const [paymentDue, setPaymentDue] = useState<{ refusal: CheckInPaymentRefusal; payload: Record<string, unknown> } | null>(null);
   const [discountApprovedBy, setDiscountApprovedBy] = useState("");
   const [requestedRoom, setRequestedRoom] = useState(initialData?.requestedRoomCode ?? "");
   const [phone, setPhone] = useState<string | undefined>(initialData?.phone);
@@ -644,6 +646,12 @@ export function FrontDeskCheckInForm({
       discountApprovedBy: managerPin.trim() && discountApprovedBy ? discountApprovedBy : null,
     };
 
+    await sendCheckIn(payload);
+  };
+
+  // Sends the check-in. When the hotel's payment rule isn't met, the "Due before check-in" dialog opens and
+  // sends the same check-in again with the payment taken or the approval.
+  const sendCheckIn = async (payload: Record<string, unknown> & { guestRemarksCheckIn?: string | null }) => {
     setLoading(true);
     try {
       const res = await fetch("/api/hotel/frontdesk/check-in", {
@@ -661,6 +669,11 @@ export function FrontDeskCheckInForm({
         roomOrderPin?: string;
         roomOrderLinkToken?: string;
       };
+      if (!res.ok && isPaymentDueRefusal(data)) {
+        setPaymentDue({ refusal: data, payload });
+        return;
+      }
+      setPaymentDue(null);
       if (!res.ok) {
         const msg = data.error ?? (mode === "reserve" ? "Could not create reservation." : "Check-in failed.");
         setError(msg);
@@ -990,6 +1003,19 @@ export function FrontDeskCheckInForm({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <CheckInPaymentDialog
+        slug={slug}
+        refusal={paymentDue?.refusal ?? null}
+        busy={loading}
+        onCancel={() => setPaymentDue(null)}
+        onSubmit={(extra) => {
+          if (!paymentDue) return;
+          // eslint-disable-next-line @typescript-eslint/no-unused-vars
+          const { checkInPayment, approvalPin, overrideReason, overridePayment, ...base } = paymentDue.payload;
+          void sendCheckIn({ ...base, ...extra });
+        }}
+      />
     </form>
   );
 }

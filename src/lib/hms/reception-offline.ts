@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { computeFolioBalance, mapFolioLineRow } from "@/lib/hms/folio";
 import { queueableMetaSchema } from "@/lib/hms/pwa/queueable";
 import { loadCheckInContext, missingRequired } from "@/lib/hms/checkin-rules";
+import { dueForReservations, offlineDue } from "@/lib/hms/checkin-due";
 import { sanitizeSnapshot, type ReceptionRoom, type ReceptionSnapshot, type ReceptionStay } from "@/lib/hms/pwa/offline/reception-actions";
 
 /*
@@ -10,7 +11,7 @@ import { sanitizeSnapshot, type ReceptionRoom, type ReceptionSnapshot, type Rece
  *    It is built from its own lean queries, not from the front desk board, so ID numbers, email, birth dates,
  *    payment methods and folio lines are never selected in the first place.
  * 2. The contract for the three queueable actions (guest/housekeeping request, guest note, room note).
- * Never queueable: check-in, check-out, room assignment, folio charges, payments, refunds, reservation changes.
+ * (Check-in, check-out, room assignment and payments became queueable later, OF-6/OF-7.) Never queueable: refunds.
  */
 
 /** Actions older than this are refused (hours). A shift is 8 hours, so half a day is the limit. */
@@ -48,6 +49,10 @@ type ResRow = {
   room_unit_id: string | null;
   room_type_code: string;
   vip_flag: boolean | null;
+  nights?: number | null;
+  total_room_charges?: number | string | null;
+  pricing_snapshot?: unknown;
+  settlement_method?: string | null;
   reservation_guests?: { is_primary: boolean; guests: GuestLite | GuestLite[] | null }[] | null;
   folio_transactions?: Record<string, unknown>[] | null;
 };
@@ -82,7 +87,7 @@ export async function buildReceptionSnapshot(
       .schema("hotel")
       .from("reservations")
       .select(
-        `id,confirmation_code,status,arrival_at,departure_at,room_unit_id,room_type_code,vip_flag,reservation_guests(is_primary,guests(${guestCols})),folio_transactions!folio_transactions_reservation_id_fkey(id,amount,kind,status,voided_at)`,
+        `id,confirmation_code,status,arrival_at,departure_at,room_unit_id,room_type_code,vip_flag,nights,total_room_charges,pricing_snapshot,settlement_method,reservation_guests(is_primary,guests(${guestCols})),folio_transactions!folio_transactions_reservation_id_fkey(id,amount,kind,status,voided_at)`,
       )
       .eq("tenant_id", params.tenantId)
       // In-house, plus today's expected arrivals. Nothing older or further ahead goes on the device.
@@ -112,7 +117,12 @@ export async function buildReceptionSnapshot(
     }
   }
 
+  // What is due before check-in (CP-5), amounts only, so the desk can ask for it with no connection.
+  const dues = await dueForReservations(service, params.tenantId, rows.filter((r) => r.status === "confirmed"), checkIn.payment);
+
   const stays: ReceptionStay[] = rows.map((r) => {
+    const dueNow = dues.get(r.id);
+    const checkInDue = dueNow ? offlineDue(dueNow, checkIn.payment) : null;
     const g = primaryGuest(r) ?? fallback.get(r.id) ?? null;
     const unit = r.room_unit_id ? roomById.get(r.room_unit_id) : undefined;
     return {
@@ -144,6 +154,7 @@ export async function buildReceptionSnapshot(
               },
               { hotelCountry: checkIn.hotelCountry, channel: "desk" },
             ),
+            ...(checkInDue ? { checkInDue } : {}),
           }
         : {}),
     };

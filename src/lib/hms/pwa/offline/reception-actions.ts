@@ -1,4 +1,5 @@
 import { CHECKIN_FIELDS, type CheckInField } from "@/lib/hms/checkin-rules-shared";
+import type { CheckInPayment, OfflineCheckInDue } from "@/lib/hms/checkin-payment-shared";
 import { newClientRef, type EnqueueInput, type OutboxItem, type OverlayOp } from "@/lib/hms/pwa/offline/outbox-core";
 
 /*
@@ -45,6 +46,8 @@ export type ReceptionStay = {
   balanceOwed: number | null;
   /** Arrivals only: which details the hotel's check-in rules need that the booking lacks. Names only, never values. */
   missingDetails?: CheckInField[];
+  /** Arrivals only (CP-5): what the hotel asks for before check-in, as of the saved time. Amounts only. */
+  checkInDue?: OfflineCheckInDue;
 };
 
 export type ReceptionRoom = {
@@ -196,14 +199,27 @@ export function arrivalOverlay(reservationId: string, patch: Record<string, unkn
 
 type StayRef = Pick<ReceptionStay, "reservationId" | "guestName" | "roomCode">;
 
-export function checkInAction(stay: StayRef, room: Pick<ReceptionRoom, "id" | "code"> | null, clientRef = newClientRef()): ReceptionBuilt {
+/** Money taken at check-in on this device, or why the guest went in without it (CP-5). Never a PIN. */
+export type CheckInPaymentInput = { checkInPayment?: CheckInPayment; overrideReason?: string; overridePayment?: boolean };
+
+export function checkInAction(
+  stay: StayRef,
+  room: Pick<ReceptionRoom, "id" | "code"> | null,
+  clientRef = newClientRef(),
+  payment: CheckInPaymentInput = {},
+): ReceptionBuilt {
   return {
     maxAgeHours: RC_CHECK_IN_MAX_AGE_HOURS,
     clientRef,
     kind: RC_STAY_KINDS.checkIn,
     recordKey: rcStayKey(stay.reservationId),
     endpoint: `/api/hotel/frontdesk/arrivals/${stay.reservationId}/check-in`,
-    payload: room ? { roomUnitId: room.id } : {},
+    payload: {
+      ...(room ? { roomUnitId: room.id } : {}),
+      ...(payment.checkInPayment ? { checkInPayment: payment.checkInPayment } : {}),
+      ...(payment.overrideReason ? { overrideReason: payment.overrideReason } : {}),
+      ...(payment.overridePayment ? { overridePayment: true } : {}),
+    },
     label: `Check-in: ${stay.guestName}${room ? `, room ${room.code}` : stay.roomCode ? `, room ${stay.roomCode}` : ""}`,
   };
 }
@@ -330,6 +346,15 @@ export function waitingReceptionItems(items: Pick<OutboxItem, "kind" | "state" |
   return items.filter((i) => kinds.includes(i.kind) && i.state !== "synced").sort((a, b) => a.seq - b.seq);
 }
 
+const num = (v: unknown) => (Number.isFinite(Number(v)) ? Math.max(0, Number(v)) : 0);
+const cleanDue = (d: OfflineCheckInDue): OfflineCheckInDue => ({
+  required: num(d.required),
+  paid: num(d.paid),
+  short: num(d.short),
+  exempt: d.exempt === "company_billed" ? "company_billed" : null,
+  reasonRequired: d.reasonRequired !== false,
+});
+
 /** Strips a snapshot down to the allowed fields. Applied on the server and again before saving, so nothing extra is ever kept. */
 export function sanitizeSnapshot(raw: ReceptionSnapshot): ReceptionSnapshot {
   const stay = (s: ReceptionStay): ReceptionStay => ({
@@ -346,6 +371,7 @@ export function sanitizeSnapshot(raw: ReceptionSnapshot): ReceptionSnapshot {
     isVip: s.isVip,
     balanceOwed: s.balanceOwed,
     ...(Array.isArray(s.missingDetails) ? { missingDetails: s.missingDetails.filter((f) => (CHECKIN_FIELDS as readonly string[]).includes(f)) } : {}),
+    ...(s.checkInDue ? { checkInDue: cleanDue(s.checkInDue) } : {}),
   });
   return {
     slug: raw.slug,

@@ -20,6 +20,7 @@ import { BedDouble, CheckCircle2, CreditCard, DoorOpen, UserCheck } from "lucide
 import { HmsAlert, HmsField, HmsIconBadge, hmsInput } from "@/components/hms/hms-ui";
 import { RoomOrderPinPanel } from "@/components/hms/frontdesk/RoomOrderPinPanel";
 import { CheckInMissingDetails } from "./CheckInMissingDetails";
+import { CheckInPaymentDialog } from "@/components/hms/frontdesk/CheckInPaymentDialog";
 
 export type { CheckInRow as ReservationCheckInDialogRow } from "@/lib/hms/useReservationCheckIn";
 
@@ -85,6 +86,8 @@ export function FrontDeskReservationCheckInDialog({
     guestDetails,
     setGuestDetails,
     detailsReady,
+    paymentRefusal,
+    cancelPayment,
   } = useReservationCheckIn({
     slug,
     row,
@@ -209,6 +212,12 @@ export function FrontDeskReservationCheckInDialog({
 
         {step === "confirm" && detail ? (
           <div className="space-y-4">
+            {detail.checkIn?.due && detail.checkIn.due.required > 0 ? (
+              <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900" role="status">
+                Due before check-in: {formatPricingAmount(detail.checkIn.due.required, currency)} (paid {formatPricingAmount(detail.checkIn.due.paid, currency)})
+                {detail.checkIn.due.short > 0 ? " — you will be asked for the rest." : ""}
+              </p>
+            ) : null}
             <div>
               <p id="arrival-checked-in-by-label" className="mb-1 block text-sm font-medium text-slate-800">
                 Checked in by
@@ -322,6 +331,13 @@ export function FrontDeskReservationCheckInDialog({
             </Button>
           ) : null}
         </DialogFooter>
+        <CheckInPaymentDialog
+          slug={slug}
+          refusal={paymentRefusal}
+          busy={loading}
+          onCancel={cancelPayment}
+          onSubmit={(extra) => void completeCheckIn(extra)}
+        />
       </DialogContent>
     </Dialog>
   );

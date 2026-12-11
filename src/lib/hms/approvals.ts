@@ -49,7 +49,13 @@ export async function pinOwner(service: SupabaseClient, tenantId: string, pin: s
  * Who, with this PIN, may approve for the signed-in person: any owner or admin, or a head of department
  * in the same department as the person asking. Returns null when the PIN matches nobody eligible.
  */
-export async function verifyPersonalApproval(service: SupabaseClient, tenantId: string, pin: string): Promise<PersonalApproval | null> {
+export async function verifyPersonalApproval(
+  service: SupabaseClient,
+  tenantId: string,
+  pin: string,
+  /** Who may approve this particular thing, when a hotel setting decides it (e.g. payment at check-in). */
+  eligible?: (person: { role: string; departmentRole: string | null; staffLevel: string | null }) => boolean,
+): Promise<PersonalApproval | null> {
   const state = attributionOf(service);
   // Guessing a short PIN is the attack; slow it to a handful of tries per person every ten minutes.
   const limited = await rateLimitShared(`approval:${tenantId}:${state?.actor.userId ?? "anon"}`, 10, 10 * 60_000);
@@ -57,9 +63,13 @@ export async function verifyPersonalApproval(service: SupabaseClient, tenantId: 
 
   const department = state?.actor.department ?? null;
   for (const row of await pinHolders(service, tenantId)) {
-    const isAdmin = row.role === "owner" || row.role === "admin";
-    const isHodOfSameDepartment = row.staff_level !== "staff" && Boolean(department) && row.department_role === department;
-    if (!isAdmin && !isHodOfSameDepartment) continue;
+    if (eligible) {
+      if (!eligible({ role: row.role, departmentRole: row.department_role, staffLevel: row.staff_level })) continue;
+    } else {
+      const isAdmin = row.role === "owner" || row.role === "admin";
+      const isHodOfSameDepartment = row.staff_level !== "staff" && Boolean(department) && row.department_role === department;
+      if (!isAdmin && !isHodOfSameDepartment) continue;
+    }
     if (row.user_id === state?.actor.userId) continue; // you can't approve your own request
     if (!verifyPin(pin, row.pin_hash)) continue;
     const snapshot = await lookupActorSnapshot(service, tenantId, row.user_id).catch(() => null);

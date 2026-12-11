@@ -3,20 +3,22 @@ import { redirect } from "next/navigation";
 import HMSLayout from "@/components/hms/HMSLayout";
 import { HmsPage, HmsPageHeader } from "@/components/hms/hms-ui";
 import { CheckInRulesSettings } from "@/components/hms/settings/CheckInRulesSettings";
+import { CheckInPaymentSettings } from "@/components/hms/settings/CheckInPaymentSettings";
 import { getHmsAccessContext } from "@/lib/hms/access";
 import { getHotelTenantBySlug } from "@/lib/hms/data";
-import { DEFAULT_CHECKIN_RULES, loadCheckInRules } from "@/lib/hms/checkin-rules";
+import { DEFAULT_CHECKIN_PAYMENT_RULES, DEFAULT_CHECKIN_RULES, loadCheckInPaymentRules, loadCheckInRules } from "@/lib/hms/checkin-rules";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "Check-in & payment rules" };
 
-/** Settings > Check-in & payment rules: which guest details every check-in must have. Owner and admin only. */
+/** Settings > Check-in & payment rules: which guest details every check-in must have, and what must be paid first. Owner and admin only. */
 export default async function CheckInRulesSettingsPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   const access = await getHmsAccessContext(slug);
   if (access.userId && !access.isOwnerOrAdmin) redirect(access.homePath);
   const tenant = await getHotelTenantBySlug(slug);
-  const stored = tenant ? await loadCheckInRules(createServerSupabaseClient(), tenant.id) : null;
+  const db = createServerSupabaseClient();
+  const [stored, payment] = tenant ? await Promise.all([loadCheckInRules(db, tenant.id), loadCheckInPaymentRules(db, tenant.id)]) : [null, null];
 
   return (
     <HMSLayout slug={slug} requiredSection="settings">
@@ -25,7 +27,7 @@ export default async function CheckInRulesSettingsPage({ params }: { params: Pro
           eyebrow="Settings"
           meaning="guests"
           title="Check-in & payment rules"
-          description="Choose which guest details your hotel needs before anyone is checked in. The same rules apply at the desk, on the arrivals list, on the offline desk and when guests check in online."
+          description="Choose which guest details your hotel needs before anyone is checked in, and what they must have paid. The same rules apply at the desk, on the arrivals list and on the offline desk; the details also apply when guests check in online."
         />
         <CheckInRulesSettings
           slug={slug}
@@ -34,6 +36,13 @@ export default async function CheckInRulesSettingsPage({ params }: { params: Pro
           updatedAt={stored?.updatedAt ?? null}
           tableReady={stored?.tableReady ?? false}
         />
+        <div className="mt-6">
+          <CheckInPaymentSettings
+            slug={slug}
+            initial={payment ? (({ columnsReady: _c, ...r }) => r)(payment) : DEFAULT_CHECKIN_PAYMENT_RULES}
+            columnsReady={payment?.columnsReady ?? false}
+          />
+        </div>
       </HmsPage>
     </HMSLayout>
   );

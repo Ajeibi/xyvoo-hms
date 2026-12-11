@@ -6,7 +6,8 @@ import {
   toGuestInfo,
   type PaymentDisplayStatus,
 } from "@/lib/hms/front-desk-board";
-import { isForeignGuest, loadCheckInContext, missingRequired, type CheckInField } from "@/lib/hms/checkin-rules";
+import { isForeignGuest, loadCheckInContext, missingRequired, type CheckInField, type OfflineCheckInDue } from "@/lib/hms/checkin-rules";
+import { dueForReservation, offlineDue, type DueReservation } from "@/lib/hms/checkin-due";
 import { formatAuditMessage } from "@/lib/hms/front-desk-ops";
 import { customLabelMap, listCustomBookingOptionsSafe } from "@/lib/hms/booking-options";
 import { bookingOptionLabel } from "@/lib/hms/booking-options-shared";
@@ -143,7 +144,13 @@ export type ArrivalDetailPayload = {
   activityTimeline: { id: string; message: string; createdAt: string }[];
   assignableRooms: AssignableRoomOption[];
   /** The hotel's check-in form rules, and which of the guest's details they still need before check-in. */
-  checkIn: { missing: CheckInField[]; foreign: boolean; idType: string | null };
+  checkIn: {
+    missing: CheckInField[];
+    foreign: boolean;
+    idType: string | null;
+    /** Payment before check-in (CP-5): what is due, what counts as paid. Null when the hotel asks for nothing. */
+    due: OfflineCheckInDue | null;
+  };
 };
 
 function parseTs(value: string) {
@@ -503,7 +510,7 @@ export async function getArrivalDetail(params: {
     .schema("hotel")
     .from("reservations")
     .select(
-      `id,confirmation_code,status,created_at,arrival_at,departure_at,nights,adults,children_json,room_unit_id,requested_room_unit_id,room_type_code,settlement_method,preauth_amount,total_room_charges,guest_remarks,room_preferences_text,vip_notes,dietary_notes,accessibility_notes,vip_flag,source,booking_channel,folio_number,market_segment,bill_to_account,bill_to_contact_name,bill_to_contact_phone,bill_to_contact_email,reservation_guests(is_primary,guests(${guestSelect}))`,
+      `id,confirmation_code,status,created_at,arrival_at,departure_at,nights,adults,children_json,room_unit_id,requested_room_unit_id,room_type_code,settlement_method,preauth_amount,total_room_charges,pricing_snapshot,guest_remarks,room_preferences_text,vip_notes,dietary_notes,accessibility_notes,vip_flag,source,booking_channel,folio_number,market_segment,bill_to_account,bill_to_contact_name,bill_to_contact_phone,bill_to_contact_email,reservation_guests(is_primary,guests(${guestSelect}))`,
     )
     .eq("tenant_id", params.tenantId)
     .eq("id", params.reservationId)
@@ -632,7 +639,11 @@ export async function getArrivalDetail(params: {
     ? toGuestInfo(guestEmbed as Parameters<typeof toGuestInfo>[0])
     : null;
 
-  const { rules: checkInRules, hotelCountry } = await loadCheckInContext(supabase, params.tenantId);
+  const { rules: checkInRules, hotelCountry, payment: paymentRules } = await loadCheckInContext(supabase, params.tenantId);
+  const due =
+    reservation.status === "confirmed" && paymentRules.dueKind !== "none"
+      ? offlineDue(await dueForReservation(supabase, params.tenantId, reservation as unknown as DueReservation, paymentRules), paymentRules)
+      : null;
   const ge = (guestEmbed ?? {}) as Record<string, string | null | undefined>;
   const checkIn = {
     missing: guestEmbed
@@ -652,6 +663,7 @@ export async function getArrivalDetail(params: {
       : [],
     foreign: isForeignGuest(ge.nationality, hotelCountry),
     idType: ge.id_type ?? null,
+    due,
   };
 
   const folioActivity = folio.lines

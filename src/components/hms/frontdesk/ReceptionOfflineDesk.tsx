@@ -1,6 +1,7 @@
 "use client";
 
 import { missingMessage } from "@/lib/hms/checkin-rules-shared";
+import { CHECKIN_PAY_METHODS, CHECKIN_PAY_METHOD_LABEL, type CheckInPayMethod } from "@/lib/hms/checkin-payment-shared";
 import { useEffect, useMemo, useState } from "react";
 import { CloudOff, X } from "lucide-react";
 import { useOffline } from "@/components/hms/pwa/offline/offline-context";
@@ -94,14 +95,38 @@ function StayActionForm({
   const [roomId, setRoomId] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  // Payment before check-in (CP-5), as of the saved copy. Recorded only: the desk takes the money itself.
+  const due = mode === "check-in" ? stay.checkInDue : undefined;
+  const short = due?.short ?? 0;
+  const [payAmount, setPayAmount] = useState(short > 0 ? short.toFixed(2) : "");
+  const [payMethod, setPayMethod] = useState<CheckInPayMethod>("cash");
+  const [payRef, setPayRef] = useState("");
+  const [letInShort, setLetInShort] = useState(false);
+  const [approvalPin, setApprovalPin] = useState("");
+  const [reason, setReason] = useState("");
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     const room = snapshot.rooms.find((r) => r.id === roomId) ?? null;
     if (mode === "room" && !room) return setMsg({ ok: false, text: "Pick a room." });
     if (mode === "check-in" && !room && !stay.roomCode) return setMsg({ ok: false, text: "Pick a room for the guest." });
+    let payment: Parameters<typeof checkInAction>[3] & { approvalPin?: string } = {};
+    if (short > 0) {
+      const amount = Math.round((Number(payAmount) || 0) * 100) / 100;
+      if (amount < 0) return setMsg({ ok: false, text: "Enter the amount taken." });
+      if (amount + 0.005 < short && !letInShort)
+        return setMsg({ ok: false, text: `${formatPricingAmount(short, currency)} is due before check-in. Take it, or tick "Check in without the full amount".` });
+      if (amount + 0.005 < short && due?.reasonRequired && !reason.trim()) return setMsg({ ok: false, text: "Say why the guest goes in without the full amount." });
+      payment = {
+        ...(amount > 0 ? { checkInPayment: { amount, method: payMethod, ...(payRef.trim() ? { reference: payRef.trim() } : {}) } } : {}),
+        ...(amount + 0.005 < short && reason.trim() ? { overrideReason: reason.trim() } : {}),
+      };
+    }
     setBusy(true);
-    const result = await run(mode === "check-out" ? checkOutAction(stay, owed) : mode === "room" ? assignRoomAction(stay, room!) : checkInAction(stay, room));
+    const built = mode === "check-out" ? checkOutAction(stay, owed) : mode === "room" ? assignRoomAction(stay, room!) : checkInAction(stay, room, undefined, payment);
+    // The approver's PIN is checked on this device when offline and never kept in the outbox (OF-8).
+    if (mode === "check-in" && letInShort && approvalPin.trim()) built.payload = { ...built.payload, approvalPin: approvalPin.trim() };
+    const result = await run(built);
     setBusy(false);
     const ok = result.kind === "queued" || result.kind === "sent";
     setMsg({ ok, text: resultText(result) });
@@ -133,6 +158,57 @@ function StayActionForm({
             </select>
           </label>
           {rooms.length === 0 ? <p className="text-[11px] text-amber-900">No other room of this type looked free in the saved copy.</p> : null}
+          {mode === "check-in" && due && due.required > 0 ? (
+            <fieldset className="space-y-1.5 rounded-md border border-amber-200 bg-amber-50 px-2 py-2 text-[11px] text-amber-950">
+              <legend className="px-1 text-xs font-semibold">
+                Due before check-in: {formatPricingAmount(due.required, currency)} (paid {formatPricingAmount(due.paid, currency)} as of {savedAt})
+              </legend>
+              {short > 0 ? (
+                <>
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="block font-medium">
+                      Amount taken now
+                      <input className={field} inputMode="decimal" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} />
+                    </label>
+                    <label className="block font-medium">
+                      How
+                      <select className={field} value={payMethod} onChange={(e) => setPayMethod(e.target.value as CheckInPayMethod)}>
+                        {CHECKIN_PAY_METHODS.map((m) => (
+                          <option key={m} value={m}>
+                            {CHECKIN_PAY_METHOD_LABEL[m]}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  <label className="block font-medium">
+                    Slip or transfer reference (optional)
+                    <input className={field} value={payRef} onChange={(e) => setPayRef(e.target.value)} />
+                  </label>
+                  <p>This only records the payment. Take the money at the desk as usual.</p>
+                  <label className="flex items-center gap-2 font-medium">
+                    <input type="checkbox" checked={letInShort} onChange={(e) => setLetInShort(e.target.checked)} />
+                    Check in without the full amount
+                  </label>
+                  {letInShort ? (
+                    <>
+                      <label className="block font-medium">
+                        Approver&apos;s PIN
+                        <input className={field} type="password" autoComplete="off" value={approvalPin} onChange={(e) => setApprovalPin(e.target.value)} />
+                      </label>
+                      <label className="block font-medium">
+                        Why{due.reasonRequired ? " (required)" : ""}
+                        <input className={field} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} />
+                      </label>
+                      <p>Without a PIN the check-in still goes through offline, and shows in Needs attention once it syncs.</p>
+                    </>
+                  ) : null}
+                </>
+              ) : (
+                <p>Paid in full as of the saved copy.</p>
+              )}
+            </fieldset>
+          ) : null}
           {mode === "check-in" && stay.missingDetails?.length ? (
             <p role="note" className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900">
               {missingMessage(stay.missingDetails)} The check-in still goes through offline. Take the details from the guest; once it syncs it shows in

@@ -22,7 +22,8 @@ import { normalizePricingSetup, normalizeRoomTypes } from "@/lib/hms/room-pricin
 import { rateBookFor } from "@/lib/hms/rates/book";
 import { stayRates } from "@/lib/hms/rates/stay-rates";
 import { isMinorOn } from "@/lib/hms/guest-age";
-import { loadCheckInContext, missingMessage, missingRequired } from "@/lib/hms/checkin-rules";
+import { checkinAmountDue, loadCheckInContext, loadCheckInPaymentRules, missingMessage, missingRequired } from "@/lib/hms/checkin-rules";
+import { decideCheckInPayment, depositsPaidFor, recordCheckInPayment, refusalBody, type PaymentDecision } from "@/lib/hms/checkin-payment";
 import { guestTitleFromPayload, NATIONAL_ID_ID_EXPIRY_PLACEHOLDER, resolveGuestIdExpiry, walkInCheckInPayloadSchema } from "@/lib/hms/walk-in-check-in-payload";
 import type { AccompanyingAdultGuest, MinorGuest, WalkInCheckInPayload } from "@/lib/hms/walk-in-check-in-payload";
 import {
@@ -466,6 +467,39 @@ export async function POST(req: Request) {
       existingPrimaryGuestId = primaryLink.guest_id as string;
     }
 
+    // Payment before check-in (CP-5): decided before anything is saved, recorded once the stay exists.
+    let paymentDecision: PaymentDecision | null = null;
+    if (parsed.checkInNow) {
+      const paymentRules = await loadCheckInPaymentRules(service, tenant.id);
+      if (paymentRules.dueKind !== "none") {
+        const deposits = existingReservation
+          ? await depositsPaidFor(service, tenant.id, existingReservation.id)
+          : { booking: 0, atCheckIn: 0 };
+        const before = checkinAmountDue(
+          paymentRules,
+          { stayTotal: pricingModel.taxes.grandTotal, nights, companyBilled: parsed.settlementMethod === "direct_bill" },
+          deposits.booking,
+          deposits.atCheckIn,
+        );
+        const decided = await decideCheckInPayment({
+          service,
+          tenantId: tenant.id,
+          userId: user.id,
+          signedInRole: auth.role,
+          payment: parsed.checkInPayment,
+          approvalPin: parsed.approvalPin,
+          overrideReason: parsed.overrideReason,
+          overridePayment: parsed.overridePayment,
+          rules: paymentRules,
+          before,
+        });
+        if (!decided.ok) {
+          return NextResponse.json({ error: decided.error, code: decided.code, ...refusalBody(decided) }, { status: decided.status });
+        }
+        paymentDecision = decided;
+      }
+    }
+
     let guestId: string;
     if (existingReservation && existingPrimaryGuestId) {
       const { error: guestUpdateError } = await service
@@ -890,8 +924,18 @@ export async function POST(req: Request) {
         discountPercent: parsed.discountPercent,
         discountScope: parsed.discountScope,
       });
+      // Money taken at the desk before check-in is recorded as a held deposit, then moved onto the bill below.
+      let paidAtDesk = 0;
+      if (paymentDecision) {
+        const recorded = await recordCheckInPayment(service, { tenantId: tenant.id, userId: user.id, reservation, decision: paymentDecision });
+        if (recorded.ok) paidAtDesk = recorded.paidNow;
+        else {
+          console.error("[check-in] desk payment not recorded", recorded.error);
+          warnings.push(`The payment taken at the desk could not be recorded (${recorded.error}). Record it on the bill.`);
+        }
+      }
       // A booking checked in from this form brings its deposits onto the bill.
-      if (existingReservation) {
+      if (existingReservation || paidAtDesk > 0) {
         await applyDepositsToFolio(service, { tenantId: tenant.id, reservationId: reservation.id, userId: user.id, currency: pricing.currency });
       }
     } else if (!existingReservation) {
