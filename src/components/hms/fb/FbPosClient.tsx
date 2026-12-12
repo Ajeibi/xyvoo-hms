@@ -21,7 +21,7 @@ import { computeBillTotals, NO_BILL_CHARGES } from "@/lib/hms/fb-bill-rules";
 import { kitchenTicketPrintUrl, reservePrintWindow, useDevicePrintSetting } from "@/lib/hms/fb-print-links";
 import { changeLabel, DEFAULT_FB_TIME_ZONE, priceWithRules, ruleCoversItem, ruleIsOn, shortTime } from "@/lib/hms/fb-price-rules";
 import { useHotelClock } from "@/lib/hms/fb-price-clock";
-import { FB_OFFLINE_MAX_AGE_HOURS, readQueue, writeQueue } from "@/lib/hms/fb-offline-queue";
+import { FB_OFFLINE_MAX_AGE_HOURS } from "@/lib/hms/pwa/offline/kitchen-actions";
 import { useOffline } from "@/components/hms/pwa/offline/offline-context";
 import { useHmsMutate } from "@/components/hms/pwa/offline/useHmsMutate";
 import { newClientRef } from "@/lib/hms/pwa/offline/outbox-core";
@@ -376,33 +376,6 @@ export function FbPosClient({
     () => offlineState.items.filter((i) => i.kind === FB_ORDER_KIND && i.slug === slug && i.state !== "synced"),
     [offlineState.items, slug],
   );
-
-  // Tickets kept by the old till queue (this browser's local storage) move into the outbox once.
-  useEffect(() => {
-    if (!manager) return;
-    let storage: Storage | null = null;
-    try {
-      storage = window.localStorage;
-    } catch {
-      return;
-    }
-    const old = readQueue(storage, slug);
-    if (!old.length) return;
-    void (async () => {
-      for (const t of old) {
-        await manager.enqueue({
-          clientRef: t.ref,
-          kind: FB_ORDER_KIND,
-          label: t.label,
-          endpoint: FB_ORDERS_ENDPOINT,
-          // orderedAt is when the guest really ordered; the server prices the ticket at that time.
-          payload: { ...t.payload, orderedAt: t.orderedAt },
-          maxAgeHours: FB_OFFLINE_MAX_AGE_HOURS,
-        });
-      }
-      writeQueue(storage, slug, []);
-    })();
-  }, [manager, slug]);
 
   // Say when a waiting ticket reaches the kitchen (or was flagged on the way).
   const toldSynced = useRef<Set<string> | null>(null);

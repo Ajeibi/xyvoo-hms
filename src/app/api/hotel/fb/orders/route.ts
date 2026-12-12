@@ -17,7 +17,7 @@ import { FB_ITEM_NOTE_MAX } from "@/lib/hms/fb-modifier-rules";
 import type { FbOrderStatus } from "@/lib/hms/fb-types";
 import { getTenantFbSettings } from "@/lib/hms/fb-settings";
 import { loadPricingNow } from "@/lib/hms/fb-pricing";
-import { FB_OFFLINE_MAX_AGE_HOURS } from "@/lib/hms/fb-offline-queue";
+import { FB_OFFLINE_MAX_AGE_HOURS } from "@/lib/hms/pwa/offline/kitchen-actions";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
 import { offlineMetaSchema, runOfflineAction } from "@/lib/hms/offline-contract";
 import { fbForbidden, requireFbApi } from "../_lib";

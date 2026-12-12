@@ -13,6 +13,8 @@ export const KITCHEN_SNAPSHOT = "kitchen:board";
 export const KITCHEN_SNAPSHOT_TTL_MS = 4 * 3_600_000;
 /** Matches KITCHEN_MAX_ACTION_AGE_HOURS on the server. */
 export const KITCHEN_MAX_AGE_HOURS = 4;
+/** F&B till tickets kept in the outbox are taken by the server for this long; prices and stock move on after that. */
+export const FB_OFFLINE_MAX_AGE_HOURS = 12;
 
 export const KITCHEN_KINDS = {
   preparing: "kitchen-preparing",

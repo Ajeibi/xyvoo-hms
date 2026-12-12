@@ -7,8 +7,7 @@ import { WorkOrdersClient } from "@/components/hms/maintenance/WorkOrdersClient"
 import { getHmsAccessContext } from "@/lib/hms/access";
 import { getHotelTenantBySlug } from "@/lib/hms/data";
 import { listWorkOrders } from "@/lib/hms/maintenance-orders";
-import { loadChoices, loadOfflineBundle } from "@/lib/hms/maintenance-page";
-import { MaintenanceOfflineSaver } from "@/components/hms/maintenance/MaintenanceOfflineSaver";
+import { loadChoices } from "@/lib/hms/maintenance-page";
 import { getMaintenanceCapabilities } from "@/lib/hms/maintenance-rbac";
 import { technicianIdForUser } from "@/lib/hms/maintenance-settings";
 import { WO_PRIORITIES, WO_STATUSES } from "@/lib/hms/maintenance-shared";
@@ -51,7 +50,7 @@ export default async function MaintenanceOrdersPage({ params, searchParams }: { 
   const myTechnicianId = caps.canWorkOwn ? await technicianIdForUser(service, tenant.id, access.userId) : null;
   // A linked Staff login always lands on My jobs; a linked HOD or manager picks it with the "My jobs" switch.
   const view: "mine" | "all" = myTechnicianId && (isStaff || sp.view === "mine") ? "mine" : "all";
-  const [orders, choices, bundle] = await Promise.all([
+  const [orders, choices] = await Promise.all([
     view === "mine"
       ? listWorkOrders(service, tenant.id, { status: "open", limit: 300 })
       : listWorkOrders(service, tenant.id, {
@@ -61,8 +60,6 @@ export default async function MaintenanceOrdersPage({ params, searchParams }: { 
           search: sp.q || undefined,
         }),
     loadChoices(service, tenant.id),
-    // MX-6: a Staff login's device keeps its own orders plus the unassigned ones.
-    loadOfflineBundle(service, tenant.id, caps.canManage, isStaff ? { technicianId: myTechnicianId } : undefined),
   ]);
 
   return (
@@ -75,7 +72,6 @@ export default async function MaintenanceOrdersPage({ params, searchParams }: { 
           description={view === "mine" ? "The jobs given to you, overdue and urgent first." : "Every fault, who has it, and when it is due. Overdue jobs come first."}
         />
         <MaintenanceSubNav slug={slug} />
-        <MaintenanceOfflineSaver slug={slug} bundle={bundle} />
         <Suspense>
           <WorkOrdersClient
             slug={slug}

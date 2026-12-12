@@ -27,8 +27,9 @@ export const STAFF_GUIDES: PlatformGuide[] = [
     ],
     notes: [
       "Your manager's link works for a few days and then stops. Install before it expires, or ask for a new one.",
-      "Housekeeping, maintenance, kitchen and stores keep working when the signal drops. Look for the status at the top: Online, Offline or Syncing.",
-      "Money and room assignment always need a connection.",
+      "Every department keeps working when the signal drops, on the same screens. Look for the strip at the top: Online, Offline or Syncing.",
+      "Anything you save without signal is marked Not synced yet and is sent by itself when the signal returns. If the hotel's records changed meanwhile, it waits in Needs attention for a lead to decide.",
+      "Refunds always need a connection.",
     ],
   },
   {
@@ -90,8 +91,9 @@ export const ADMIN_GUIDE: { title: string; steps: string[]; rules: string[] } = 
   rules: [
     "Installing an app never gives anyone access. Their login and department decide what they can see.",
     "Admins and owners can open every department's pages in any app.",
-    "Money and room assignment (check-in, check-out, payments, folio charges) are never saved for later. They always need a connection.",
-    "Unsent offline actions belong to the person who made them and are sent only when that person is signed in.",
+    "Without signal, staff keep using the same screens. Check-in, check-out, room assignment, cash and card-machine payments and orders are saved on the device, marked Not synced yet, and sent when the signal returns. Refunds always need a connection.",
+    "A saved action that clashes with what happened meanwhile, or that is older than its time limit, goes to Needs attention for a lead to approve or drop. Nothing is lost silently.",
+    "Unsent offline actions belong to the person who made them and are sent only when that person is signed in. Signing out with unsent changes warns first and shows the count.",
     "Staff should set a PIN: the screen only locks itself after quiet time for people who have one.",
   ],
 };

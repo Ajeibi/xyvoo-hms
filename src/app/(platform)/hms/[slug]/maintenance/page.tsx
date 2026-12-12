@@ -7,8 +7,7 @@ import { DueText, MaintenanceSubNav, PriorityPill, StatusPill } from "@/componen
 import { formatDateTime, whereOf } from "@/lib/hms/maintenance-shared";
 import { getHotelTenantBySlug } from "@/lib/hms/data";
 import { generateDueSchedules } from "@/lib/hms/maintenance-schedules";
-import { loadDashboard, loadOfflineBundle } from "@/lib/hms/maintenance-page";
-import { MaintenanceOfflineSaver } from "@/components/hms/maintenance/MaintenanceOfflineSaver";
+import { loadDashboard } from "@/lib/hms/maintenance-page";
 import { getHmsAccessContext } from "@/lib/hms/access";
 import { getMaintenanceCapabilities } from "@/lib/hms/maintenance-rbac";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
@@ -39,13 +38,12 @@ export default async function MaintenancePage({ params }: { params: Promise<{ sl
   } catch (e) {
     console.warn("[maintenance dashboard] schedules", e);
   }
-  const [d, bundle] = await Promise.all([loadDashboard(service, tenant.id), loadOfflineBundle(service, tenant.id, caps.canManage)]);
+  const d = await loadDashboard(service, tenant.id);
   const base = `/hms/${slug}/maintenance`;
 
   return (
     <HMSLayout slug={slug} requiredSection="maintenance">
       <HmsPage wide>
-        <MaintenanceOfflineSaver slug={slug} bundle={bundle} />
         <HmsPageHeader
           eyebrow="Maintenance"
           meaning="care"

@@ -8,9 +8,6 @@ import { newClientRef, type EnqueueInput, type OutboxItem, type OverlayOp } from
  */
 
 export const MT_APP = "maintenance";
-export const MT_SNAPSHOT_ORDERS = "maintenance:orders";
-/** Saved copies live this long on the device (ms). */
-export const MT_SNAPSHOT_TTL_MS = 12 * 3_600_000;
 /** Matches MT_MAX_ACTION_AGE_HOURS on the server. */
 export const MT_MAX_AGE_HOURS = 24;
 
