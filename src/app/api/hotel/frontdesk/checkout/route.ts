@@ -24,6 +24,7 @@ import { postCommissionBill } from "@/lib/hms/folio-commission";
 import { offlineMetaSchema, runOfflineAction, type OfflineOutcome } from "@/lib/hms/offline-contract";
 import { guestContact, resyncChannelsAfterOffline } from "@/lib/hms/offline-stays";
 import { formatMoney } from "@/lib/hms/reports/model";
+import { loadPaymentConfirmationRules, settleRejections, unsettledRejections } from "@/lib/hms/payment-confirmation";
 
 const CheckoutSchema = offlineMetaSchema
   .extend({
@@ -68,7 +69,7 @@ export async function POST(req: Request) {
       handler: (ctx) => checkOut(req, body, auth, ctx, refusal),
     });
     // The checkout dialog shows the amount due beside the refusal.
-    if (out.body.code === "balance_due" && refusal.balance != null) out.body.balance = refusal.balance;
+    if ((out.body.code === "balance_due" || out.body.code === "payment_rejected") && refusal.balance != null) out.body.balance = refusal.balance;
     return NextResponse.json(out.body, { status: out.status });
   } catch (e) {
     if (e instanceof z.ZodError) {
@@ -201,6 +202,25 @@ async function checkOut(
     const { payers } = await loadWindows(auth.service, auth.tenant.id, reservation.id);
     const windows = summariseWindows(folio.lines, payers, "Guest");
     const { dueNow } = planWindowBilling(windows);
+    // A payment accounting rejected (CP-10): the bill already owes it again. Once the bill is clear it is settled;
+    // until then the hotel's setting may hold checkout, whatever the balance rule says. Owners and admins may go on.
+    const rejected = await unsettledRejections(auth.service, auth.tenant.id, reservation.id);
+    if (rejected.length) {
+      if (dueNow <= 0.01) {
+        await settleRejections(auth.service, { tenantId: auth.tenant.id, userId: auth.user.id, reservationId: reservation.id });
+      } else if (!ctx.tookOffline && !isAdminLikeRole(auth.role)) {
+        const confirmRules = await loadPaymentConfirmationRules(auth.service, auth.tenant.id);
+        if (confirmRules.rejectBlocksCheckout) {
+          refusal.balance = dueNow;
+          const total = rejected.reduce((s, r) => s + r.amount, 0);
+          return {
+            refused: `Accounting rejected ${formatMoney(total, currency)} paid on this stay. Take the payment again before checkout, or ask an owner or admin.`,
+            code: "payment_rejected",
+            status: 409,
+          };
+        }
+      }
+    }
     // A check-out that waited on a device stands: the guest has gone. What is still owed is flagged below.
     if (
       dueNow > 0.01 &&

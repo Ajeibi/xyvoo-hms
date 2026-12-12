@@ -82,6 +82,11 @@ const TYPE_GROUP: Record<string, AlertGroup> = {
   cashier_shift_left_open: "money",
   cashier_approval_needed: "money",
   cashier_cashup_review: "money",
+  // Payment confirmation (CP-8..CP-10): accounting is asked, the desk went ahead, accounting decided.
+  payment_confirmation_waiting: "money",
+  payment_fallback_used: "money",
+  payment_confirmed: "money",
+  payment_rejected: "front_desk",
 
   low_stock: "stock",
 
@@ -134,6 +139,10 @@ const TYPE_PAGE: Record<string, string> = {
   cashier_shift_left_open: "cashier/shifts",
   cashier_approval_needed: "cashier",
   cashier_cashup_review: "cashier/reconciliation",
+  payment_confirmation_waiting: "accounts/confirmations",
+  payment_fallback_used: "accounts/confirmations",
+  payment_confirmed: "accounts/confirmations",
+  payment_rejected: "frontdesk/folio",
   offline_attention_housekeeping: "needs-attention",
   offline_attention_maintenance: "needs-attention",
   offline_attention_kitchen: "needs-attention",
@@ -155,6 +164,7 @@ const TYPE_RECORD_PAGE: Record<string, (id: string) => string> = {
   work_order_overdue: (id) => `maintenance/orders/${id}`,
   work_order_assigned: (id) => `maintenance/orders/${id}`,
   outlet_low_stock: (id) => `outlets/${id}/reorder`,
+  payment_rejected: (id) => `frontdesk/folio?reservationId=${id}`,
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

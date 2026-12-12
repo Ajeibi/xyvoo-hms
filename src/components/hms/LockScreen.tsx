@@ -91,15 +91,18 @@ export default function LockScreen({ slug, locked, people, lockUserId, idleMinut
     if (locked || idleMinutes <= 0) return;
     const ms = idleMinutes * 60_000;
     let lastActivity = Date.now();
+    // A screen waiting on something it can't get back after a reload (a payment awaiting accounting) holds
+    // the idle lock off; the timer starts over instead.
+    const held = () => Boolean(document.documentElement.dataset.hmsLockHold);
     const reset = () => {
       lastActivity = Date.now();
       if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(() => void lockNow(), ms);
+      timer.current = setTimeout(() => (held() ? reset() : void lockNow()), ms);
     };
     // An installed app left open for days is often frozen by the phone or computer, so its timer can lag or
     // never fire. When the window comes back to the front, compare against the clock instead of the timer.
     const onBack = () => {
-      if (document.visibilityState === "visible" && Date.now() - lastActivity >= ms) void lockNow();
+      if (document.visibilityState === "visible" && Date.now() - lastActivity >= ms && !held()) void lockNow();
     };
     reset();
     for (const name of ACTIVITY_EVENTS) window.addEventListener(name, reset, { passive: true });

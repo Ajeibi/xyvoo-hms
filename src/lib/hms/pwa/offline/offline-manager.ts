@@ -326,6 +326,8 @@ export function createOfflineManager(cfg: {
     if (state.syncing || state.counts.pending + state.counts.sending > 0) return "Send your saved actions first. They are safe on this device.";
     if (!takenOver && state.counts.total > 0) return "Send your saved actions first. They are safe on this device.";
     if (formDirty) return "Finish what you are typing first.";
+    // A screen waiting on something a reload would lose (a payment awaiting accounting) marks the page.
+    if (document.documentElement.dataset.hmsLockHold) return "Finish what is on screen first.";
     return null;
   }
 

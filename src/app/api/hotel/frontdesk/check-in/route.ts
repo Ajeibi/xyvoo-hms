@@ -492,6 +492,14 @@ export async function POST(req: Request) {
           overridePayment: parsed.overridePayment,
           rules: paymentRules,
           before,
+          confirm: {
+            reservationId: existingReservation?.id ?? null,
+            guestName: `${parsed.firstName} ${parsed.lastName}`.trim(),
+            roomCode: parsed.roomCode?.trim() ?? null,
+            paymentConfirmationId: parsed.paymentConfirmationId,
+            confirmationFallback: parsed.confirmationFallback,
+            fallbackPin: parsed.fallbackPin,
+          },
         });
         if (!decided.ok) {
           return NextResponse.json({ error: decided.error, code: decided.code, ...refusalBody(decided) }, { status: decided.status });
@@ -927,7 +935,14 @@ export async function POST(req: Request) {
       // Money taken at the desk before check-in is recorded as a held deposit, then moved onto the bill below.
       let paidAtDesk = 0;
       if (paymentDecision) {
-        const recorded = await recordCheckInPayment(service, { tenantId: tenant.id, userId: user.id, reservation, decision: paymentDecision });
+        const recorded = await recordCheckInPayment(service, {
+          tenantId: tenant.id,
+          userId: user.id,
+          reservation,
+          decision: paymentDecision,
+          guestName: `${parsed.firstName} ${parsed.lastName}`.trim(),
+          roomCode: parsed.roomCode?.trim() ?? null,
+        });
         if (recorded.ok) paidAtDesk = recorded.paidNow;
         else {
           console.error("[check-in] desk payment not recorded", recorded.error);

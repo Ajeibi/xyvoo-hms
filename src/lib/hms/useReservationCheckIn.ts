@@ -208,10 +208,16 @@ export function useReservationCheckIn({
       },
     });
     setLoading(false);
-    if (r.kind === "refused" && r.code === "payment_due") {
+    if (r.kind === "refused" && (r.code === "payment_due" || r.code === "awaiting_confirmation")) {
       const body = (r.data ?? {}) as Partial<CheckInPaymentRefusal>;
       if (body.due) {
-        setPaymentRefusal({ error: r.message || "", due: body.due, requiresApproval: body.requiresApproval ?? true, reasonRequired: body.reasonRequired ?? true });
+        setPaymentRefusal({
+          error: r.message || "",
+          due: body.due,
+          requiresApproval: body.requiresApproval ?? true,
+          reasonRequired: body.reasonRequired ?? true,
+          ...(body.confirmation ? { confirmation: body.confirmation } : {}),
+        });
         return;
       }
     }

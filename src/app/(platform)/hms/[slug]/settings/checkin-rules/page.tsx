@@ -4,6 +4,9 @@ import HMSLayout from "@/components/hms/HMSLayout";
 import { HmsPage, HmsPageHeader } from "@/components/hms/hms-ui";
 import { CheckInRulesSettings } from "@/components/hms/settings/CheckInRulesSettings";
 import { CheckInPaymentSettings } from "@/components/hms/settings/CheckInPaymentSettings";
+import { PaymentConfirmationSettings } from "@/components/hms/settings/PaymentConfirmationSettings";
+import { loadPaymentConfirmationRules } from "@/lib/hms/payment-confirmation";
+import { DEFAULT_PAYMENT_CONFIRMATION_RULES } from "@/lib/hms/payment-confirmation-shared";
 import { getHmsAccessContext } from "@/lib/hms/access";
 import { getHotelTenantBySlug } from "@/lib/hms/data";
 import { DEFAULT_CHECKIN_PAYMENT_RULES, DEFAULT_CHECKIN_RULES, loadCheckInPaymentRules, loadCheckInRules } from "@/lib/hms/checkin-rules";
@@ -18,7 +21,9 @@ export default async function CheckInRulesSettingsPage({ params }: { params: Pro
   if (access.userId && !access.isOwnerOrAdmin) redirect(access.homePath);
   const tenant = await getHotelTenantBySlug(slug);
   const db = createServerSupabaseClient();
-  const [stored, payment] = tenant ? await Promise.all([loadCheckInRules(db, tenant.id), loadCheckInPaymentRules(db, tenant.id)]) : [null, null];
+  const [stored, payment, confirm] = tenant
+    ? await Promise.all([loadCheckInRules(db, tenant.id), loadCheckInPaymentRules(db, tenant.id), loadPaymentConfirmationRules(db, tenant.id)])
+    : [null, null, null];
 
   return (
     <HMSLayout slug={slug} requiredSection="settings">
@@ -41,6 +46,13 @@ export default async function CheckInRulesSettingsPage({ params }: { params: Pro
             slug={slug}
             initial={payment ? (({ columnsReady: _c, ...r }) => r)(payment) : DEFAULT_CHECKIN_PAYMENT_RULES}
             columnsReady={payment?.columnsReady ?? false}
+          />
+        </div>
+        <div className="mt-6">
+          <PaymentConfirmationSettings
+            slug={slug}
+            initial={confirm?.ready ? (({ ready: _r, ...r }) => r)(confirm) : DEFAULT_PAYMENT_CONFIRMATION_RULES}
+            ready={confirm?.ready ?? false}
           />
         </div>
       </HmsPage>

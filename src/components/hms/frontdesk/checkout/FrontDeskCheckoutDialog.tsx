@@ -14,6 +14,7 @@ import { useOffline } from "@/components/hms/pwa/offline/offline-context";
 import { useReceiptSeries } from "@/components/hms/pwa/offline/useReceiptSeries";
 import { printOfflineReceipt } from "@/components/hms/frontdesk/offline-receipt";
 import { ExtraNightsNotice, type ExtraNightsInfo } from "@/components/hms/frontdesk/folio/ExtraNightsNotice";
+import { PaymentConfirmationBanner } from "@/components/hms/frontdesk/PaymentConfirmationBanner";
 import { CheckoutStayBill } from "@/components/hms/frontdesk/checkout/CheckoutStayBill";
 import { CheckoutDiscountForm } from "@/components/hms/frontdesk/checkout/CheckoutDiscountForm";
 import { PosTerminalSelect } from "@/components/hms/frontdesk/PosTerminalSelect";
@@ -520,6 +521,8 @@ export function FrontDeskCheckoutDialog({
                   <p className="mt-1 text-xs">These go to Accounts as invoices. The guest only pays the balance above.</p>
                 </div>
               ) : null}
+
+              <PaymentConfirmationBanner slug={slug} reservationId={reservationId} refreshKey={balance} />
 
               <ExtraNightsNotice
                 slug={slug}

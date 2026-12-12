@@ -2,6 +2,7 @@ import { z } from "zod";
 import { GUEST_TITLE_MAX_LENGTH, normaliseGuestTitle } from "@/lib/hms/guest-title";
 import { ADULT_AGE, GUARDIAN_RELATIONSHIPS, isMinorOn } from "@/lib/hms/guest-age";
 import { checkInPaymentFields } from "@/lib/hms/checkin-payment-shared";
+import { paymentConfirmationFields } from "@/lib/hms/payment-confirmation-shared";
 
 /** Stored on the guest profile when ID type is national ID (no expiry on document; column is NOT NULL). */
 export const NATIONAL_ID_ID_EXPIRY_PLACEHOLDER = "9999-12-31";
@@ -156,6 +157,7 @@ export const walkInCheckInPayloadSchema = z
 
     // Payment before check-in (CP-5): money taken at the desk now, or who let the guest in without it.
     ...checkInPaymentFields,
+    ...paymentConfirmationFields,
   })
   .superRefine((data, ctx) => {
     if (data.checkInNow && !data.checkedInByUserId) {

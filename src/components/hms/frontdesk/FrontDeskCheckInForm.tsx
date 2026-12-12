@@ -33,7 +33,12 @@ import {
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { RoomOrderPinPanel } from "@/components/hms/frontdesk/RoomOrderPinPanel";
-import { CheckInPaymentDialog, isPaymentDueRefusal, type CheckInPaymentRefusal } from "@/components/hms/frontdesk/CheckInPaymentDialog";
+import {
+  CHECKIN_PAYMENT_EXTRA_KEYS,
+  CheckInPaymentDialog,
+  isPaymentDueRefusal,
+  type CheckInPaymentRefusal,
+} from "@/components/hms/frontdesk/CheckInPaymentDialog";
 import { BedDouble, ClipboardList, UserRound, Wallet } from "lucide-react";
 import { HmsAlert, HmsCard } from "@/components/hms/hms-ui";
 import type { HmsMeaning } from "@/components/hms/meaning";
@@ -1011,8 +1016,8 @@ export function FrontDeskCheckInForm({
         onCancel={() => setPaymentDue(null)}
         onSubmit={(extra) => {
           if (!paymentDue) return;
-          // eslint-disable-next-line @typescript-eslint/no-unused-vars
-          const { checkInPayment, approvalPin, overrideReason, overridePayment, ...base } = paymentDue.payload;
+          const base = { ...paymentDue.payload };
+          for (const k of CHECKIN_PAYMENT_EXTRA_KEYS) delete base[k];
           void sendCheckIn({ ...base, ...extra });
         }}
       />

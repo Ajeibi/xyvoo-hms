@@ -7,6 +7,8 @@ import { recordDeposit } from "@/lib/hms/folio-deposits";
 import { resolvePosTerminalForPayment } from "@/lib/hms/pos-terminals";
 import { loadCheckInPaymentRules } from "@/lib/hms/checkin-rules";
 import { CHECKIN_PAYMENT_REFERENCE, dueForReservation, type DueReservation } from "@/lib/hms/checkin-due";
+import { gatePayment, linkPaymentConfirmation, type ConfirmContext, type ConfirmLink } from "@/lib/hms/payment-confirmation";
+import type { ConfirmationStatus } from "@/lib/hms/payment-confirmation-shared";
 import {
   canOverrideCheckInPayment,
   overrideWho,
@@ -34,11 +36,13 @@ type Approver = { userId: string; name: string };
 export type PaymentRefusal = {
   ok: false;
   status: number;
-  code: "payment_due";
+  /** awaiting_confirmation: the money waits for accounting (CP-9); `confirmation` says where it stands. */
+  code: "payment_due" | "awaiting_confirmation";
   error: string;
   due: CheckInAmountDue;
   requiresApproval: boolean;
   reasonRequired: boolean;
+  confirmation?: ConfirmationStatus;
 };
 
 export type PaymentDecision = {
@@ -54,6 +58,9 @@ export type PaymentDecision = {
   /** For Needs attention: an offline check-in that went in short. */
   flag: string | null;
   tookOffline: boolean;
+  /** Accounting confirmation for the money taken now, tied to the deposit once it is recorded. */
+  confirmLink: ConfirmLink | null;
+  confirmContext: ConfirmContext | null;
 };
 
 export type SettleResult =
@@ -61,7 +68,12 @@ export type SettleResult =
   | PaymentRefusal;
 
 /** The body fields a refusal adds, for the dialog. */
-export const refusalBody = (r: PaymentRefusal) => ({ due: r.due, requiresApproval: r.requiresApproval, reasonRequired: r.reasonRequired });
+export const refusalBody = (r: PaymentRefusal) => ({
+  due: r.due,
+  requiresApproval: r.requiresApproval,
+  reasonRequired: r.reasonRequired,
+  ...(r.confirmation ? { confirmation: r.confirmation } : {}),
+});
 
 const naira = (n: number) => `₦${n.toLocaleString("en-NG", { maximumFractionDigits: 2 })}`;
 const round = (n: number) => Math.round(n * 100) / 100;
@@ -80,6 +92,8 @@ type DecideArgs = {
   rules: CheckInPaymentRules;
   /** What is due before anything is taken now. */
   before: CheckInAmountDue;
+  /** Who the money is for and the desk's answer while it waits for accounting (CP-9). */
+  confirm?: Omit<ConfirmContext, "place">;
 };
 
 /**
@@ -158,6 +172,35 @@ export async function decideCheckInPayment(args: DecideArgs): Promise<PaymentDec
     }
   }
 
+  // Accounting confirmation (CP-9): last, so the desk only waits once everything else is in order.
+  let confirmLink: ConfirmLink | null = null;
+  const confirmContext: ConfirmContext | null = offered > 0 && args.payment ? { ...(args.confirm ?? {}), place: "check_in" } : null;
+  if (confirmContext && args.payment) {
+    const gate = await gatePayment(service, {
+      tenantId,
+      userId: args.userId,
+      signedInRole: args.signedInRole,
+      method: args.payment.method,
+      amount: offered,
+      reference: args.payment.reference?.trim() || null,
+      tookOffline: Boolean(args.tookOffline),
+      ctx: confirmContext,
+    });
+    if (!gate.ok) {
+      return {
+        ok: false,
+        status: gate.status,
+        code: "awaiting_confirmation",
+        error: gate.error,
+        due: before,
+        requiresApproval: false,
+        reasonRequired: rules.overrideReasonRequired,
+        confirmation: gate.confirmation,
+      };
+    }
+    confirmLink = gate.link;
+  }
+
   return {
     ok: true,
     before,
@@ -169,6 +212,8 @@ export async function decideCheckInPayment(args: DecideArgs): Promise<PaymentDec
     reason: reason || null,
     flag,
     tookOffline: Boolean(args.tookOffline),
+    confirmLink,
+    confirmContext,
   };
 }
 
@@ -178,7 +223,15 @@ export async function decideCheckInPayment(args: DecideArgs): Promise<PaymentDec
  */
 export async function recordCheckInPayment(
   service: SupabaseClient,
-  args: { tenantId: string; userId: string; reservation: { id: string; confirmation_code?: string | null }; decision: PaymentDecision },
+  args: {
+    tenantId: string;
+    userId: string;
+    reservation: { id: string; confirmation_code?: string | null };
+    decision: PaymentDecision;
+    /** Walk-ins: the guest and room are known only once the stay is made. */
+    guestName?: string | null;
+    roomCode?: string | null;
+  },
 ): Promise<{ ok: true; paidNow: number } | { ok: false; error: string }> {
   const { tenantId, userId, reservation, decision: d } = args;
   let paidNow = 0;
@@ -194,7 +247,32 @@ export async function recordCheckInPayment(
       userId,
       posTerminal: d.terminal,
     });
-    if (!recorded.ok) return { ok: false, error: recorded.error };
+    const linkConfirmation = async (depositId: string | null) => {
+      if (!d.confirmLink || !d.confirmContext || !d.payment) return;
+      const ctx = d.confirmContext;
+      await linkPaymentConfirmation(service, {
+        tenantId,
+        userId,
+        link: d.confirmLink,
+        depositId,
+        method: d.payment.method,
+        amount: d.offered,
+        reference: ref || null,
+        ctx: {
+          ...ctx,
+          reservationId: reservation.id,
+          confirmationCode: reservation.confirmation_code ?? ctx.confirmationCode ?? null,
+          guestName: args.guestName ?? ctx.guestName ?? null,
+          roomCode: args.roomCode ?? ctx.roomCode ?? null,
+        },
+      });
+    };
+    if (!recorded.ok) {
+      // The guest still goes in (the route warns the desk). A payment accounting already looked at stays tied
+      // to the stay, so it isn't left in their list with nobody to point it at.
+      if (d.confirmLink?.rowId) await linkConfirmation(null);
+      return { ok: false, error: recorded.error };
+    }
     paidNow = d.offered;
     await writeAuditLog({
       tenantId,
@@ -205,6 +283,7 @@ export async function recordCheckInPayment(
       before: { required: d.before.required, paid: d.before.paid },
       after: { amount: d.offered, method: d.payment.method, pos_terminal: d.terminal?.name ?? null, deposit_id: recorded.id },
     });
+    await linkConfirmation(recorded.id ?? null);
   }
   if (d.overriddenBy) {
     await writeAuditLog({

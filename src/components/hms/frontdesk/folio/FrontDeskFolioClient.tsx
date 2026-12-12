@@ -7,6 +7,7 @@ import PhoneInput from "react-phone-number-input";
 import type { FolioLineRow } from "@/lib/hms/folio";
 import { formatPricingAmount } from "@/lib/hms/room-pricing";
 import { PosTerminalSelect } from "@/components/hms/frontdesk/PosTerminalSelect";
+import { PaymentConfirmationBanner } from "@/components/hms/frontdesk/PaymentConfirmationBanner";
 import { PAYMENT_STATUS_LABEL } from "@/components/hms/frontdesk/board/payment-styles";
 import { ArrowLeft, Banknote, Building2, Coins, Percent, Plus, Receipt, Search, Wallet } from "lucide-react";
 import {
@@ -634,6 +635,7 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
                 info={payload.extraNights}
                 onConfirmed={() => void loadFolio(payload.reservation.id)}
               />
+              <PaymentConfirmationBanner slug={slug} reservationId={payload.reservation.id} refreshKey={payload} />
               {payload.reservation.status === "checked_in" ? <CreditLimitBanner credit={payload.credit} currency={currency} /> : null}
               <RefundForm
                 slug={slug}

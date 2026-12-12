@@ -17,6 +17,7 @@ import { offlineMetaSchema, runOfflineAction, type OfflineOutcome } from "@/lib/
 import { needsNewRoomMessage, resyncChannelsAfterOffline, suggestFreeRooms } from "@/lib/hms/offline-stays";
 import { CHECKIN_FIELD_LABELS, loadCheckInContext, missingMessage, missingRequired } from "@/lib/hms/checkin-rules";
 import { checkInPaymentFields, settleCheckInPayment } from "@/lib/hms/checkin-payment";
+import { paymentConfirmationFields } from "@/lib/hms/payment-confirmation-shared";
 
 const BodySchema = offlineMetaSchema.extend({
   slug: z.string().min(1),
@@ -27,6 +28,7 @@ const BodySchema = offlineMetaSchema.extend({
   managerPin: z.string().optional(),
   /** Payment before check-in (CP-5): money taken in the dialog, or who let the guest in without it. */
   ...checkInPaymentFields,
+  ...paymentConfirmationFields,
   /** Details the hotel's check-in rules ask for that the booking did not have, taken at the desk. */
   guestDetails: z
     .object({
@@ -283,9 +285,23 @@ export async function POST(
           overrideReason: body.overrideReason,
           overridePayment: body.overridePayment,
           tookOffline: ctx.tookOffline,
+          confirm: {
+            reservationId: reservation.id,
+            guestName,
+            roomCode: unit.room_code as string,
+            confirmationCode: reservation.confirmation_code as string,
+            paymentConfirmationId: body.paymentConfirmationId,
+            confirmationFallback: body.confirmationFallback,
+            fallbackPin: body.fallbackPin,
+          },
         });
         if (!settled.ok) {
-          paymentDue = { due: settled.due, requiresApproval: settled.requiresApproval, reasonRequired: settled.reasonRequired };
+          paymentDue = {
+            due: settled.due,
+            requiresApproval: settled.requiresApproval,
+            reasonRequired: settled.reasonRequired,
+            ...(settled.confirmation ? { confirmation: settled.confirmation } : {}),
+          };
           return { refused: settled.error, code: settled.code, status: settled.status };
         }
         if (settled.flag) flags.push(settled.flag);
@@ -422,7 +438,7 @@ export async function POST(
     // Older answers carried requiresPin: kept for the room step of the check-in dialog.
     if (out.body.code === "requires_pin") out.body.requiresPin = true;
     if (out.body.code === "missing_details" && missingFields) out.body.missing = missingFields;
-    if (out.body.code === "payment_due" && paymentDue) Object.assign(out.body, paymentDue);
+    if ((out.body.code === "payment_due" || out.body.code === "awaiting_confirmation") && paymentDue) Object.assign(out.body, paymentDue);
     return NextResponse.json(out.body, { status: out.status });
   } catch (e) {
     if (e instanceof z.ZodError) {

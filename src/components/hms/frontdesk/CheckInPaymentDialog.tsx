@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { HmsAlert, hmsInput } from "@/components/hms/hms-ui";
@@ -12,13 +12,19 @@ import {
   type CheckInPayMethod,
   type CheckInPayment,
 } from "@/lib/hms/checkin-payment-shared";
+import type { ConfirmationStatus, FallbackMode } from "@/lib/hms/payment-confirmation-shared";
+import { PaymentConfirmationWait } from "@/components/hms/frontdesk/PaymentConfirmationWait";
 
-/** What the check-in route sends back when the amount due before check-in isn't paid (code "payment_due"). */
+/**
+ * What the check-in route sends back when the amount due before check-in isn't paid (code "payment_due"), or when
+ * the payment taken waits for accounting (code "awaiting_confirmation", with `confirmation`).
+ */
 export type CheckInPaymentRefusal = {
   error: string;
   due: CheckInAmountDue;
   requiresApproval: boolean;
   reasonRequired: boolean;
+  confirmation?: ConfirmationStatus;
 };
 
 /** What the dialog adds to the check-in request when the desk tries again. */
@@ -27,10 +33,25 @@ export type CheckInPaymentExtra = {
   approvalPin?: string;
   overrideReason?: string;
   overridePayment?: boolean;
+  paymentConfirmationId?: string;
+  confirmationFallback?: FallbackMode;
+  fallbackPin?: string;
 };
 
-export function isPaymentDueRefusal(data: unknown): data is CheckInPaymentRefusal & { code: "payment_due" } {
-  return Boolean(data && typeof data === "object" && (data as { code?: string }).code === "payment_due" && (data as { due?: unknown }).due);
+/** The fields the dialog may add; a retry drops the old ones before adding the new. */
+export const CHECKIN_PAYMENT_EXTRA_KEYS = [
+  "checkInPayment",
+  "approvalPin",
+  "overrideReason",
+  "overridePayment",
+  "paymentConfirmationId",
+  "confirmationFallback",
+  "fallbackPin",
+] as const;
+
+export function isPaymentDueRefusal(data: unknown): data is CheckInPaymentRefusal & { code: "payment_due" | "awaiting_confirmation" } {
+  const code = data && typeof data === "object" ? (data as { code?: string }).code : undefined;
+  return Boolean((code === "payment_due" || code === "awaiting_confirmation") && (data as { due?: unknown }).due);
 }
 
 const naira = (n: number) => `₦${n.toLocaleString("en-NG", { maximumFractionDigits: 2 })}`;
@@ -63,17 +84,59 @@ export function CheckInPaymentDialog({
   const [selfApprove, setSelfApprove] = useState(false);
   const [reason, setReason] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
+  // What the desk sent last: a payment that waits for accounting is sent again with it once accounting answers.
+  const lastExtra = useRef<CheckInPaymentExtra>({});
+  const [waitDismissed, setWaitDismissed] = useState(false);
 
   const short = refusal?.due.short ?? 0;
   // Each new refusal fills in what is still owed; the rest of what the desk typed stays.
   useEffect(() => {
     if (refusal) {
-      setAmount(refusal.due.short > 0 ? String(refusal.due.short) : "");
+      if (!refusal.confirmation) setAmount(refusal.due.short > 0 ? String(refusal.due.short) : "");
       setLocalError(null);
+      setWaitDismissed(false);
     }
   }, [refusal]);
 
+  const goAhead = useCallback(
+    (args: { paymentConfirmationId: string; confirmationFallback?: FallbackMode; fallbackPin?: string }) => {
+      const { paymentConfirmationId: _a, confirmationFallback: _b, fallbackPin: _c, ...rest } = lastExtra.current;
+      void _a;
+      void _b;
+      void _c;
+      const extra: CheckInPaymentExtra = { ...rest, ...args };
+      onSubmit(extra);
+    },
+    [onSubmit],
+  );
+
   if (!refusal) return null;
+  const waiting = refusal.confirmation && !waitDismissed ? refusal.confirmation : null;
+  if (waiting) {
+    return (
+      <Dialog open onOpenChange={(open) => !open && !busy && onCancel()}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Payment waiting for accounting</DialogTitle>
+            <DialogDescription>The hotel wants this payment confirmed by accounting before the guest checks in.</DialogDescription>
+          </DialogHeader>
+          <PaymentConfirmationWait
+            slug={slug}
+            initial={waiting}
+            busy={busy}
+            serverError={waiting.state === "awaiting" && refusal.error && !/waiting for accounting/i.test(refusal.error) ? refusal.error : null}
+            onGoAhead={goAhead}
+            onBack={() => setWaitDismissed(true)}
+          />
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
+              Cancel
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    );
+  }
   const { due } = refusal;
   const offered = Number(amount) > 0 ? Number(amount) : 0;
   const stillShort = Math.max(0, Math.round((short - offered) * 100) / 100);
@@ -98,6 +161,7 @@ export function CheckInPaymentDialog({
       else extra.approvalPin = pin.trim();
       if (reason.trim()) extra.overrideReason = reason.trim();
     }
+    lastExtra.current = extra;
     onSubmit(extra);
   };
 
