@@ -2,8 +2,8 @@ import { beaconPlatform, deviceLabel, getDeviceId, isStandaloneApp } from "@/lib
 import { HMS_APP_VERSION } from "@/lib/hms/pwa/offline/constants";
 import { announceSession, askCacheStats, askPageSource, pageAsOf, saveScreens, trimSavedPages, warmScreens, wipeSavedPages } from "@/lib/hms/pwa/offline/page-cache";
 import { lowOnSpace, pagesToKeep, pendingQuery, reportQuery, warmDue, warmList, warmPace, type BatteryHint, type NetworkHint, type OfflineReport, type PendingReport } from "@/lib/hms/pwa/offline/warm-up";
-import { openLocalStore, retireOtherUsersStore, type LocalStore, type SnapshotSummary } from "@/lib/hms/pwa/offline/idb-store";
-import { clockIsOff, countItems, serverTimeOf, type Counts, type OutboxItem, type SendResult } from "@/lib/hms/pwa/offline/outbox-core";
+import { isQuotaError, OutboxFullError, openLocalStore, retireOtherUsersStore, type LocalStore, type SnapshotSummary } from "@/lib/hms/pwa/offline/idb-store";
+import { buildBody, clockIsOff, countItems, serverTimeOf, type Counts, type OutboxItem, type SendResult } from "@/lib/hms/pwa/offline/outbox-core";
 import { createSyncEngine, type SyncEngine } from "@/lib/hms/pwa/offline/sync-engine";
 import { disableDevicePush } from "@/lib/hms/pwa/push-client";
 import { createPinVault, getPinVault, registerPinVault } from "@/lib/hms/pwa/offline/offline-pins";
@@ -77,6 +77,8 @@ export function createOfflineManager(cfg: {
   app: string;
   /** The screens this login keeps offline (its sidebar and app shortcuts), saved every 10 minutes while online. */
   screens?: readonly string[];
+  /** Owners and admins may sign out with changes not sent yet; they go to Needs attention first (OF-11). */
+  canForceSignOut?: boolean;
 }) {
   let state: OfflineState = { ...initial, online: typeof navigator === "undefined" ? true : navigator.onLine };
   const listeners = new Set<() => void>();
@@ -196,12 +198,15 @@ export function createOfflineManager(cfg: {
     sendingPending = null;
     try {
       const pending = pendingNow();
-      const beat = isStandaloneApp() && Date.now() - lastBeat >= 10 * 60_000;
+      // A device holding changes keeps saying so every 10 minutes, browser tab too, so the server can tell when
+      // it has been online for hours without sending them (a stuck device, OF-11).
+      const beat = (isStandaloneApp() || pending.count > 0) && Date.now() - lastBeat >= 10 * 60_000;
       const told = reportedPending();
       const pendingChanged = pending.count !== told && (pending.count > 0 || told !== 0 || isStandaloneApp());
-      if (!beat && !pendingChanged) return "";
       const id = getDeviceId();
       if (!id) return "";
+      // Every status call names the device, so a manager's "Sign out" or "Remove" reaches it (OF-11).
+      if (!beat && !pendingChanged) return `&dv=${id}`;
       if (beat) lastBeat = Date.now();
       sendingPending = pending.count;
       const app = sessionStorage.getItem("xyvoo-hms-app") || cfg.app;
@@ -227,6 +232,59 @@ export function createOfflineManager(cfg: {
     return { pages: stats.pages, pageBytes: stats.pageBytes, oldestAsOf: stats.oldestAsOf, usage, quota, persisted };
   }
 
+  /** Changes on this device the server has not taken: waiting, being sent, or refused. Ones in review are already in Needs attention. */
+  function unsentItems() {
+    return state.items.filter((i) => i.state === "pending" || i.state === "sending" || i.state === "failed");
+  }
+
+  /**
+   * Moves the changes not sent yet to the Needs attention inbox on the server, before this device signs out.
+   * "forced": an owner or admin signing out themselves; "requested": a manager signed this device out.
+   * The server takes the request only from such a login, or from a device it asked to sign out.
+   */
+  async function exportUnsent(why: "forced" | "requested"): Promise<boolean> {
+    try {
+      const items = unsentItems().map((item) => {
+        const payload: Record<string, unknown> = { ...buildBody(item) };
+        delete payload.slug;
+        delete payload.clientRef;
+        return { clientRef: item.clientRef, kind: item.kind, dept: item.dept, label: item.label, endpoint: item.endpoint, method: item.method ?? "POST", offlineAt: new Date(serverTimeOf(item)).toISOString(), payload };
+      });
+      const res = await fetch("/api/hms/app/signout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ slug: cfg.slug, deviceId: getDeviceId(), why, items }),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  /** A manager signed this device out, or took it off the Devices list (OF-11). */
+  let signingOut = false;
+  async function signOutRequested(removed: boolean) {
+    if (signingOut) return;
+    signingOut = true;
+    try {
+      await refresh();
+      // Nothing is lost: changes not sent go to Needs attention first. If that fails, try again on the next check.
+      if (!(await exportUnsent("requested"))) return;
+      await disableDevicePush(cfg.slug);
+      await wipe(removed ? "This device was removed from the hotel's Devices list, so it was signed out." : "A manager signed this device out.");
+      const form = document.createElement("form");
+      form.method = "POST";
+      form.action = "/auth/logout";
+      form.dataset.offlineChecked = "1";
+      form.style.display = "none";
+      document.body.appendChild(form);
+      form.submit();
+    } finally {
+      signingOut = false;
+    }
+  }
+
   /** Asks the server: minimum version, still signed in, not suspended, and its clock. */
   async function checkStatus() {
     if (!navigator.onLine) {
@@ -250,10 +308,14 @@ export function createOfflineManager(cfg: {
       set({ online: true });
       if (!res.ok) return;
       if (sendingPending != null) setReportedPending(sendingPending);
-      const json = (await res.json()) as { minVersion: number; serverTime: number; session: "ok" | "suspended" | "none" };
+      const json = (await res.json()) as { minVersion: number; serverTime: number; session: "ok" | "suspended" | "none" | "signout"; signoutReason?: string };
       const finished = Date.now();
       // Server time was taken about halfway through the round trip.
       const offsetMs = json.serverTime - Math.round((started + finished) / 2);
+      if (json.session === "signout") {
+        await signOutRequested(json.signoutReason === "removed");
+        return;
+      }
       if (json.session === "suspended" || json.session === "none") {
         void disableDevicePush(cfg.slug);
         await wipe(json.session === "suspended" ? "This login is suspended, so saved data was removed from this device." : "You are signed out, so saved data was removed from this device.");
@@ -504,19 +566,44 @@ export function createOfflineManager(cfg: {
       evaluateUpdate();
     }, 15_000);
     cleanups.push(() => window.clearInterval(timer));
-    // Sign-out: warn about unsent actions, then empty the store before the form goes.
+    // Sign-out with changes not sent yet is blocked with the count (plan 8). An owner or admin can go anyway while
+    // online: the changes are moved to Needs attention first, where a manager can send or discard them (OF-11).
     const onLogout = (e: Event) => {
       const form = e.target as HTMLFormElement;
       if (!form?.action || !/\/auth\/logout(\?|$)/.test(form.action) || form.dataset.offlineChecked === "1") return;
       e.preventDefault();
-      const unsent = state.counts.pending + state.counts.sending + state.counts.review + state.counts.failed;
-      const go = unsent === 0 || window.confirm(`You have ${unsent} saved ${unsent === 1 ? "action" : "actions"} not sent yet. If you sign out now they will be deleted from this device. Sign out anyway?`);
-      if (!go) return;
-      // This device stops getting the signed-out person's alerts (they are still signed in for the request).
-      void Promise.all([disableDevicePush(cfg.slug), wipe()]).finally(() => {
-        form.dataset.offlineChecked = "1";
-        if (form.requestSubmit) form.requestSubmit();
-        else form.submit();
+      const unsent = unsentItems().length;
+      const leave = () =>
+        void Promise.all([disableDevicePush(cfg.slug), wipe()]).finally(() => {
+          // This device stops getting the signed-out person's alerts (they are still signed in for the request).
+          form.dataset.offlineChecked = "1";
+          if (form.requestSubmit) form.requestSubmit();
+          else form.submit();
+        });
+      if (unsent === 0) return leave();
+      // Online, try sending them first: most of the time that settles it.
+      if (state.online && !form.dataset.offlineTried) {
+        form.dataset.offlineTried = "1";
+        void flush().finally(() => {
+          if (form.requestSubmit) form.requestSubmit();
+          else form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+        });
+        return;
+      }
+      delete form.dataset.offlineTried;
+      const what = `${unsent} ${unsent === 1 ? "change" : "changes"} not synced yet`;
+      if (!cfg.canForceSignOut) {
+        window.alert(`${what}. Connect to the internet so ${unsent === 1 ? "it is" : "they are"} sent, then sign out. A manager can also sign this device out from the Devices list.`);
+        return;
+      }
+      if (!state.online) {
+        window.alert(`${what}. Connect to the internet first: signing out moves them to Needs attention, which needs a connection.`);
+        return;
+      }
+      if (!window.confirm(`${what}. Sign out anyway? They will be moved to Needs attention, where a manager can send or discard each one.`)) return;
+      void exportUnsent("forced").then((ok) => {
+        if (ok) leave();
+        else window.alert("The changes couldn't be moved to Needs attention, so you are still signed in. Try again in a moment.");
       });
     };
     document.addEventListener("submit", onLogout, true);
@@ -691,7 +778,21 @@ export function createOfflineManager(cfg: {
     checkNow: checkStatus,
     async enqueue(input: Omit<Parameters<SyncEngine["enqueue"]>[0], "userId" | "slug" | "dept">) {
       if (!engine) throw new Error("Offline saving isn't available in this browser window.");
-      const item = await engine.enqueue({ ...input, userId: cfg.userId, slug: cfg.slug, dept: cfg.app });
+      const add = () => engine!.enqueue({ ...input, userId: cfg.userId, slug: cfg.slug, dept: cfg.app });
+      let item: OutboxItem;
+      try {
+        item = await add();
+      } catch (e) {
+        if (!isQuotaError(e)) throw e;
+        // Out of space: saved screens can be loaded again, a change can't. Make room from the saved screens, try once more.
+        await trimSavedPages(cfg.slug, 10).catch(() => undefined);
+        try {
+          item = await add();
+        } catch (again) {
+          if (isQuotaError(again)) throw new OutboxFullError();
+          throw again;
+        }
+      }
       await refresh();
       void requestBackgroundSync();
       if (navigator.onLine) void flush();

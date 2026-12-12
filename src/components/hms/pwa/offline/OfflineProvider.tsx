@@ -10,7 +10,7 @@ import { AppAlertsSetup } from "@/components/hms/pwa/AppAlertsSetup";
 import { toast } from "@/hooks/use-toast";
 
 /** Shown when a button tries to save while offline. Temporary until saving offline arrives (OF-3). */
-export const SAVING_OFFLINE_SOON = "You're offline. Saving offline is coming soon: nothing was saved, so please try again once you're back online.";
+export const SAVING_OFFLINE_SOON = "You're offline, and this can't be saved offline: nothing was saved. Try again once you're back online.";
 
 /**
  * Mounts offline mode for one signed-in person at one hotel: the local store, the outbox, the service
@@ -38,8 +38,9 @@ export function OfflineProvider({
   // Keyed on the list's text: a refreshed layout sends an equal list as a new array, which must not restart offline mode.
   const screensKey = screens.join("|");
   const manager = useMemo<OfflineManager>(
-    () => createOfflineManager({ slug, userId, app, screens: screensKey ? screensKey.split("|") : [] }),
-    [slug, userId, app, screensKey],
+    // Owners and admins (the same people who get the sync tools) may sign out with changes not sent yet (OF-11).
+    () => createOfflineManager({ slug, userId, app, screens: screensKey ? screensKey.split("|") : [], canForceSignOut: showTools }),
+    [slug, userId, app, screensKey, showTools],
   );
   const [queueOpen, setQueueOpen] = useState(false);
   const pathname = usePathname();
@@ -54,12 +55,16 @@ export function OfflineProvider({
     if (pathname) manager.noteScreen(pathname + window.location.search);
   }, [manager, pathname]);
 
-  // Until saving offline arrives (OF-3), a change made while offline is stopped with a plain message rather
-  // than failing somewhere inside the screen. Reading and the existing offline queues are untouched.
+  // A change on a screen that can't save offline is stopped with a plain message rather than failing somewhere inside
+  // the screen. Reading, and actions that save themselves on the device, are untouched.
   useEffect(() => {
     const original = window.fetch;
     let lastToast = 0;
     const tell = () => {
+      // Only for something the person just did: a write a screen makes by itself (on load, on a timer) is refused
+      // quietly, or opening a screen offline would greet them with "Not saved" (OF-11).
+      const activation = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
+      if (activation && !activation.isActive) return;
       if (Date.now() - lastToast < 4000) return;
       lastToast = Date.now();
       toast({ title: "Not saved", description: SAVING_OFFLINE_SOON, variant: "destructive" });
@@ -83,7 +88,7 @@ export function OfflineProvider({
         return res;
       }
       if (!manager.getState().online) {
-        console.info(`[offline] ${method} ${url?.pathname} held back: saving offline is coming (OF-3).`);
+        console.info(`[offline] ${method} ${url?.pathname} held back: this screen can't save offline.`);
         tell();
         return new Response(JSON.stringify({ error: SAVING_OFFLINE_SOON, offline: true }), {
           status: 503,

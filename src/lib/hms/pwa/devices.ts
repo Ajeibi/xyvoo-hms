@@ -1,6 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isHmsAppId } from "@/lib/hms/pwa/apps";
 import type { DeviceOfflineColumns, DevicePendingColumns } from "@/lib/hms/pwa/offline/warm-up";
+import { STUCK_ONLINE_MS, STUCK_TOTAL_MS } from "@/lib/hms/pwa/offline/constants";
+import { ATTENTION_ESCALATED_ALERT } from "@/lib/hms/attention-rules";
+import { sendAlert } from "@/lib/hms/alerts";
 
 export const DEVICE_ID_RE = /^[a-f0-9-]{36}$/;
 const PLATFORMS = new Set(["android", "ios", "windows", "mac", "linux", "other"]);
@@ -24,11 +27,28 @@ export type DeviceRow = {
   /** Changes on the device not synced yet, from its last report (OF-10; null before migration 20270116100000). */
   pending_changes?: number | null;
   pending_oldest_at?: string | null;
+  /** OF-11 (migration 20270118100000): a manager asked it to sign out, and since when it has held changes while online. */
+  signout_requested_at?: string | null;
+  pending_online_since?: string | null;
 };
 
 const BASE_COLUMNS = "id, app_id, platform, device_label, installed_at, last_seen_at, last_user_name";
 const OFFLINE_COLUMNS = "offline_pages, offline_bytes, offline_oldest_at, storage_used, storage_quota, storage_kept, offline_reported_at";
 const PENDING_COLUMNS = "pending_changes, pending_oldest_at";
+const HARDENING_COLUMNS = "signout_requested_at, pending_online_since";
+
+/**
+ * Stuck (plan 8): holding changes not synced for over 2 hours while it was in contact with the server, or over
+ * 24 hours in total. Such a device needs a person: it may be signed in to an old login, or its sync is failing.
+ */
+export function deviceStuck(row: Pick<DeviceRow, "pending_changes" | "pending_oldest_at" | "pending_online_since" | "last_seen_at">, now = Date.now()): boolean {
+  if (!row.pending_changes || row.pending_changes <= 0) return false;
+  const oldest = row.pending_oldest_at ? new Date(row.pending_oldest_at).getTime() : NaN;
+  if (Number.isFinite(oldest) && now - oldest > STUCK_TOTAL_MS) return true;
+  const since = row.pending_online_since ? new Date(row.pending_online_since).getTime() : NaN;
+  const seen = new Date(row.last_seen_at).getTime();
+  return Number.isFinite(since) && Number.isFinite(seen) && seen - since > STUCK_ONLINE_MS;
+}
 
 /** A device is "active" if it checked in within 3 days; the app checks in whenever it opens or syncs. */
 export function deviceActivity(lastSeenIso: string, now = Date.now()): "active" | "quiet" | "stale" {
@@ -98,6 +118,16 @@ export async function recordDevice(
 }
 
 export async function listDevices(service: SupabaseClient, tenantId: string) {
+  // A removed device waiting to hear its sign-out is hidden (OF-11); its row goes once it has signed out.
+  const hardened = await service
+    .schema("hotel")
+    .from("app_devices")
+    .select(`${BASE_COLUMNS}, ${OFFLINE_COLUMNS}, ${PENDING_COLUMNS}, ${HARDENING_COLUMNS}`)
+    .eq("tenant_id", tenantId)
+    .is("removed_at", null)
+    .order("last_seen_at", { ascending: false })
+    .limit(200);
+  if (!hardened.error) return { rows: (hardened.data ?? []) as DeviceRow[], missing: false };
   const withPending = await service
     .schema("hotel")
     .from("app_devices")
@@ -134,7 +164,103 @@ export async function listDevices(service: SupabaseClient, tenantId: string) {
   return { rows: (basic.data ?? []).map((r) => ({ ...r, last_user_name: null })) as DeviceRow[], missing: true };
 }
 
-export async function removeDevice(service: SupabaseClient, tenantId: string, id: string) {
+/**
+ * Takes a device off the list and signs it out (OF-11): the row is hidden and flagged, the device hears it on its next
+ * contact, moves any unsent changes to Needs attention, signs out, and the row is then deleted. A device without an id
+ * (older page) can't be reached, so its row is just deleted. Before migration 20270118100000 it is deleted as before.
+ */
+export async function removeDevice(service: SupabaseClient, tenantId: string, id: string, by: string | null) {
+  const at = new Date().toISOString();
+  const flagged = await service
+    .schema("hotel")
+    .from("app_devices")
+    .update({ removed_at: at, signout_requested_at: at, signout_requested_by: by })
+    .eq("tenant_id", tenantId)
+    .eq("id", id)
+    .not("device_id", "is", null)
+    .select("id");
+  if (!flagged.error && flagged.data?.length) return { ok: true, signsOut: true };
   const { error } = await service.schema("hotel").from("app_devices").delete().eq("tenant_id", tenantId).eq("id", id);
-  return !error;
+  return { ok: !error, signsOut: false };
+}
+
+/** A manager signs a device out from the Devices list (OF-11). False when the device can't be reached or the migration is missing. */
+export async function requestDeviceSignOut(service: SupabaseClient, tenantId: string, id: string, by: string | null) {
+  const { data, error } = await service
+    .schema("hotel")
+    .from("app_devices")
+    .update({ signout_requested_at: new Date().toISOString(), signout_requested_by: by })
+    .eq("tenant_id", tenantId)
+    .eq("id", id)
+    .not("device_id", "is", null)
+    .select("id");
+  return !error && Boolean(data?.length);
+}
+
+/** Whether a manager asked this device to sign out, and whether it was also removed. Null when not (or before the migration). */
+export async function pendingSignOut(service: SupabaseClient, tenantId: string, deviceId: string | null) {
+  if (!deviceId || !DEVICE_ID_RE.test(deviceId)) return null;
+  const { data, error } = await service
+    .schema("hotel")
+    .from("app_devices")
+    .select("id, signout_requested_at, removed_at")
+    .eq("tenant_id", tenantId)
+    .eq("device_id", deviceId)
+    .maybeSingle();
+  if (error || !data?.signout_requested_at) return null;
+  return { id: data.id as string, removed: Boolean(data.removed_at) };
+}
+
+/** The device signed out after a request: a removed one leaves the list for good, any other is cleared. */
+export async function finishSignOut(service: SupabaseClient, tenantId: string, rowId: string, removed: boolean) {
+  const t = service.schema("hotel").from("app_devices");
+  if (removed) await t.delete().eq("tenant_id", tenantId).eq("id", rowId);
+  else
+    await t
+      .update({ signout_requested_at: null, signout_requested_by: null, pending_changes: 0, pending_oldest_at: null, pending_online_since: null, stuck_alerted_at: null })
+      .eq("tenant_id", tenantId)
+      .eq("id", rowId);
+}
+
+/**
+ * After a device's report (OF-11): notes when it started holding changes while in contact, and alerts the managers once
+ * when it is stuck. Cleared when it holds nothing. Best effort: never throws, and does nothing before the migration.
+ */
+export async function trackStuckDevice(service: SupabaseClient, tenantId: string, deviceId: string, now = Date.now()) {
+  try {
+    const t = () => service.schema("hotel").from("app_devices");
+    const { data, error } = await t()
+      .select("id, device_label, last_user_name, last_seen_at, pending_changes, pending_oldest_at, pending_online_since, stuck_alerted_at, removed_at")
+      .eq("tenant_id", tenantId)
+      .eq("device_id", deviceId)
+      .maybeSingle();
+    if (error || !data || data.removed_at) return;
+    const row = data as unknown as DeviceRow & { stuck_alerted_at: string | null };
+    if (!row.pending_changes || row.pending_changes <= 0) {
+      if (row.pending_online_since || row.stuck_alerted_at) await t().update({ pending_online_since: null, stuck_alerted_at: null }).eq("id", row.id);
+      return;
+    }
+    if (!row.pending_online_since) {
+      const since = new Date(now).toISOString();
+      await t().update({ pending_online_since: since }).eq("id", row.id).is("pending_online_since", null);
+      row.pending_online_since = since;
+    }
+    if (row.stuck_alerted_at || !deviceStuck(row, now)) return;
+    const { data: marked } = await t().update({ stuck_alerted_at: new Date(now).toISOString() }).eq("id", row.id).is("stuck_alerted_at", null).select("id");
+    if (!marked?.length) return;
+    const n = row.pending_changes;
+    // Owners and general managers take this group of alerts.
+    await sendAlert({
+      tenantId,
+      type: ATTENTION_ESCALATED_ALERT,
+      title: "A device is holding changes it hasn't sent",
+      body: `${row.device_label ?? "A device"}${row.last_user_name ? ` (${row.last_user_name})` : ""} has ${n} ${n === 1 ? "change" : "changes"} not synced. Open Apps, Devices: signing it out moves them to Needs attention.`,
+      severity: "warning",
+      entityType: "app_device",
+      entityId: row.id,
+      dedupeHours: 24,
+    });
+  } catch {
+    /* never breaks the status check */
+  }
 }

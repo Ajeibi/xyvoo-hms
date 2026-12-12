@@ -33,6 +33,20 @@ export type Snapshot = {
 
 const DB_VERSION = 1;
 
+/** The device has no room left to save a change (plan 8: refused with a clear message, never lost). */
+export class OutboxFullError extends Error {
+  constructor() {
+    super("This device is out of storage space, so this change was not saved. Free up some space on the device, or connect to the internet and try again.");
+    this.name = "OutboxFullError";
+  }
+}
+
+export function isQuotaError(e: unknown): boolean {
+  if (e instanceof OutboxFullError) return true;
+  const name = e && typeof e === "object" && "name" in e ? String((e as { name: unknown }).name) : "";
+  return name === "QuotaExceededError" || name === "NS_ERROR_DOM_QUOTA_REACHED" || /quota/i.test(e instanceof Error ? e.message : "");
+}
+
 function req<T>(r: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     r.onsuccess = () => resolve(r.result);
@@ -87,16 +101,34 @@ export async function openLocalStore(slug: string, userId: string, app: string) 
       const rows = await getAll<unknown>("outbox");
       const items: OutboxItem[] = [];
       let seq = 0;
+      const upgraded: OutboxItem[] = [];
       for (const row of rows) {
         const item = migrateOutboxItem(row, { userId, slug, dept: app, seq: ++seq });
-        if (item) items.push(item);
+        if (!item) continue;
+        items.push(item);
+        if ((row as { format?: unknown }).format !== item.format) upgraded.push(item);
+      }
+      // Items written by an older version are saved back in the current format (OF-11), once.
+      if (upgraded.length) {
+        try {
+          const tx = db.transaction("outbox", "readwrite");
+          for (const item of upgraded) tx.objectStore("outbox").put(item);
+          await done(tx);
+        } catch {
+          /* kept in the old format; upgraded again on the next read */
+        }
       }
       return items;
     },
     async put(item) {
-      const tx = db.transaction("outbox", "readwrite");
-      tx.objectStore("outbox").put(item);
-      await done(tx);
+      try {
+        const tx = db.transaction("outbox", "readwrite");
+        tx.objectStore("outbox").put(item);
+        await done(tx);
+      } catch (e) {
+        if (isQuotaError(e)) throw new OutboxFullError();
+        throw e;
+      }
     },
     async delete(ref) {
       const tx = db.transaction("outbox", "readwrite");

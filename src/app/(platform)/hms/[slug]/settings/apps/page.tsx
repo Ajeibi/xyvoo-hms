@@ -10,7 +10,7 @@ import { HMS_APPS } from "@/lib/hms/pwa/apps";
 import { hmsPwaEnabled } from "@/lib/hms/pwa/flag";
 import { hotelIconPath } from "@/lib/hms/pwa/manifest";
 import { linkStatus, listInstallLinks } from "@/lib/hms/pwa/install-links";
-import { deviceActivity, listDevices } from "@/lib/hms/pwa/devices";
+import { deviceActivity, listDevices, deviceStuck } from "@/lib/hms/pwa/devices";
 
 export const metadata: Metadata = { title: "Apps" };
 
@@ -40,7 +40,7 @@ export default async function AppsPage({ params }: { params: Promise<{ slug: str
             apps={HMS_APPS.map((a) => ({ id: a.id, name: a.name, shortName: a.shortName, description: a.description, themeColor: a.themeColor, iconSrc: hotelIconPath(slug, a, "icon-192") }))}
             initialLinks={rows.map((r) => ({ ...r, status: linkStatus(r) }))}
             migrationMissing={missing}
-            initialDevices={devices.rows.map((d) => ({ ...d, activity: deviceActivity(d.last_seen_at) }))}
+            initialDevices={devices.rows.map((d) => ({ ...d, activity: deviceActivity(d.last_seen_at), stuck: deviceStuck(d) }))}
             devicesMigrationMissing={devices.missing}
           />
         )}

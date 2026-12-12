@@ -1,6 +1,7 @@
 import {
   CLOCK_TOLERANCE_MS,
   DEFAULT_MAX_ACTION_AGE_HOURS,
+  HMS_APP_VERSION,
   OUTBOX_FORMAT,
   RETRY_BASE_MS,
   RETRY_MAX_MS,
@@ -32,6 +33,7 @@ export type OverlayOp =
 export type OutboxState = "pending" | "sending" | "synced" | "needs-review" | "failed";
 
 export type OutboxMethod = "POST" | "PATCH" | "PUT" | "DELETE";
+const METHODS: readonly OutboxMethod[] = ["POST", "PATCH", "PUT", "DELETE"];
 
 export type OutboxItem = {
   format: number;
@@ -47,8 +49,10 @@ export type OutboxItem = {
   /** Actions on the same record replay in the order they were made; different records go in parallel. */
   recordKey: string;
   endpoint: string;
-  /** How it is sent. Missing means POST (everything before OF-9). */
+  /** How it is sent. Always written from format 2; missing in an older item means POST. */
   method?: OutboxMethod;
+  /** The app build that made it (format 2 on). */
+  appVersion?: number;
   payload: Record<string, unknown>;
   /** Plain words for lists, e.g. "Note: Lift 2 is out". */
   label: string;
@@ -104,7 +108,8 @@ export function createItem(input: EnqueueInput, ctx: { now: number; offsetMs: nu
     kind: input.kind,
     recordKey: input.recordKey ?? clientRef,
     endpoint: input.endpoint,
-    ...(input.method && input.method !== "POST" ? { method: input.method } : {}),
+    method: input.method ?? "POST",
+    appVersion: HMS_APP_VERSION,
     payload: input.payload,
     label: input.label,
     createdAt: ctx.now,
@@ -129,6 +134,11 @@ export function migrateOutboxItem(raw: unknown, fallback: { userId: string; slug
   const r = raw as Record<string, unknown>;
   if (r.format === OUTBOX_FORMAT && typeof r.clientRef === "string") return r as unknown as OutboxItem;
   if (typeof r.format === "number" && r.format > OUTBOX_FORMAT) return null; // written by a newer version: leave it alone
+  // Format 1 (OF-1..OF-10): the same item, with the method left out for POST and no app version.
+  if (r.format === 1 && typeof r.clientRef === "string" && typeof r.endpoint === "string") {
+    const method = METHODS.includes(r.method as OutboxMethod) ? (r.method as OutboxMethod) : "POST";
+    return { ...(r as unknown as OutboxItem), format: OUTBOX_FORMAT, method, appVersion: typeof r.appVersion === "number" ? r.appVersion : 1 };
+  }
   const clientRef = typeof r.clientRef === "string" ? r.clientRef : typeof r.ref === "string" ? r.ref : null;
   if (!clientRef || typeof r.endpoint !== "string") return null;
   const createdAt = typeof r.createdAt === "number" ? r.createdAt : typeof r.orderedAt === "string" ? Date.parse(r.orderedAt) || Date.now() : Date.now();
@@ -142,6 +152,8 @@ export function migrateOutboxItem(raw: unknown, fallback: { userId: string; slug
     kind: typeof r.kind === "string" ? r.kind : "unknown",
     recordKey: typeof r.recordKey === "string" ? r.recordKey : clientRef,
     endpoint: r.endpoint,
+    method: "POST",
+    appVersion: 0,
     payload: r.payload && typeof r.payload === "object" ? (r.payload as Record<string, unknown>) : {},
     label: typeof r.label === "string" ? r.label : "Saved action",
     createdAt,

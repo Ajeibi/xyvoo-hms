@@ -4,7 +4,7 @@
  */
 
 /** Why an item is in the inbox. */
-export type AttentionReason = "needs_attention" | "conflict" | "too_old";
+export type AttentionReason = "needs_attention" | "conflict" | "too_old" | "left_on_device";
 export type AttentionStatus = "open" | "resolved" | "approved" | "discarded";
 
 /** Open this long, an item is passed to the managers (plan section 7). */
@@ -14,6 +14,7 @@ export const ATTENTION_REASON_LABEL: Record<AttentionReason, string> = {
   needs_attention: "Saved, with a note",
   conflict: "Someone changed it first",
   too_old: "Waited too long",
+  left_on_device: "Left on a device",
 };
 
 /** The app area an action belongs to, from its kind ("hk-task-complete" → housekeeping). */
@@ -139,14 +140,15 @@ export function isPickItem(item: { reason: AttentionReason; detail?: Record<stri
 }
 
 /**
- * Who may send a held change again: a manager for one refused for its age; a manager or the head of its
+ * Who may send a held change again: a manager for one refused for its age or left on a signed-out device; a manager or the head of its
  * department for a settings clash (choosing the offline change over the current one).
  */
 export function canApproveAttention(
   who: { manager: boolean; hodOf: string | null },
   item: { reason: AttentionReason; department: string | null; detail?: Record<string, unknown> | null },
 ): boolean {
-  if (item.reason === "too_old") return who.manager;
+  // Too old, or left on a device that was signed out before it was sent (OF-11): a manager sends it.
+  if (item.reason === "too_old" || item.reason === "left_on_device") return who.manager;
   if (isPickItem(item)) return who.manager || (Boolean(who.hodOf) && who.hodOf === item.department);
   return false;
 }

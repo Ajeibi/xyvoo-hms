@@ -33,11 +33,16 @@ export function HmsNotificationsBell({
   const [open, setOpen] = useState(false);
 
   const load = useCallback(async () => {
-    const res = await fetch(`/api/hotel/notifications?slug=${encodeURIComponent(slug)}`);
-    if (!res.ok) return;
-    const data = (await res.json()) as { notifications: NotificationListItemData[]; unreadCount: number };
-    setItems(data.notifications ?? []);
-    setUnread(data.unreadCount ?? 0);
+    // Offline (or a dropped connection) the bell keeps what it showed: no error for something nobody asked for.
+    try {
+      const res = await fetch(`/api/hotel/notifications?slug=${encodeURIComponent(slug)}`);
+      if (!res.ok) return;
+      const data = (await res.json()) as { notifications: NotificationListItemData[]; unreadCount: number };
+      setItems(data.notifications ?? []);
+      setUnread(data.unreadCount ?? 0);
+    } catch {
+      /* tried again when the panel opens or the page comes back online */
+    }
   }, [slug]);
 
   useEffect(() => {

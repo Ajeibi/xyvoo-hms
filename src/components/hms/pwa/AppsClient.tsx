@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Copy, ExternalLink, Link2, Loader2, QrCode as QrIcon, Smartphone, Trash2 } from "lucide-react";
+import { Check, Copy, ExternalLink, Link2, Loader2, LogOut, QrCode as QrIcon, Smartphone, Trash2 } from "lucide-react";
 import { hmsButton } from "@/components/hms/hms-ui";
 import { QrCode } from "@/components/hms/pwa/QrCode";
 import { toastError, toastSuccess } from "@/lib/app-toast";
@@ -40,6 +40,10 @@ type DeviceItem = {
   storage_kept?: boolean | null;
   pending_changes?: number | null;
   pending_oldest_at?: string | null;
+  /** Holding unsynced changes over 2 hours while online, or 24 hours in all (OF-11). */
+  stuck?: boolean;
+  /** A manager signed it out; it hears it on its next contact (OF-11). */
+  signout_requested_at?: string | null;
 };
 
 const ACTIVITY_STYLE = { active: "bg-emerald-50 text-emerald-800", quiet: "bg-amber-50 text-amber-800", stale: "bg-slate-100 text-slate-600" } as const;
@@ -53,6 +57,11 @@ function OfflineCopy({ d }: { d: DeviceItem }) {
   const pending = d.pending_changes ? (
     <span className="text-xs font-semibold text-red-700" data-testid="device-pending">
       {d.pending_changes} {d.pending_changes === 1 ? "change" : "changes"} not synced{d.pending_oldest_at ? `, oldest ${fmt(d.pending_oldest_at)}` : ""}
+      {d.stuck ? (
+        <span className="mt-0.5 block font-normal" data-testid="device-stuck">
+          Stuck: not sending them. Check its connection, or sign it out to move them to Needs attention.
+        </span>
+      ) : null}
     </span>
   ) : null;
   if (d.offline_pages == null) {
@@ -101,11 +110,44 @@ export function AppsClient({
         return;
       }
       setDevices((d) => d.filter((x) => x.id !== id));
-      toastSuccess("Device removed from the list", "It comes back if its app is opened again.");
+      toastSuccess(
+        "Device removed",
+        data.signsOut
+          ? "It signs out the next time it connects. Changes it hasn't sent go to Needs attention first."
+          : "It comes back if its app is opened again.",
+      );
     } finally {
       setBusy(null);
     }
   }
+
+  /** Signs the device out on its next contact, keeping it on the list (OF-11). */
+  async function signOutDevice(id: string) {
+    setBusy(id);
+    try {
+      const res = await fetch("/api/hotel/apps/devices", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slug, id, action: "signout" }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toastError("Could not sign the device out", data.error ?? "Try again.");
+        return;
+      }
+      setDevices((d) => d.map((x) => (x.id === id ? { ...x, signout_requested_at: new Date().toISOString() } : x)));
+      toastSuccess("Signing the device out", "It signs out the next time it connects. Changes it hasn't sent go to Needs attention first.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const signOutButton = (d: DeviceItem, extra = "") =>
+    d.signout_requested_at ? (
+      <span className={`text-xs font-medium text-slate-600 ${extra}`} data-testid="device-signout-pending">
+        Signs out when it next connects
+      </span>
+    ) : (
+      <button type="button" disabled={busy === d.id} onClick={() => signOutDevice(d.id)} className={`${hmsButton.secondary} ${extra}`}>
+        <LogOut className="h-4 w-4" aria-hidden /> Sign out
+      </button>
+    );
   const [busy, setBusy] = useState<string | null>(null);
   const [days, setDays] = useState(7);
   // The fresh link is shown once: only its hash is stored.
@@ -303,7 +345,7 @@ export function AppsClient({
           <Smartphone className="h-5 w-5" aria-hidden /> Devices
         </h2>
         <p className="text-sm text-slate-600">
-          Phones and computers that have an app installed. To lock a person out, suspend their login in the team list: the app on their device then signs out and clears its saved data.
+          Phones and computers that have an app installed, and any device holding changes not synced yet. Sign out or remove a device to sign it out the next time it connects: changes it hasn&apos;t sent go to Needs attention first. To lock a person out everywhere, suspend their login in the team list.
         </p>
         {devicesMigrationMissing ? (
           <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
@@ -316,7 +358,7 @@ export function AppsClient({
           <>
           <ul className="space-y-3 md:hidden">
             {devices.map((d) => (
-              <li key={d.id} className="rounded-2xl border border-slate-200 bg-white p-4">
+              <li key={d.id} className={`rounded-2xl border bg-white p-4 ${d.stuck ? "border-red-300 bg-red-50" : "border-slate-200"}`}>
                 <div className="flex items-start justify-between gap-3">
                   <p className="min-w-0 font-semibold text-slate-900">{nameOf(d.app_id)}</p>
                   <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${ACTIVITY_STYLE[d.activity]}`}>{ACTIVITY_LABEL[d.activity]}</span>
@@ -333,9 +375,12 @@ export function AppsClient({
                     <OfflineCopy d={d} />
                   </dd>
                 </dl>
-                <button type="button" disabled={busy === d.id} onClick={() => removeFromList(d.id)} className={`${hmsButton.danger} mt-3 w-full justify-center`}>
-                  <Trash2 className="h-4 w-4" aria-hidden /> Remove
-                </button>
+                <div className="mt-3 flex flex-col gap-2">
+                  {signOutButton(d, "w-full justify-center")}
+                  <button type="button" disabled={busy === d.id} onClick={() => removeFromList(d.id)} className={`${hmsButton.danger} w-full justify-center`}>
+                    <Trash2 className="h-4 w-4" aria-hidden /> Remove
+                  </button>
+                </div>
               </li>
             ))}
           </ul>
@@ -354,7 +399,7 @@ export function AppsClient({
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {devices.map((d) => (
-                  <tr key={d.id}>
+                  <tr key={d.id} className={d.stuck ? "bg-red-50" : undefined}>
                     <td className="px-4 py-2 font-medium text-slate-900">{nameOf(d.app_id)}</td>
                     <td className="px-4 py-2 text-slate-600">{d.device_label ?? d.platform ?? "Unknown"}</td>
                     <td className="px-4 py-2 text-slate-600">{d.last_user_name ?? "—"}</td>
@@ -366,9 +411,12 @@ export function AppsClient({
                       <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${ACTIVITY_STYLE[d.activity]}`}>{ACTIVITY_LABEL[d.activity]}</span>
                     </td>
                     <td className="px-4 py-2 text-right">
-                      <button type="button" disabled={busy === d.id} onClick={() => removeFromList(d.id)} className={hmsButton.danger}>
-                        <Trash2 className="h-4 w-4" aria-hidden /> Remove
-                      </button>
+                      <div className="flex items-center justify-end gap-2">
+                        {signOutButton(d)}
+                        <button type="button" disabled={busy === d.id} onClick={() => removeFromList(d.id)} className={hmsButton.danger}>
+                          <Trash2 className="h-4 w-4" aria-hidden /> Remove
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
