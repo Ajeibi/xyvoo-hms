@@ -232,7 +232,7 @@ export default function ContactPage() {
                     <CheckCircle2 className="w-16 h-16 text-emerald-500 mx-auto mb-4" />
                   </motion.div>
                   <h3 className="text-h3 font-black text-slate-900 mb-2">Message sent!</h3>
-                  <p className="text-slate-500 text-sm">We&apos;ll get back to you within 2 hours. Check your email.</p>
+                  <p className="text-slate-500 text-sm">We&apos;ll reply to the email address you gave us within 2 hours.</p>
                   {reference && (
                     <p className="mt-3 text-xs text-slate-400">
                       Your reference: <span className="font-mono font-semibold text-slate-600">{reference}</span>
