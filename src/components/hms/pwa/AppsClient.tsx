@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { Check, Copy, ExternalLink, Link2, Loader2, LogOut, QrCode as QrIcon, Smartphone, Trash2 } from "lucide-react";
 import { hmsButton } from "@/components/hms/hms-ui";
 import { QrCode } from "@/components/hms/pwa/QrCode";
@@ -21,7 +21,17 @@ type LinkRow = {
 };
 
 const STATUS_STYLE = { active: "bg-emerald-50 text-emerald-800", expired: "bg-slate-100 text-slate-600", revoked: "bg-red-50 text-red-700" } as const;
-const fmt = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+const noSubscribe = () => () => {};
+/**
+ * A date in the device's own locale and time zone. The server can't know either, so it renders nothing and the
+ * browser fills it in once loaded; formatting on both sides gave different text and a hydration warning.
+ */
+function When({ iso }: { iso: string }) {
+  const inBrowser = useSyncExternalStore(noSubscribe, () => true, () => false);
+  if (!inBrowser) return <time dateTime={iso} />;
+  return <time dateTime={iso}>{new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</time>;
+}
+const fmt = (iso: string) => <When iso={iso} />;
 
 type DeviceItem = {
   id: string;
@@ -56,7 +66,7 @@ function OfflineCopy({ d }: { d: DeviceItem }) {
   // Changes made on it that haven't reached the server; the night audit lists these devices (OF-10).
   const pending = d.pending_changes ? (
     <span className="text-xs font-semibold text-red-700" data-testid="device-pending">
-      {d.pending_changes} {d.pending_changes === 1 ? "change" : "changes"} not synced{d.pending_oldest_at ? `, oldest ${fmt(d.pending_oldest_at)}` : ""}
+      {d.pending_changes} {d.pending_changes === 1 ? "change" : "changes"} not synced{d.pending_oldest_at ? <>, oldest {fmt(d.pending_oldest_at)}</> : null}
       {d.stuck ? (
         <span className="mt-0.5 block font-normal" data-testid="device-stuck">
           Stuck: not sending them. Check its connection, or sign it out to move them to Needs attention.
@@ -73,7 +83,7 @@ function OfflineCopy({ d }: { d: DeviceItem }) {
       <span>
         {d.offline_pages} {d.offline_pages === 1 ? "screen" : "screens"}
         {d.offline_bytes ? `, ${size(d.offline_bytes)}` : ""}
-        {d.offline_oldest_at ? `, oldest ${fmt(d.offline_oldest_at)}` : ""}
+        {d.offline_oldest_at ? <>, oldest {fmt(d.offline_oldest_at)}</> : null}
       </span>
       {d.storage_kept === false ? <span className="text-xs font-medium text-amber-700">The browser may clear it when space is short</span> : null}
       {lowSpace ? <span className="text-xs font-medium text-amber-700">Low on space</span> : null}

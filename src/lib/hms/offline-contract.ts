@@ -208,6 +208,23 @@ export async function runOfflineAction(args: {
   const offlineAt = acceptedOfflineAt(args.meta.offlineAt, now);
 
   let tableReady = false;
+  // A manager approved sending an item from "Needs attention" again, but the server already has it (the first send
+  // got through after all): the item is settled, so it closes instead of staying open with nothing left to do.
+  const closeApprovedDuplicate = async () => {
+    const who = attributionOf(args.service)?.actor ?? null;
+    if (!clientRef || !args.meta.approvalId || !who) return;
+    const item = await openApprovalItem(args.service, args.tenantId, args.meta.approvalId, clientRef, {
+      manager: isAttentionManager({ role: who.role, departmentRole: who.department }),
+      hodOf: who.staffLevel === "hod" ? who.department : null,
+    });
+    if (!item) return;
+    await closeAttention(args.service, args.tenantId, item, {
+      status: "resolved",
+      resolution: "Already saved: the first send got through, so nothing was sent again.",
+      by: { userId: who.userId, name: who.name },
+    });
+  };
+
   if (clientRef) {
     const c = await claim(
       args.service,
@@ -222,12 +239,16 @@ export async function runOfflineAction(args: {
       },
       now,
     );
-    if (c.kind === "done") return { status: c.status, body: { ...c.body, duplicate: true, outcome: "duplicate", firstOutcome: c.body.outcome ?? "ok" } };
+    if (c.kind === "done") {
+      await closeApprovedDuplicate();
+      return { status: c.status, body: { ...c.body, duplicate: true, outcome: "duplicate", firstOutcome: c.body.outcome ?? "ok" } };
+    }
     if (c.kind === "working") {
       return { status: 429, body: { ok: false, error: "This is already being saved. It will be checked again in a moment.", code: "in_progress" } };
     }
     if (c.kind === "no-table") {
       const prior = await auditPrior(args.service, args.tenantId, clientRef);
+      if (prior) await closeApprovedDuplicate();
       if (prior) return { status: 200, body: { ok: true, duplicate: true, outcome: "duplicate", id: prior.entity_id } };
     } else tableReady = true;
   }
@@ -348,7 +369,16 @@ export async function runOfflineAction(args: {
     }
     return refuse(outcome.refused, outcome.code, outcome.status ?? 422);
   }
-  if ("duplicate" in outcome) return done("duplicate", 200, { ok: true, duplicate: true, outcome: "duplicate", ...outcome.result });
+  if ("duplicate" in outcome) {
+    if (approval && actor) {
+      await closeAttention(args.service, args.tenantId, approval, {
+        status: "resolved",
+        resolution: "Already saved: the first send got through, so nothing was sent again.",
+        by: { userId: actor.userId, name: actor.name },
+      });
+    }
+    return done("duplicate", 200, { ok: true, duplicate: true, outcome: "duplicate", ...outcome.result });
+  }
 
   const name: OfflineOutcomeName = "adjusted" in outcome ? "adjusted" : "needsAttention" in outcome ? "needs_attention" : "ok";
   const message = "adjusted" in outcome ? outcome.adjusted : "needsAttention" in outcome ? outcome.needsAttention : null;

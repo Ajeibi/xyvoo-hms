@@ -147,6 +147,23 @@ export function createOfflineManager(cfg: {
     set({ ...initial, ready: true, online: state.online, asOf: state.asOf, fromCopy: state.fromCopy, wiped: true, lastMessage: reason ?? null });
   }
 
+  /**
+   * Signed out (the login ran out) with changes not sent yet: they must not be lost. Sending stops (there is no
+   * login to send them with), the saved screens and data copy go, and the outbox stays in this person's own store,
+   * so the changes go as soon as they sign in again on this device.
+   */
+  async function signedOutKeepingUnsent(count: number) {
+    engine = null;
+    pins.forget();
+    pinsAt = 0;
+    void disableDevicePush(cfg.slug);
+    await store?.snapshots.clear().catch(() => undefined);
+    await wipeSavedPages(cfg.slug);
+    set({
+      lastMessage: `You are signed out. ${count} change${count === 1 ? "" : "s"} not sent yet ${count === 1 ? "is" : "are"} kept on this device and will be sent when you sign in again.`,
+    });
+  }
+
   let lastBeat = 0;
   /**
    * The pending count the server last heard from this device for this hotel; -1 before the first report. Kept in
@@ -314,6 +331,12 @@ export function createOfflineManager(cfg: {
       const offsetMs = json.serverTime - Math.round((started + finished) / 2);
       if (json.session === "signout") {
         await signOutRequested(json.signoutReason === "removed");
+        return;
+      }
+      if (json.session === "none" && unsentItems().length > 0) {
+        // The login only ran out: the changes not sent yet stay, and go once this person signs in again. The saved
+        // screens and data copy still go, as for any sign-out.
+        await signedOutKeepingUnsent(unsentItems().length);
         return;
       }
       if (json.session === "suspended" || json.session === "none") {
@@ -656,7 +679,7 @@ export function createOfflineManager(cfg: {
 
   async function warmUp() {
     const s = store;
-    if (warming || !s || !state.online || !cfg.screens?.length || !navigator.serviceWorker?.controller) return;
+    if (warming || !s || !engine || !state.online || !cfg.screens?.length || !navigator.serviceWorker?.controller) return;
     // Another tab, or an earlier copy of this manager, may still be part-way through a round: it holds a lease.
     const lease = (await s.meta.get<number>("warmLeaseUntil")) ?? 0;
     if (lease > Date.now()) return;

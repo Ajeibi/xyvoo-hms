@@ -215,11 +215,16 @@ const APP_HOMES = {
   outlet: "outlets",
   manager: "dashboard",
 };
+// Old links that named a section rather than an app (/offline/frontdesk) go to that section. Keep in step with
+// SECTIONS in src/app/(platform)/hms/[slug]/offline/[dept]/route.ts.
+const SECTIONS = ["frontdesk", "housekeeping", "restaurant-bar", "kitchen", "maintenance", "inventory", "procurement", "accounts", "cashier", "hr", "outlets", "reservations", "rooms", "guests", "reports", "dashboard"];
 function oldShellTarget(pathname) {
   const m = OLD_SHELL.exec(pathname);
   if (!m) return null;
-  const home = APP_HOMES[m[2].toLowerCase()];
-  return "/hms/" + m[1].toLowerCase() + (home ? "/" + home : "");
+  const dept = m[2].toLowerCase();
+  // There is no page at /hms/<hotel> itself, so anything unknown goes to the dashboard.
+  const home = APP_HOMES[dept] || (SECTIONS.includes(dept) ? dept : "dashboard");
+  return "/hms/" + m[1].toLowerCase() + "/" + home;
 }
 
 /* ---------- Saved pages (per person and hotel) ---------- */
