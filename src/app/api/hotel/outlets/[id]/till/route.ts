@@ -5,10 +5,17 @@ import { hasFullHotelAccess } from "@/lib/hms/department-access";
 import { requireOutletApi } from "@/lib/hms/outlet-access";
 import { closeShift, loadOpenShift, loadSales, loadTillProducts, openShift, recordSale, searchInHouseGuests, voidSale } from "@/lib/hms/outlet-till";
 import { CloseShiftSchema, OpenShiftSchema, SaleSchema, VoidSchema, checkPayments, receiptNo } from "@/lib/hms/outlet-till-rules";
+import { gatePayment, linkPaymentConfirmation, loadPaymentConfirmationRules, type ConfirmLink } from "@/lib/hms/payment-confirmation";
+import { isConfirmMethod, modeFor, paymentConfirmationFields } from "@/lib/hms/payment-confirmation-shared";
 
 /*
  * The till of a point of sale (outlets plan, Phase 4). Anyone who holds the outlet opens and closes the shift and
  * sells. A discount or a void needs its head of department, or an owner/admin. Payments are recorded, never taken.
+ *
+ * Accounting confirmation (CP-12): each cash, card machine or transfer leg follows the hotel's rule for this outlet
+ * (its own row, else the Outlets row). "Confirm later" (the advice for a till) records the sale and puts the payment
+ * in accounting's list. "Before continuing" refuses with code awaiting_confirmation until accounting confirms or the
+ * fallback is used; the till sends the sale again with paymentConfirmationId. One such leg per sale.
  */
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -43,7 +50,7 @@ export async function GET(req: Request, { params }: Ctx) {
 const Schema = z.discriminatedUnion("action", [
   OpenShiftSchema.extend({ slug: z.string().min(1), action: z.literal("open") }),
   CloseShiftSchema.extend({ slug: z.string().min(1), action: z.literal("close") }),
-  SaleSchema.extend({ slug: z.string().min(1), action: z.literal("sale") }),
+  SaleSchema.extend({ slug: z.string().min(1), action: z.literal("sale"), ...paymentConfirmationFields }),
   VoidSchema.extend({ slug: z.string().min(1), action: z.literal("void") }),
 ]);
 
@@ -84,8 +91,52 @@ export async function POST(req: Request, { params }: Ctx) {
 
     // A sale.
     if (body.discount > 0 && !manager) return NextResponse.json({ error: "Only the head of this point of sale can give a discount." }, { status: 403 });
+    // Accounting confirmation, last before the sale is saved.
+    const place = `outlet:${outlet.id}` as const;
+    const rules = await loadPaymentConfirmationRules(service, tenant.id);
+    const legs = body.payments.filter((p) => p.amount > 0 && isConfirmMethod(p.method));
+    const beforeLegs = rules.ready ? legs.filter((p) => modeFor(rules, p.method, place) === "before") : [];
+    if (beforeLegs.length > 1) {
+      return NextResponse.json({ error: "Only one payment per sale can wait for accounting. Take the rest another way." }, { status: 400 });
+    }
+    const links: { leg: (typeof legs)[number]; link: ConfirmLink }[] = [];
+    for (const leg of legs) {
+      const waits = beforeLegs[0] === leg;
+      const gate = await gatePayment(service, {
+        tenantId: tenant.id,
+        userId: actor.userId,
+        signedInRole: auth.role,
+        method: leg.method,
+        amount: leg.amount,
+        reference: null,
+        tookOffline: false,
+        rules,
+        source: "outlet_sale",
+        ctx: {
+          place,
+          guestName: outlet.name,
+          ...(waits ? { paymentConfirmationId: body.paymentConfirmationId, confirmationFallback: body.confirmationFallback, fallbackPin: body.fallbackPin } : {}),
+        },
+      });
+      if (!gate.ok) return NextResponse.json({ error: gate.error, code: "awaiting_confirmation", confirmation: gate.confirmation }, { status: gate.status });
+      if (gate.link) links.push({ leg, link: gate.link });
+    }
+
     const r = await recordSale(service, tenant.id, outlet.id, actor, body);
     if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status ?? 400 });
+    for (const { leg, link } of links) {
+      await linkPaymentConfirmation(service, {
+        tenantId: tenant.id,
+        userId: actor.userId,
+        link,
+        source: "outlet_sale",
+        sourceId: r.value,
+        method: leg.method,
+        amount: leg.amount,
+        reference: null,
+        ctx: { place, guestName: outlet.name },
+      });
+    }
     const [sale] = await loadSales(service, tenant.id, outlet.id, { saleId: r.value });
     if (sale && body.discount > 0) await audit("outlet_sale_discounted", { sale: receiptNo(sale.number), discount: body.discount, total: sale.total });
     const change = checkPayments(sale?.total ?? 0, body.payments).change;

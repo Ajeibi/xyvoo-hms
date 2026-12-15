@@ -13,7 +13,7 @@ import {
   CONFIRM_MODES,
   CONFIRM_PLACE_LABEL,
   CONFIRM_PLACES,
-  ENFORCED_PLACES,
+  RECOMMEND_LATER_PLACES,
   FALLBACK_MODE_LABEL,
   FALLBACK_MODES,
   FALLBACK_ROLE_LABEL,
@@ -128,7 +128,7 @@ export function PaymentConfirmationSettings({ slug, initial, ready }: Props) {
                   {CONFIRM_PLACES.map((p) => (
                     <th key={p} scope="col" className="pr-3 font-medium">
                       {CONFIRM_PLACE_LABEL[p]}
-                      {ENFORCED_PLACES.includes(p) ? null : <span className="block text-xs font-normal text-slate-500">Coming soon</span>}
+                      {RECOMMEND_LATER_PLACES.includes(p) ? <span className="block text-xs font-normal text-slate-500">Recommended: {CONFIRM_MODE_LABEL.later.toLowerCase()}</span> : null}
                     </th>
                   ))}
                 </tr>

@@ -24,8 +24,10 @@ export const CONFIRM_PLACE_LABEL: Record<ConfirmBasePlace, string> = {
   guest_bill: "Guest bill",
   outlet: "Outlets",
 };
-/** Only check-in follows the rules so far; the other places follow in Phase D (CP-12). */
-export const ENFORCED_PLACES: readonly ConfirmBasePlace[] = ["check_in"];
+/** Every place follows the rules (check-in in Phase C, the rest from CP-12). */
+export const ENFORCED_PLACES: readonly ConfirmBasePlace[] = CONFIRM_PLACES;
+/** Places where "confirm later" is the advice: a till queue can't wait on accounting (CP-12). */
+export const RECOMMEND_LATER_PLACES: readonly ConfirmBasePlace[] = ["outlet"];
 
 export const CONFIRM_MODES = ["before", "later", "none"] as const;
 export type ConfirmMode = (typeof CONFIRM_MODES)[number];

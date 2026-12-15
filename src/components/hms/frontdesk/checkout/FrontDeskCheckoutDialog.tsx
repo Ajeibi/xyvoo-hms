@@ -15,6 +15,8 @@ import { useReceiptSeries } from "@/components/hms/pwa/offline/useReceiptSeries"
 import { printOfflineReceipt } from "@/components/hms/frontdesk/offline-receipt";
 import { ExtraNightsNotice, type ExtraNightsInfo } from "@/components/hms/frontdesk/folio/ExtraNightsNotice";
 import { PaymentConfirmationBanner } from "@/components/hms/frontdesk/PaymentConfirmationBanner";
+import { PaymentConfirmationWait } from "@/components/hms/frontdesk/PaymentConfirmationWait";
+import type { ConfirmationStatus, FallbackMode } from "@/lib/hms/payment-confirmation-shared";
 import { CheckoutStayBill } from "@/components/hms/frontdesk/checkout/CheckoutStayBill";
 import { CheckoutDiscountForm } from "@/components/hms/frontdesk/checkout/CheckoutDiscountForm";
 import { PosTerminalSelect } from "@/components/hms/frontdesk/PosTerminalSelect";
@@ -120,6 +122,9 @@ export function FrontDeskCheckoutDialog({
   const [manualPayAmount, setManualPayAmount] = useState("");
   const [manualMethod, setManualMethod] = useState("cash");
   const [manualTerminalId, setManualTerminalId] = useState("");
+  // CP-12: the payment waits for accounting before it goes on the bill and the guest leaves.
+  const [waiting, setWaiting] = useState<ConfirmationStatus | null>(null);
+  const [waitError, setWaitError] = useState<string | null>(null);
   const [overrideBalance, setOverrideBalance] = useState(false);
   const [cashFloatActive, setCashFloatActive] = useState<boolean | null>(null);
   const [confirmOverrideOpen, setConfirmOverrideOpen] = useState(false);
@@ -278,7 +283,8 @@ export function FrontDeskCheckoutDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run once when dialog opens with room
   }, [open, initialRoomCode, initialReservationId]);
 
-  const postManualPayment = async () => {
+  type ConfirmFields = { paymentConfirmationId: string; confirmationFallback?: FallbackMode; fallbackPin?: string };
+  const postManualPayment = async (confirm?: ConfirmFields) => {
     const amount = Math.round(Number(manualPayAmount) * 100) / 100;
     if (!amount || amount <= 0) return true;
     const online = offlineState.online;
@@ -295,19 +301,29 @@ export function FrontDeskCheckoutDialog({
       kind: FOLIO_PAYMENT_KIND,
       recordKey: folioRecordKey(reservationId),
       maxAgeHours: FOLIO_MONEY_MAX_AGE_HOURS,
-      label: `Payment ${amount.toFixed(2)} (${manualMethod === "pos" ? "card machine" : manualMethod === "cash" ? "cash" : "direct bill"}), booking ${confirmationCode}${deviceReceiptNo ? `, receipt ${deviceReceiptNo}` : ""}`,
+      label: `Payment ${amount.toFixed(2)} (${manualMethod === "pos" ? "card machine" : manualMethod === "cash" ? "cash" : manualMethod === "transfer" ? "bank transfer" : "direct bill"}), booking ${confirmationCode}${deviceReceiptNo ? `, receipt ${deviceReceiptNo}` : ""}`,
       payload: {
         reservationId,
         amount,
         method: manualMethod,
         posTerminalId: manualMethod === "pos" ? manualTerminalId || null : null,
+        place: "checkout",
         ...(deviceReceiptNo ? { deviceReceiptNo } : {}),
+        ...(confirm ?? {}),
       },
     });
     if (r.kind === "refused") {
+      const confirmation = (r.data as { confirmation?: ConfirmationStatus } | undefined)?.confirmation;
+      if (r.code === "awaiting_confirmation" && confirmation) {
+        setWaiting(confirmation);
+        setWaitError(confirm && !/waiting for accounting/i.test(r.message ?? "") ? r.message || null : null);
+        return false;
+      }
       toastError("Payment failed", r.message || "Try again.");
       return false;
     }
+    setWaiting(null);
+    setWaitError(null);
     if (r.kind === "queued") {
       if (deviceReceiptNo) {
         printOfflineReceipt(
@@ -331,12 +347,12 @@ export function FrontDeskCheckoutDialog({
     return true;
   };
 
-  const completeCheckout = async () => {
+  const completeCheckout = async (confirm?: ConfirmFields) => {
     setSubmitting(true);
     setError(null);
     try {
       if (Number(manualPayAmount) > 0) {
-        const paid = await postManualPayment();
+        const paid = await postManualPayment(confirm);
         if (!paid) return;
       }
       const r = await mutate({
@@ -693,6 +709,7 @@ export function FrontDeskCheckoutDialog({
                     >
                       <option value="cash">Cash</option>
                       <option value="pos">Card machine (POS)</option>
+                      <option value="transfer">Bank transfer</option>
                       <option value="direct_bill">Direct bill</option>
                     </select>
                     {manualMethod === "cash" ? (
@@ -730,6 +747,23 @@ export function FrontDeskCheckoutDialog({
             </div>
           )}
 
+          {waiting && step === "settle" ? (
+            <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50/40 p-4">
+              <PaymentConfirmationWait
+                slug={slug}
+                place="checkout"
+                initial={waiting}
+                busy={submitting}
+                serverError={waitError}
+                onGoAhead={(fields) => void completeCheckout(fields)}
+                onBack={() => {
+                  setWaiting(null);
+                  setWaitError(null);
+                }}
+              />
+            </div>
+          ) : null}
+
           {error ? (
             <div className="mt-4">
               <HmsAlert message={error} />
@@ -746,7 +780,7 @@ export function FrontDeskCheckoutDialog({
               <Button
                 type="button"
                 className="rounded-xl font-semibold"
-                disabled={loading || submitting || !reservationId || !folioNumber}
+                disabled={loading || submitting || !reservationId || !folioNumber || Boolean(waiting)}
                 onClick={handleCompleteClick}
               >
                 {submitting ? "Checking out…" : "Complete check-out"}

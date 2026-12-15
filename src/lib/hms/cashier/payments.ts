@@ -6,12 +6,18 @@ import { getOpenShift } from "@/lib/hms/cashier/shifts";
 import { CASHIER_METHODS, CASHIER_METHOD_LABEL, type CashierMethod, type CashierSettings } from "@/lib/hms/cashier/settings";
 import type { CashierAuth } from "@/lib/hms/cashier/auth";
 import { formatPricingAmount } from "@/lib/hms/room-pricing";
+import { linkPaymentConfirmation, loadPaymentConfirmationRules } from "@/lib/hms/payment-confirmation";
+import { modeFor } from "@/lib/hms/payment-confirmation-shared";
 
 /*
  * Settling a bill: one or more payment legs (cash, card machine, bank transfer) against one folio. Each leg is
  * recorded through the shared postFolioPayment (the same function the front desk uses), stamped with the
  * cashier and the open shift, and given a receipt. Cash is entered as the amount handed over; the part the bill
  * doesn't need is change, recorded on the receipt, so the drawer count stays right.
+ *
+ * Accounting confirmation (CP-12): a leg the hotel wants confirmed at the guest bill goes to accounting as
+ * "confirm later". The cashier is not held at the till: the money is already counted into their cash-up, which is
+ * what accounting reconciles it against (CP-13).
  */
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -114,6 +120,7 @@ export async function settleFolio(
     if (!t.ok) return { ok: false, status: 400, error: t.error };
   }
 
+  const confirmRules = await loadPaymentConfirmationRules(auth.service, auth.tenant.id);
   const receipts: ReceiptRow[] = [];
   let duplicate = false;
   let changeGiven = 0;
@@ -139,6 +146,19 @@ export async function settleFolio(
       return { ok: false, status: done.status, code: done.code, error: receipts.length ? `${done.error} The earlier payment${receipts.length > 1 ? "s were" : " was"} recorded (${receipts.map((r) => r.receiptNo).join(", ")}).` : done.error, partial: receipts };
     }
     if (done.duplicate) duplicate = true;
+    else if (confirmRules.ready && modeFor(confirmRules, leg.method, "guest_bill") !== "none") {
+      await linkPaymentConfirmation(auth.service, {
+        tenantId: auth.tenant.id,
+        userId: auth.user.id,
+        link: { mode: "later", rowId: null, offline: false },
+        source: "folio_payment",
+        sourceId: done.line.id,
+        method: leg.method,
+        amount: leg.applied,
+        reference: leg.reference,
+        ctx: { place: "guest_bill", reservationId: input.reservationId, guestName: folio.guestName, roomCode: folio.room, confirmationCode: null },
+      });
+    }
     const issued = await issueReceipt(auth, {
       reservationId: input.reservationId,
       folioTransactionId: done.line.id,

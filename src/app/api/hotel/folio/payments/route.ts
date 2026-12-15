@@ -9,13 +9,18 @@ import { issueReceipt, type ReceiptRow } from "@/lib/hms/cashier/receipts";
 import { loadCashierSettings } from "@/lib/hms/cashier/settings";
 import { loadCashierFolio } from "@/lib/hms/cashier/folios";
 import { normalizePricingSetup } from "@/lib/hms/room-pricing";
+import { gatePayment, linkPaymentConfirmation, stayContext } from "@/lib/hms/payment-confirmation";
+import { paymentConfirmationFields } from "@/lib/hms/payment-confirmation-shared";
 import { loadFolioPayload, loadReservation } from "../_lib";
 
 const BodySchema = offlineMetaSchema.extend({
   slug: z.string().min(1),
   reservationId: z.string().uuid(),
   amount: z.coerce.number().positive(),
-  method: z.enum(["cash", "pos", "direct_bill"]),
+  method: z.enum(["cash", "pos", "transfer", "direct_bill"]),
+  /** Where the desk took it, for the hotel's confirmation rules (CP-12). The checkout dialog sends "checkout". */
+  place: z.enum(["guest_bill", "checkout"]).default("guest_bill"),
+  ...paymentConfirmationFields,
   /** Which card machine took a Card machine (POS) payment. */
   posTerminalId: z.string().uuid().nullish(),
   reference: z.string().max(120).optional(),
@@ -29,6 +34,11 @@ const BodySchema = offlineMetaSchema.extend({
  * offline (offline plan OF-6) keeps the receipt number the device printed, counts in the shift that was open
  * when it was taken, and is flagged when it looks like the same payment taken twice, or when its shift was
  * closed before it synced (a late sale).
+ *
+ * Accounting confirmation (CP-12): the hotel's rule for this method at the guest bill (or checkout) applies.
+ * "Before continuing" refuses with code awaiting_confirmation and the confirmation's status until accounting
+ * confirms or the fallback is used; the screen sends the payment again with paymentConfirmationId. Taken offline,
+ * it is recorded and goes to accounting as gone-ahead-unconfirmed.
  */
 export async function POST(req: Request) {
   try {
@@ -52,6 +62,29 @@ export async function POST(req: Request) {
         // Taken offline: it belongs to the shift that was open then, even if that shift is closed now.
         const shift = ctx.tookOffline ? await shiftAt(auth.service, auth.tenant.id, auth.user.id, takenAt) : null;
 
+        // Accounting confirmation, last before anything is saved.
+        const confirmCtx = {
+          ...(await stayContext(auth.service, auth.tenant.id, body.reservationId)),
+          place: body.place,
+          paymentConfirmationId: body.paymentConfirmationId,
+          confirmationFallback: body.confirmationFallback,
+          fallbackPin: body.fallbackPin,
+        };
+        const gate = await gatePayment(auth.service, {
+          tenantId: auth.tenant.id,
+          userId: auth.user.id,
+          signedInRole: auth.role,
+          method: body.method,
+          amount: body.amount,
+          reference: body.reference?.trim() || null,
+          // Sent from the device's queue (offline, or a send that timed out): nobody is watching a wait
+          // panel any more, so it goes ahead and reaches accounting as "went ahead unconfirmed".
+          tookOffline: ctx.tookOffline || ctx.offlineAt !== null,
+          ctx: confirmCtx,
+          source: "folio_payment",
+        });
+        if (!gate.ok) return { refused: gate.error, code: "awaiting_confirmation", status: gate.status, extra: { confirmation: gate.confirmation } };
+
         const result = await postFolioPayment(
           auth,
           {
@@ -74,6 +107,19 @@ export async function POST(req: Request) {
         if (!result.ok) return { refused: result.error, code: result.code, status: result.status };
         if (result.duplicate) return { duplicate: true, result: { line: result.line } };
         cashFloatAutoOpened = result.cashFloatAutoOpened;
+        if (gate.link) {
+          await linkPaymentConfirmation(auth.service, {
+            tenantId: auth.tenant.id,
+            userId: auth.user.id,
+            link: gate.link,
+            source: "folio_payment",
+            sourceId: result.line.id,
+            method: body.method,
+            amount: body.amount,
+            reference: body.reference?.trim() || null,
+            ctx: confirmCtx,
+          });
+        }
 
         const flags: string[] = [];
 

@@ -56,6 +56,7 @@ export type HmsSectionKey =
   | "accounts-ar-aging"
   | "accounts-night-audit"
   | "accounts-confirmations"
+  | "accounts-reconciliation"
   | "accounts-periods"
   | "accounts-department-pnl"
   | "accounts-exports"
@@ -215,6 +216,7 @@ const ADMIN_SECTIONS: HmsSectionKey[] = [
   "accounts-ar-aging",
   "accounts-night-audit",
   "accounts-confirmations",
+  "accounts-reconciliation",
   "accounts-periods",
   "accounts-fixed-assets",
   "accounts-budgets",
@@ -493,6 +495,7 @@ export const DEPARTMENT_ROLE_SCOPES: Record<string, DepartmentScopeDefinition> =
       { key: "accounts-ar-aging", icon: "clipboardCheck", label: "AR aging", path: `/hms/${slug}/accounts/ar-aging` },
       { key: "accounts-night-audit", icon: "clipboardCheck", label: "Night audit", path: `/hms/${slug}/accounts/night-audit` },
       { key: "accounts-confirmations", icon: "clipboardCheck", label: "Awaiting confirmation", path: `/hms/${slug}/accounts/confirmations` },
+      { key: "accounts-reconciliation", icon: "clipboardCheck", label: "Payment reconciliation", path: `/hms/${slug}/accounts/reconciliation` },
       { key: "accounts-periods", icon: "clipboardCheck", label: "Period close", path: `/hms/${slug}/accounts/periods` },
       { key: "accounts-fixed-assets", icon: "clipboardCheck", label: "Fixed assets", path: `/hms/${slug}/accounts/fixed-assets` },
       { key: "accounts-budgets", icon: "clipboardCheck", label: "Budgets", path: `/hms/${slug}/accounts/budgets` },
@@ -520,6 +523,7 @@ export const DEPARTMENT_ROLE_SCOPES: Record<string, DepartmentScopeDefinition> =
       "accounts-ar-aging",
       "accounts-night-audit",
       "accounts-confirmations",
+      "accounts-reconciliation",
       "accounts-periods",
       "accounts-fixed-assets",
       "accounts-budgets",

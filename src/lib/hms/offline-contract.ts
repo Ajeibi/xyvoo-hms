@@ -87,8 +87,17 @@ export type OfflineOutcome =
    * Not saved, with a plain reason. 422 unless given; 409 for "someone changed it first".
    * `current`: the record as it is now, shown next to the offline change in Needs attention (OF-9).
    * `pick`: the department's head may choose the offline change over the current one there.
+   * `extra`: more for the screen, sent with the refusal (a payment waiting for accounting sends its status).
    */
-  | { refused: string; code?: string; status?: number; current?: Record<string, unknown>; pick?: boolean; record?: { type?: string | null; ref?: string | null } };
+  | {
+      refused: string;
+      code?: string;
+      status?: number;
+      current?: Record<string, unknown>;
+      pick?: boolean;
+      record?: { type?: string | null; ref?: string | null };
+      extra?: Record<string, unknown>;
+    };
 
 export type OfflineResponse = { status: number; body: Record<string, unknown> };
 
@@ -257,9 +266,9 @@ export async function runOfflineAction(args: {
     if (clientRef && tableReady) await finish(args.service, args.tenantId, clientRef, outcome, status, body);
     return { status, body };
   };
-  const refuse = async (message: string, code: string | undefined, status: number): Promise<OfflineResponse> => {
+  const refuse = async (message: string, code: string | undefined, status: number, extra?: Record<string, unknown>): Promise<OfflineResponse> => {
     if (clientRef && tableReady) await release(args.service, args.tenantId, clientRef);
-    return { status, body: { ok: false, outcome: "refused", error: message, ...(code ? { code } : {}) } };
+    return { status, body: { ...extra, ok: false, outcome: "refused", error: message, ...(code ? { code } : {}) } };
   };
 
   // "Needs attention" (plan section 7): who made it, and a way to file what the server flagged or refused.
@@ -367,7 +376,7 @@ export async function runOfflineAction(args: {
     if (clientRef && ctx.tookOffline && !approval && (outcome.status === 409 || outcome.code === "conflict")) {
       await fileAttention("conflict", outcome.refused, outcome.record, outcome.status ?? 409, { current: outcome.current, pick: outcome.pick });
     }
-    return refuse(outcome.refused, outcome.code, outcome.status ?? 422);
+    return refuse(outcome.refused, outcome.code, outcome.status ?? 422, outcome.extra);
   }
   if ("duplicate" in outcome) {
     if (approval && actor) {

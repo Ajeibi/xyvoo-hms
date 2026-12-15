@@ -254,7 +254,7 @@ export async function recordCheckInPayment(
         tenantId,
         userId,
         link: d.confirmLink,
-        depositId,
+        sourceId: depositId,
         method: d.payment.method,
         amount: d.offered,
         reference: ref || null,

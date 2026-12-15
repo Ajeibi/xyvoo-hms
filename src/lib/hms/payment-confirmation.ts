@@ -98,10 +98,12 @@ const round = (n: number) => Math.round(n * 100) / 100;
 const ROW_COLUMNS =
   "id,tenant_id,source,source_id,reservation_id,place,method,amount,reference,mode,state,guest_name,room_code,confirmation_code,asked_by,asked_at,decided_by,decided_at,reason,fallback_used,fallback_by,fallback_at,used_at,settled_at,settled_by,reversal_line_id";
 
+export type ConfirmSource = "deposit" | "folio_payment" | "outlet_sale";
+
 export type ConfirmationRow = {
   id: string;
   tenant_id: string;
-  source: "deposit" | "folio_payment" | "outlet_sale";
+  source: ConfirmSource;
   source_id: string | null;
   reservation_id: string | null;
   place: string;
@@ -218,7 +220,10 @@ async function alertDecided(row: ConfirmationRow, state: "confirmed" | "rejected
     tenantId: row.tenant_id,
     type: "payment_rejected",
     title: `${naira(row.amount)} ${CONFIRM_METHOD_LABEL[row.method].toLowerCase()} rejected`,
-    body: `Accounting rejected the payment for ${guestWords(row)}${reason ? `: ${reason}` : ""}.${reversed ? " It was taken off the bill, so the guest owes it again." : ""}`,
+    body:
+      row.source === "outlet_sale"
+        ? `Accounting rejected a sale payment at an outlet${reason ? `: ${reason}` : ""}. The sale stays on record; collect the money again or void the sale.`
+        : `Accounting rejected the payment for ${guestWords(row)}${reason ? `: ${reason}` : ""}.${reversed ? " It was taken off the bill, so the guest owes it again." : ""}`,
     severity: "critical",
     entityType: row.reservation_id ? "reservation" : "payment_confirmation",
     entityId: row.reservation_id ?? row.id,
@@ -238,6 +243,37 @@ export type ConfirmContext = {
   confirmationFallback?: FallbackMode;
   fallbackPin?: string;
 };
+
+/** Who the payment is for, so accounting sees a name and a room (CP-12: guest bill and checkout payments). */
+export async function stayContext(
+  db: SupabaseClient,
+  tenantId: string,
+  reservationId: string,
+): Promise<Pick<ConfirmContext, "reservationId" | "guestName" | "roomCode" | "confirmationCode">> {
+  const { data } = await db
+    .schema("hotel")
+    .from("reservations")
+    .select("id,confirmation_code,room_unit_id,reservation_guests(is_primary,guests(first_name,last_name))")
+    .eq("tenant_id", tenantId)
+    .eq("id", reservationId)
+    .maybeSingle();
+  if (!data) return { reservationId };
+  type G = { first_name?: string | null; last_name?: string | null };
+  const guests = (data.reservation_guests ?? []) as unknown as { is_primary: boolean; guests: G | G[] | null }[];
+  const primary = guests.find((g) => g.is_primary) ?? guests[0];
+  const g = Array.isArray(primary?.guests) ? primary?.guests[0] : primary?.guests;
+  let roomCode: string | null = null;
+  if (data.room_unit_id) {
+    const { data: unit } = await db.schema("hotel").from("room_units").select("room_code").eq("tenant_id", tenantId).eq("id", data.room_unit_id as string).maybeSingle();
+    roomCode = (unit?.room_code as string | null) ?? null;
+  }
+  return {
+    reservationId,
+    guestName: g ? `${g.first_name ?? ""} ${g.last_name ?? ""}`.trim() || null : null,
+    roomCode,
+    confirmationCode: (data.confirmation_code as string | null) ?? null,
+  };
+}
 
 /** What gatePayment hands to linkPaymentConfirmation once the money is recorded. */
 export type ConfirmLink = { mode: "before" | "later"; rowId: string | null; offline: boolean };
@@ -261,6 +297,8 @@ export async function gatePayment(
     tookOffline: boolean;
     ctx: ConfirmContext;
     rules?: StoredConfirmationRules;
+    /** What the money becomes once recorded. Check-in deposits by default. */
+    source?: ConfirmSource;
   },
 ): Promise<GateResult> {
   const rules = args.rules ?? (await loadPaymentConfirmationRules(service, args.tenantId));
@@ -269,13 +307,45 @@ export async function gatePayment(
   const mode = modeFor(rules, method, args.ctx.place);
   if (mode === "none") return { ok: true, link: null };
   if (mode === "later") return { ok: true, link: { mode: "later", rowId: null, offline: false } };
-  // Offline: the guest is already in. It comes through as gone-ahead-unconfirmed for accounting.
-  if (args.tookOffline) return { ok: true, link: { mode: "before", rowId: null, offline: true } };
-
   const amount = round(args.amount);
+  // This desk's undecided, unused requests for the same stay, place, method and amount: a send that timed
+  // out and came again. They hold no money.
+  const openAsks = () =>
+    service
+      .schema("hotel")
+      .from("payment_confirmations")
+      .select(ROW_COLUMNS)
+      .eq("tenant_id", args.tenantId)
+      .eq("reservation_id", args.ctx.reservationId as string)
+      .eq("place", args.ctx.place)
+      .eq("method", method)
+      .eq("amount", amount)
+      .eq("asked_by", args.userId)
+      .eq("mode", "before")
+      .eq("state", "awaiting")
+      .is("used_at", null)
+      .order("asked_at", { ascending: false });
+
+  // Offline: the guest is already in. It comes through as gone-ahead-unconfirmed for accounting, and any
+  // request the desk left waiting for the same payment is dropped so accounting doesn't see it twice.
+  if (args.tookOffline) {
+    if (args.ctx.reservationId) {
+      const { data: stale } = await openAsks();
+      const ids = ((stale ?? []) as ConfirmationRow[]).map((r) => r.id);
+      if (ids.length) await service.schema("hotel").from("payment_confirmations").delete().in("id", ids).eq("state", "awaiting").is("used_at", null);
+    }
+    return { ok: true, link: { mode: "before", rowId: null, offline: true } };
+  }
+
   const refuse = (row: ConfirmationRow, error: string, status = 409): GateRefusal => ({ ok: false, status, error, confirmation: statusOf(row, rules) });
 
   let row = args.ctx.paymentConfirmationId ? await loadRow(service, args.tenantId, args.ctx.paymentConfirmationId) : null;
+  if (!row && !args.ctx.paymentConfirmationId && args.ctx.reservationId) {
+    // Sent again without the id (the first answer never reached the desk): keep the one request.
+    const { data: open } = await openAsks().limit(1);
+    const again = ((open ?? []) as ConfirmationRow[])[0];
+    if (again) return refuse(again, `${naira(amount)} by ${CONFIRM_METHOD_LABEL[method].toLowerCase()} needs accounting to confirm it first. Waiting for accounting…`);
+  }
   if (row && (row.used_at || row.mode !== "before" || row.method !== method || Math.abs(Number(row.amount) - amount) > 0.009)) {
     // The desk changed the amount or method, or this one was used already: ask again. A request nobody decided
     // holds no money, so it is dropped rather than left in accounting's list.
@@ -289,7 +359,7 @@ export async function gatePayment(
       .from("payment_confirmations")
       .insert({
         tenant_id: args.tenantId,
-        source: "deposit",
+        source: args.source ?? "deposit",
         reservation_id: args.ctx.reservationId ?? null,
         place: args.ctx.place,
         method,
@@ -381,14 +451,20 @@ export async function gatePayment(
   return { ok: true, link: { mode: "before", rowId: row.id, offline: false } };
 }
 
-/** Once the money is recorded: ties the confirmation to the deposit, or opens one for a "later" or offline payment. */
+/**
+ * Once the money is recorded: ties the confirmation to what the money became (a check-in deposit, a payment line
+ * on the guest bill, an outlet sale), or opens one for a "later" or offline payment.
+ */
 export async function linkPaymentConfirmation(
   service: SupabaseClient,
   args: {
     tenantId: string;
     userId: string;
     link: ConfirmLink;
-    depositId: string | null;
+    /** Check-in deposits by default. */
+    source?: ConfirmSource;
+    /** The deposit, folio line or outlet sale the money became. */
+    sourceId: string | null;
     method: string;
     amount: number;
     reference: string | null;
@@ -402,8 +478,8 @@ export async function linkPaymentConfirmation(
       .schema("hotel")
       .from("payment_confirmations")
       .update({
-        source: "deposit",
-        source_id: args.depositId,
+        source: args.source ?? "deposit",
+        source_id: args.sourceId,
         reservation_id: args.ctx.reservationId ?? null,
         guest_name: args.ctx.guestName ?? null,
         room_code: args.ctx.roomCode ?? null,
@@ -422,8 +498,8 @@ export async function linkPaymentConfirmation(
     .from("payment_confirmations")
     .insert({
       tenant_id: args.tenantId,
-      source: "deposit",
-      source_id: args.depositId,
+      source: args.source ?? "deposit",
+      source_id: args.sourceId,
       reservation_id: args.ctx.reservationId ?? null,
       place: args.ctx.place,
       method: args.method,
@@ -497,36 +573,46 @@ export async function decidePaymentConfirmation(
 }
 
 /**
- * A rejected deposit that is already on the guest's bill gets a reversing line: a "refund" of the same money by
- * the same method, so the bill owes it again and the night audit nets the takings back out. Returns whether a
- * line was added.
+ * A rejected payment that is already on the guest's bill gets a reversing line: a "refund" of the same money by
+ * the same method, so the bill owes it again and the night audit nets the takings back out. Check-in deposits
+ * reverse the line they were applied as; guest bill and checkout payments reverse their own line. Outlet sales
+ * paid in cash, POS or transfer have no bill, so there is nothing to reverse: the alert tells the outlet.
+ * Returns whether a line was added.
  */
 async function reverseOnBill(service: SupabaseClient, row: ConfirmationRow, userId: string, reason: string | null): Promise<boolean> {
-  if (row.source !== "deposit" || !row.source_id || row.reversal_line_id) return false;
-  const { data: dep } = await service
-    .schema("hotel")
-    .from("reservation_deposits")
-    .select("id,reservation_id,amount,method,status,applied_folio_line_id")
-    .eq("tenant_id", row.tenant_id)
-    .eq("id", row.source_id)
-    .maybeSingle();
-  if (!dep?.applied_folio_line_id) return false;
+  if (!row.source_id || row.reversal_line_id || row.source === "outlet_sale") return false;
+  let lineId: string | null = null;
+  let depositId: string | null = null;
+  if (row.source === "deposit") {
+    const { data: dep } = await service
+      .schema("hotel")
+      .from("reservation_deposits")
+      .select("id,applied_folio_line_id")
+      .eq("tenant_id", row.tenant_id)
+      .eq("id", row.source_id)
+      .maybeSingle();
+    lineId = (dep?.applied_folio_line_id as string | null) ?? null;
+    depositId = (dep?.id as string | null) ?? null;
+  } else {
+    lineId = row.source_id;
+  }
+  if (!lineId) return false;
   const { data: applied } = await service
     .schema("hotel")
     .from("folio_transactions")
-    .select("id,currency_code,voided_at")
+    .select("id,reservation_id,amount,method,currency_code,voided_at")
     .eq("tenant_id", row.tenant_id)
-    .eq("id", dep.applied_folio_line_id as string)
+    .eq("id", lineId)
     .maybeSingle();
   if (!applied || applied.voided_at) return false;
-  const method = dep.method === "card" ? "pos" : String(dep.method);
-  const amount = round(Math.abs(Number(dep.amount)));
+  const method = applied.method === "card" ? "pos" : String(applied.method ?? row.method);
+  const amount = round(Math.abs(Number(applied.amount)));
   const { data: line, error } = await service
     .schema("hotel")
     .from("folio_transactions")
     .insert({
       tenant_id: row.tenant_id,
-      reservation_id: dep.reservation_id,
+      reservation_id: applied.reservation_id,
       kind: "refund",
       amount,
       method,
@@ -537,7 +623,7 @@ async function reverseOnBill(service: SupabaseClient, row: ConfirmationRow, user
       reference: `confirmation:${row.id}`,
       split_leg: "guest",
       currency_code: (applied.currency_code as string | null) ?? "NGN",
-      metadata: { paymentConfirmationId: row.id, depositId: dep.id, reverses: applied.id, rejected: true },
+      metadata: { paymentConfirmationId: row.id, ...(depositId ? { depositId } : {}), reverses: applied.id, rejected: true },
     })
     .select("id")
     .single();

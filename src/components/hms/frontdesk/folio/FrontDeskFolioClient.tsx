@@ -8,6 +8,8 @@ import type { FolioLineRow } from "@/lib/hms/folio";
 import { formatPricingAmount } from "@/lib/hms/room-pricing";
 import { PosTerminalSelect } from "@/components/hms/frontdesk/PosTerminalSelect";
 import { PaymentConfirmationBanner } from "@/components/hms/frontdesk/PaymentConfirmationBanner";
+import { PaymentConfirmationWait } from "@/components/hms/frontdesk/PaymentConfirmationWait";
+import type { ConfirmationStatus, FallbackMode } from "@/lib/hms/payment-confirmation-shared";
 import { PAYMENT_STATUS_LABEL } from "@/components/hms/frontdesk/board/payment-styles";
 import { ArrowLeft, Banknote, Building2, Coins, Percent, Plus, Receipt, Search, Wallet } from "lucide-react";
 import {
@@ -115,6 +117,10 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
 
   const [query, setQuery] = useState("");
   const [payMethod, setPayMethod] = useState("cash");
+  // CP-12: a payment the hotel wants accounting to confirm before it goes on the bill. The form stays filled in
+  // underneath, so "back" returns to it.
+  const [payWait, setPayWait] = useState<{ status: ConfirmationStatus; spec: MutateSpec; done: string; form: HTMLFormElement; error: string | null } | null>(null);
+  const [payWaitBusy, setPayWaitBusy] = useState(false);
   const [payTerminal, setPayTerminal] = useState("");
   const [fxMethod, setFxMethod] = useState("cash");
   const [fxTerminal, setFxTerminal] = useState("");
@@ -238,6 +244,13 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
 
   const runMoney = async (form: HTMLFormElement, spec: MutateSpec, done: string, failTitle: string): Promise<MutateResult | null> => {
     const r = await mutate(spec);
+    const confirmation = r.kind === "refused" ? (r.data as { confirmation?: ConfirmationStatus } | undefined)?.confirmation : undefined;
+    if (r.kind === "refused" && r.code === "awaiting_confirmation" && confirmation) {
+      const resent = Boolean(spec.payload.paymentConfirmationId);
+      setPayWait({ status: confirmation, spec, done, form, error: resent && !/waiting for accounting/i.test(r.message ?? "") ? r.message || null : null });
+      return null;
+    }
+    if (spec.endpoint === "/api/hotel/folio/payments") setPayWait(null);
     const d = describeMutate(r, done);
     if (!d.ok) {
       toastError(failTitle, d.error);
@@ -336,11 +349,12 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
         kind: FOLIO_PAYMENT_KIND,
         recordKey: folioRecordKey(reservationId),
         maxAgeHours: FOLIO_MONEY_MAX_AGE_HOURS,
-        label: `Payment ${amount.toFixed(2)} (${method === "pos" ? "card machine" : method === "cash" ? "cash" : "direct bill"}), booking ${payload?.reservation.confirmationCode ?? ""}${deviceReceiptNo ? `, receipt ${deviceReceiptNo}` : ""}`,
+        label: `Payment ${amount.toFixed(2)} (${method === "pos" ? "card machine" : method === "cash" ? "cash" : method === "transfer" ? "bank transfer" : "direct bill"}), booking ${payload?.reservation.confirmationCode ?? ""}${deviceReceiptNo ? `, receipt ${deviceReceiptNo}` : ""}`,
         payload: {
           reservationId,
           amount,
           method,
+          place: "guest_bill",
           posTerminalId: method === "pos" ? fd.get("posTerminalId") || null : null,
           reference: reference || undefined,
           splitLeg: fd.get("splitLeg") || undefined,
@@ -354,6 +368,16 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
       printOfflineReceipt(stayInfo(), currency, { receiptNo: deviceReceiptNo, amount, method, reference, at: new Date().toISOString() });
     } else if (r?.kind === "queued" && !online) {
       toastInfo("No receipt number on this device", "Print a receipt from the cashier screen once the payment has synced.");
+    }
+  };
+
+  const resendWaitingPayment = async (fields: { paymentConfirmationId: string; confirmationFallback?: FallbackMode; fallbackPin?: string }) => {
+    if (!payWait) return;
+    setPayWaitBusy(true);
+    try {
+      await runMoney(payWait.form, { ...payWait.spec, payload: { ...payWait.spec.payload, ...fields } }, payWait.done, "Could not post payment");
+    } finally {
+      setPayWaitBusy(false);
     }
   };
 
@@ -807,7 +831,18 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
                           : "No connection, and this device has no receipt numbers saved. The payment is kept and synced later; print the receipt once it has synced."
                     }
                   >
-                    <form onSubmit={postPayment} className="space-y-4">
+                    {payWait ? (
+                      <PaymentConfirmationWait
+                        slug={slug}
+                        place="guest_bill"
+                        initial={payWait.status}
+                        busy={payWaitBusy}
+                        serverError={payWait.error}
+                        onGoAhead={(fields) => void resendWaitingPayment(fields)}
+                        onBack={() => setPayWait(null)}
+                      />
+                    ) : null}
+                    <form onSubmit={postPayment} className="space-y-4" hidden={Boolean(payWait)}>
                       <F id="payment-amount" label={`Amount (${currency})`}>
                         <input id="payment-amount" name="amount" type="number" step="0.01" min="0.01" required className={hmsInput} />
                       </F>
@@ -815,6 +850,7 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
                         <select id="payment-method" name="method" required className={hmsInput} value={payMethod} onChange={(e) => setPayMethod(e.target.value)}>
                           <option value="cash">Cash</option>
                           <option value="pos">Card machine (POS)</option>
+                          <option value="transfer">Bank transfer</option>
                           <option value="direct_bill">Direct bill</option>
                         </select>
                       </F>

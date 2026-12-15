@@ -19,6 +19,20 @@ import {
   type TillProduct,
 } from "@/lib/hms/outlet-till-rules";
 import { basketMinutes, formatMinutes } from "@/lib/hms/outlet-service-rules";
+import { PaymentConfirmationWait } from "@/components/hms/frontdesk/PaymentConfirmationWait";
+import type { ConfirmationStatus, FallbackMode } from "@/lib/hms/payment-confirmation-shared";
+
+type ConfirmFields = { paymentConfirmationId: string; confirmationFallback?: FallbackMode; fallbackPin?: string };
+/** A refusal from the till, with what the server sent along (a payment waiting for accounting sends its status). */
+class TillError extends Error {
+  constructor(
+    message: string,
+    readonly code: string | undefined,
+    readonly confirmation: ConfirmationStatus | undefined,
+  ) {
+    super(message);
+  }
+}
 
 type CartLine = { productId: string; qty: number };
 type PayRow = { key: number; method: PaymentMethod; amount: string; tendered: string; guest: GuestHit | null };
@@ -71,6 +85,8 @@ export function OutletTillClient({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [voiding, setVoiding] = useState<{ saleId: string; reason: string } | null>(null);
+  // CP-12: a payment the hotel wants accounting to confirm before the sale is completed.
+  const [waiting, setWaiting] = useState<{ status: ConfirmationStatus; error: string | null } | null>(null);
   const scanRef = useRef<HTMLInputElement>(null);
 
   const byId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
@@ -98,7 +114,7 @@ export function OutletTillClient({
   const call = async (body: Record<string, unknown>) => {
     const res = await fetch(api, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slug, ...body }) });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || "Something went wrong.");
+    if (!res.ok) throw new TillError(data.error || "Something went wrong.", data.code, data.confirmation);
     return data;
   };
 
@@ -138,6 +154,7 @@ export function OutletTillClient({
 
   const startPaying = () => {
     setError("");
+    setWaiting(null);
     setRows([{ key: Date.now(), method: "cash", amount: String(totals.total), tendered: "", guest: null }]);
     setPaying(true);
   };
@@ -152,7 +169,7 @@ export function OutletTillClient({
     })),
   );
 
-  const complete = async () => {
+  const complete = async (confirm?: ConfirmFields) => {
     if (!shift) return;
     if (!payState.ok) return setError(payState.error);
     setBusy(true);
@@ -160,6 +177,7 @@ export function OutletTillClient({
     try {
       const data = (await call({
         action: "sale",
+        ...(confirm ?? {}),
         shiftId: shift.id,
         lines: lines.map((l) => ({ productId: l.productId, qty: l.qty })),
         discount: totals.discount,
@@ -171,6 +189,7 @@ export function OutletTillClient({
           reservationId: r.guest?.reservationId ?? null,
         })),
       })) as { sale: Sale; change: number };
+      setWaiting(null);
       setDone({ sale: data.sale, change: data.change });
       // On a phone the result sits below the products: bring it into view so the change due is seen.
       requestAnimationFrame(() => document.getElementById("till-sale")?.scrollIntoView({ behavior: "smooth", block: "start" }));
@@ -180,7 +199,12 @@ export function OutletTillClient({
       setPaying(false);
       void refresh();
     } catch (err) {
-      setError((err as Error).message);
+      if (err instanceof TillError && err.code === "awaiting_confirmation" && err.confirmation) {
+        setWaiting({ status: err.confirmation, error: confirm && !/waiting for accounting/i.test(err.message) ? err.message : null });
+      } else {
+        setWaiting(null);
+        setError((err as Error).message);
+      }
     } finally {
       setBusy(false);
     }
@@ -414,9 +438,22 @@ export function OutletTillClient({
                   />
                 )}
                 {error ? <HmsAlert message={error} /> : null}
-                {paying ? (
+                {paying && waiting ? (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-3">
+                    <PaymentConfirmationWait
+                      slug={slug}
+                      place="outlet"
+                      initial={waiting.status}
+                      busy={busy}
+                      serverError={waiting.error}
+                      onGoAhead={(fields) => void complete(fields)}
+                      onBack={() => setWaiting(null)}
+                    />
+                  </div>
+                ) : null}
+                {paying && !waiting ? (
                   <div className="flex gap-2">
-                    <button type="button" className={`${hmsButton.primary} flex-1`} disabled={busy || !payState.ok} onClick={complete}>
+                    <button type="button" className={`${hmsButton.primary} flex-1`} disabled={busy || !payState.ok} onClick={() => void complete()}>
                       {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null} Complete sale
                     </button>
                     <button type="button" className={hmsButton.secondary} onClick={() => setPaying(false)}>
