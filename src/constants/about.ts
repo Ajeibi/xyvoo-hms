@@ -39,6 +39,11 @@ export const ABOUT_WHO_POINTS: AboutBeliefPoint[] = [
       "Sign up and your property or store is live before an onboarding call would even have been booked elsewhere. Free for 14 days, no card required.",
   },
   {
+    title: "Cloud-based, not boxed software",
+    description:
+      "Nothing to install, no server in the back office, no version to outgrow. XYVOO runs online and updates itself, so every business is always on the latest version, reachable from any device.",
+  },
+  {
     title: "Built to keep working",
     description:
       "Front desk and housekeeping keep running through a Wi-Fi drop and sync the moment you're back online.",

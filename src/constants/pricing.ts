@@ -148,6 +148,13 @@ export const HMS_CYCLES: HomeHmsCycle[] = [
   },
 ];
 
+/** Shown under the HMS price: why XYVOO is a subscription, not a one-off purchase. */
+export const HMS_CLOUD_NOTE = {
+  title: "Cloud software, not a one-off install",
+  body:
+    "There's no disc to install, no server in the back office and no version to outgrow. Your subscription covers secure hosting, backups, every update and new feature, and real support, so the system you pay for keeps getting better instead of going out of date.",
+} as const;
+
 export const HMS_FEATURES = [
   "Front Desk & Check-in / Check-out",
   "Reservation Management",

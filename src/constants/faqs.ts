@@ -365,6 +365,13 @@ export const XYVOO_FAQS: XyvooFaq[] = [
   },
   {
     category: "Pricing & Billing",
+    question: "Can I buy XYVOO once, like older hotel software?",
+    keywords: ["one time", "one-time license", "lifetime", "buy once", "perpetual", "outright", "own the software", "cd", "disc", "install", "cloud", "on-premise", "local server", "license"],
+    answer:
+      "XYVOO isn't installed from a disc or tied to one office computer. It's cloud software: it runs securely online, so your team can use it from the front desk, the restaurant, the store or a phone, and it keeps working through short internet drops. Older software was bought once, then slowly fell behind, with upgrades, repairs and support charged on top. Your XYVOO subscription includes all of that: hosting, backups, security, every update and new feature, and support. Instead of ageing, your system keeps improving.",
+  },
+  {
+    category: "Pricing & Billing",
     question: "Is there a free trial?",
     keywords: ["free trial", "trial", "try before paying", "no credit card", "14 days", "test", "demo", "try xyvoo"],
     answer:

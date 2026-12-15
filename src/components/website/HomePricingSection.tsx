@@ -3,11 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { AnimatePresence, motion, useInView } from "framer-motion";
-import { ArrowRight, Check, CheckCircle2, X, Zap } from "lucide-react";
+import { ArrowRight, Check, CheckCircle2, Cloud, X, Zap } from "lucide-react";
 import { SectionEyebrow } from "@/components/website/SectionEyebrow";
 import { DarkSplitHero } from "@/components/website/DarkSplitHero";
 import { Button } from "@/components/ui/button";
-import { HMS_CYCLES, HMS_FEATURES, STOREFRONT_FEATURE_COMPARISON_ROWS, STOREFRONT_PLANS } from "@/constants/pricing";
+import { HMS_CLOUD_NOTE, HMS_CYCLES, HMS_FEATURES, STOREFRONT_FEATURE_COMPARISON_ROWS, STOREFRONT_PLANS } from "@/constants/pricing";
 import type { HomePricingTab } from "@/types";
 
 /** Same static grid backdrop used on /solution/hms, /support and the business-type pages' hero. */
@@ -437,6 +437,25 @@ export function HomePricingSection({
                     </motion.div>
                   ))}
                 </div>
+              </div>
+            </motion.div>
+
+            <motion.div
+              className="mb-8 flex items-start gap-4 rounded-2xl border border-slate-200 bg-white p-6 sm:p-7"
+              initial={{ opacity: 0, y: 24 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: false, margin: "-80px" }}
+              transition={{ duration: 0.6, ease: "easeOut" }}
+            >
+              <span
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl"
+                style={{ background: "rgb(var(--xyvoo-navy-rgb) / 0.06)", color: "var(--xyvoo-blue)" }}
+              >
+                <Cloud className="h-5 w-5" />
+              </span>
+              <div className="min-w-0">
+                <p className="mb-1 text-base font-bold text-xyvoo-navy">{HMS_CLOUD_NOTE.title}</p>
+                <p className="text-sm leading-relaxed text-slate-600">{HMS_CLOUD_NOTE.body}</p>
               </div>
             </motion.div>
 
