@@ -49,8 +49,16 @@ export function FrontDeskRoomsSummaryCards({
   onFilter: (status: string) => void;
 }) {
   return (
-    <section aria-label="Rooms at a glance" className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-9">
-      {CARDS.map((c) => {
+    /*
+     * Two rows on wide screens: 4 cards then 5, on a 20-column track so each row fills
+     * the width (span 5 x 4, span 4 x 5). 3 x 3 on mid-size screens, 2 a row on phones
+     * with the last card full width.
+     */
+    <section
+      aria-label="Rooms at a glance"
+      className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-[repeat(20,minmax(0,1fr))]"
+    >
+      {CARDS.map((c, i) => {
         const isActive = Boolean(c.filter) && activeFilter === c.filter;
         const Icon = c.icon;
         const body = (
@@ -65,7 +73,12 @@ export function FrontDeskRoomsSummaryCards({
             <p className="mt-0.5 text-xs text-slate-600">{isActive ? "Showing only these" : c.detail}</p>
           </>
         );
-        const className = cn("rounded-2xl p-4 text-left", c.tint);
+        const className = cn(
+          "rounded-2xl p-4 text-left",
+          i < 4 ? "xl:col-span-5" : "xl:col-span-4",
+          i === CARDS.length - 1 && "col-span-2 sm:col-span-1",
+          c.tint,
+        );
         return c.filter ? (
           <button
             key={c.key}
