@@ -32,7 +32,7 @@ export default async function OutletsPage({ params }: { params: Promise<{ slug: 
 
   return (
     <HMSLayout slug={slug} requiredSection="outlets">
-      <HmsPage>
+      <HmsPage wide>
         <HmsPageHeader
           meaning="stock"
           title="Points of sale"
