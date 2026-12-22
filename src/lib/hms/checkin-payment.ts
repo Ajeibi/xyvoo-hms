@@ -101,7 +101,8 @@ type DecideArgs = {
  */
 export async function decideCheckInPayment(args: DecideArgs): Promise<PaymentDecision | PaymentRefusal> {
   const { service, tenantId, rules, before } = args;
-  const offered = before.short > 0 && args.payment && args.payment.amount > 0 ? round(args.payment.amount) : 0;
+  // Money the desk took is recorded even when nothing is due yet: a deposit on the check-in form.
+  const offered = args.payment && args.payment.amount > 0 ? round(args.payment.amount) : 0;
   const shortAfterPayment = Math.max(0, round(before.short - offered));
   const reason = args.overrideReason?.trim() || "";
 

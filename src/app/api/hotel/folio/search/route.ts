@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { FOLIO_SECTIONS, requireHotelApiMember, requireHotelApiSection } from "@/lib/hms/hotel-api-auth";
 import { fbOutletScopeFor } from "@/lib/hms/fb-outlet-scope";
+import { computeFolioBalance, mapFolioLineRow } from "@/lib/hms/folio";
 
 const QuerySchema = z.object({
   slug: z.string().min(1),
@@ -169,7 +170,22 @@ export async function GET(req: Request) {
       }
     }
 
-    return NextResponse.json({ results: mapResults(reservations, roomCodeById) });
+    // What each bill still owes, so the list never shows a blank for a bill that owes money.
+    const balanceById = new Map<string, number>();
+    const ids = reservations.map((r) => r.id);
+    if (ids.length > 0 && !pointOfSale) {
+      const { data: lines } = await auth.service.schema("hotel").from("folio_transactions").select("*").eq("tenant_id", auth.tenant.id).in("reservation_id", ids);
+      const byStay = new Map<string, ReturnType<typeof mapFolioLineRow>[]>();
+      for (const l of lines ?? []) {
+        const m = mapFolioLineRow(l as Record<string, unknown>);
+        byStay.set(m.reservation_id, [...(byStay.get(m.reservation_id) ?? []), m]);
+      }
+      for (const id of ids) balanceById.set(id, computeFolioBalance(byStay.get(id) ?? []).balance);
+    }
+
+    return NextResponse.json({
+      results: mapResults(reservations, roomCodeById).map((r) => ({ ...r, balance: balanceById.get(r.reservationId) })),
+    });
   } catch (e) {
     if (e instanceof z.ZodError) {
       return NextResponse.json({ error: e.issues[0]?.message }, { status: 400 });

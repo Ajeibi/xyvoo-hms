@@ -471,7 +471,8 @@ export async function POST(req: Request) {
     let paymentDecision: PaymentDecision | null = null;
     if (parsed.checkInNow) {
       const paymentRules = await loadCheckInPaymentRules(service, tenant.id);
-      if (paymentRules.dueKind !== "none") {
+      // A deposit typed on the form is recorded too, even when the hotel asks for nothing up front.
+      if (paymentRules.dueKind !== "none" || (parsed.checkInPayment?.amount ?? 0) > 0) {
         const deposits = existingReservation
           ? await depositsPaidFor(service, tenant.id, existingReservation.id)
           : { booking: 0, atCheckIn: 0 };

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { ScreenTitle } from "@/components/hms/ScreenTitle";
 import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
@@ -350,6 +351,7 @@ export default function HMSLayoutShell({
 
   return (
     <div className="flex h-screen overflow-hidden bg-slate-50">
+      <ScreenTitle slug={slug} hotelName={hotelDisplayName || "Hotel Management"} />
       {mobileNavOpen ? (
         <div
           aria-hidden

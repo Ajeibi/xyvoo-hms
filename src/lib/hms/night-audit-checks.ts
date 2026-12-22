@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { computeFolioBalance, mapFolioLineRow } from "@/lib/hms/folio";
 import { isDateInClosedPeriod } from "@/lib/hms/accounting-periods";
-import { addDaysToDate, getBusinessDate, zonedDayBounds } from "@/lib/hms/business-date";
+import { addDaysToDate, getBusinessDate, hotelDateTime, zonedDayBounds } from "@/lib/hms/business-date";
 import { splitNoShows } from "@/lib/hms/night-audit-no-shows";
 import { getNightAuditSettings } from "@/lib/hms/night-audit-settings";
 import { openAttentionForAudit } from "@/lib/hms/attention";
@@ -99,7 +99,7 @@ async function cashierCheck(service: SupabaseClient, tenantId: string, auditDate
     ]);
     if (open.error || shifts.error || cashups.error) return ok();
     const done = new Set((cashups.data ?? []).map((c) => c.cashier_id as string));
-    const rows = (open.data ?? []).map((s) => `${(s.opened_by_name as string | null) ?? "A cashier"} still has a shift open (opened ${String(s.opened_at).slice(0, 16).replace("T", " ")})`);
+    const rows = (open.data ?? []).map((s) => `${(s.opened_by_name as string | null) ?? "A cashier"} still has a shift open (opened ${hotelDateTime(String(s.opened_at), timeZone)})`);
     const missing = new Map<string, string>();
     for (const s of shifts.data ?? []) if (!done.has(s.opened_by as string)) missing.set(s.opened_by as string, (s.opened_by_name as string | null) ?? "A cashier");
     for (const name of missing.values()) rows.push(`${name} hasn't submitted a cash-up`);
@@ -310,7 +310,7 @@ export async function runAuditChecks(service: SupabaseClient, tenantId: string, 
     build(
       "cash_floats",
       "Cash drawers not handed in",
-      (floats.data ?? []).map((f) => `Drawer opened ${String(f.opened_at).slice(0, 16).replace("T", " ")} with ${Number(f.opening_balance).toLocaleString("en-NG")}`),
+      (floats.data ?? []).map((f) => `Drawer opened ${hotelDateTime(String(f.opened_at), info.timeZone)} with ${Number(f.opening_balance).toLocaleString("en-NG")}`),
       "warning",
       "Count and close these drawers so the day's cash is accounted for.",
       "All cash drawers are closed.",

@@ -22,6 +22,14 @@ export function hotelLocalDate(now: Date, timeZone: string): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 }
 
+/** A moment shown at the hotel's clock, as "YYYY-MM-DD HH:mm". */
+export function hotelDateTime(at: string | Date, timeZone: string): string {
+  const d = typeof at === "string" ? new Date(at) : at;
+  if (Number.isNaN(d.getTime())) return String(at);
+  const time = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d);
+  return `${hotelLocalDate(d, timeZone)} ${time}`;
+}
+
 export function hotelLocalHour(now: Date, timeZone: string): number {
   return Number(new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", hourCycle: "h23" }).format(now));
 }
@@ -39,6 +47,15 @@ function offsetMs(at: Date, timeZone: string): number {
   }).formatToParts(at);
   const get = (type: string) => Number(parts.find((p) => p.type === type)?.value);
   return Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"), get("second")) - at.getTime();
+}
+
+/**
+ * A moment written the way stays keep their arrival and departure: the hotel's clock time with a "Z"
+ * on it (a stay booked to arrive at 14:00 is kept as 14:00Z and shown in UTC). Use it when a real
+ * moment, such as "now" at check-out, goes into one of those fields, or it would read an hour off.
+ */
+export function hotelWallClockIso(at: Date, timeZone: string): string {
+  return new Date(at.getTime() + offsetMs(at, timeZone)).toISOString();
 }
 
 /** The UTC instants where a hotel-local calendar day starts and ends. */

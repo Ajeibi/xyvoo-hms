@@ -4,6 +4,8 @@ import { CalendarDays, ClipboardList, Filter, ShieldAlert, ShieldCheck, Users } 
 import HMSLayout from "@/components/hms/HMSLayout";
 import { HmsCard, HmsEmptyState, HmsPage, HmsPageHeader, HmsStatStrip, HmsStatTile, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { getHmsAccessContext } from "@/lib/hms/access";
+import { getHotelTimeZone, hotelLocalDate, zonedDayBounds } from "@/lib/hms/business-date";
+import { DEFAULT_FB_TIME_ZONE } from "@/lib/hms/fb-price-rules";
 import { getHotelTenantBySlug } from "@/lib/hms/data";
 import { getDepartmentLoginsForTenant } from "@/lib/hms/department-logins";
 import { CREATABLE_DEPARTMENT_ROLES } from "@/lib/hms/role-sections";
@@ -55,17 +57,20 @@ export default async function ActivityPage({
   const action = one("action");
   // "Abuse checks": room ordering locks and rate-limit hits together (owners and admins only).
   const abuse = isAdmin && one("abuse") === "1";
-  const from = one("from");
-  const to = one("to");
+  const day = (k: string) => (/^\d{4}-\d{2}-\d{2}$/.test(one(k)) ? one(k) : "");
+  const from = day("from");
+  const to = day("to");
 
   let rows: Row[] = [];
   let actions: string[] = [];
+  let timeZone = DEFAULT_FB_TIME_ZONE;
   let people: { userId: string; fullName: string; departmentRole: string }[] = [];
   let outlets: OutletInfo[] = [];
   let abuseWeek = 0;
   if (tenant) {
     outlets = outletInfos(await loadOutlets(tenant.id));
     const service = createServerSupabaseClient();
+    timeZone = await getHotelTimeZone(service, tenant.id);
     const logins = await getDepartmentLoginsForTenant(tenant.id, { includeSuspended: true });
     people = logins.filter((l) => isAdmin || access.departmentRoles.includes(l.departmentRole));
 
@@ -77,8 +82,9 @@ export default async function ActivityPage({
       if (person) q = q.eq("actor_user_id", person);
       if (abuse) q = q.in("action", [...ROOM_ORDER_ABUSE_ACTIONS]);
       else if (action) q = q.eq("action", action);
-      if (from) q = q.gte("created_at", `${from}T00:00:00`);
-      if (to) q = q.lte("created_at", `${to}T23:59:59`);
+      // The dates are days at the hotel, not UTC days.
+      if (from) q = q.gte("created_at", zonedDayBounds(from, timeZone).start);
+      if (to) q = q.lt("created_at", zonedDayBounds(to, timeZone).end);
       return q.order("created_at", { ascending: false }).limit(200);
     };
     const full = await build(
@@ -120,8 +126,8 @@ export default async function ActivityPage({
     (!r.actor_user_id && (ROOM_ORDER_ABUSE_ACTIONS as readonly string[]).includes(r.action) ? "Unknown visitor" : "") ||
     "";
   const approver = (r: Row) => r.approver_name || (r.after_state?._approver_name as string | undefined) || "";
-  const today = new Date().toDateString();
-  const todayCount = rows.filter((r) => new Date(r.created_at).toDateString() === today).length;
+  const today = hotelLocalDate(new Date(), timeZone);
+  const todayCount = rows.filter((r) => hotelLocalDate(new Date(r.created_at), timeZone) === today).length;
   const peopleCount = new Set(rows.map(who).filter(Boolean)).size;
   const approvals = rows.filter((r) => approver(r)).length;
   const filtered = Boolean(person || action || abuse || from || to || (isAdmin && department));
@@ -247,7 +253,7 @@ export default async function ActivityPage({
                   {rows.map((r) => (
                     <tr key={r.id}>
                       <td data-label="When" className="whitespace-nowrap px-4 py-2.5 text-slate-700">
-                        {new Date(r.created_at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
+                        {new Date(r.created_at).toLocaleString("en-GB", { timeZone, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
                       </td>
                       <td data-label="Who" className="px-4 py-2.5 font-medium text-slate-900">
                         {who(r) ? (

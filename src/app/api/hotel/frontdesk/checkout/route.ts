@@ -24,6 +24,7 @@ import { postCommissionBill } from "@/lib/hms/folio-commission";
 import { offlineMetaSchema, runOfflineAction, type OfflineOutcome } from "@/lib/hms/offline-contract";
 import { guestContact, resyncChannelsAfterOffline } from "@/lib/hms/offline-stays";
 import { formatMoney } from "@/lib/hms/reports/model";
+import { getHotelTimeZone, hotelWallClockIso } from "@/lib/hms/business-date";
 import { loadPaymentConfirmationRules, settleRejections, unsettledRejections } from "@/lib/hms/payment-confirmation";
 
 const CheckoutSchema = offlineMetaSchema
@@ -260,7 +261,9 @@ async function checkOut(
       });
     }
 
-    const wasOverdue = new Date(reservation.departure_at).getTime() < checkoutAt.getTime();
+    // Departure is kept as the hotel's clock time, like the arrival, so "now" is turned to that clock too.
+    const departedAt = hotelWallClockIso(checkoutAt, await getHotelTimeZone(auth.service, auth.tenant.id));
+    const wasOverdue = new Date(reservation.departure_at).getTime() < new Date(departedAt).getTime();
 
     const bookedTotal = Number(reservation.total_room_charges) || 0;
     const bookedNights = Math.max(1, reservation.nights);
@@ -276,7 +279,7 @@ async function checkOut(
       .update({
         status: "checked_out",
         checked_out_at: nowIso,
-        departure_at: nowIso,
+        departure_at: departedAt,
         ...(earlyCheckoutCredit > 0 && actualStayNights != null
           ? {
               nights: actualStayNights,

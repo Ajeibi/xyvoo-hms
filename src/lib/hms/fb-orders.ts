@@ -544,7 +544,7 @@ export async function resolveOrderLine(
       ? supabase.schema("hotel").from("fb_stations").select("code").eq("id", menuItem.station_id).maybeSingle()
       : Promise.resolve({ data: null }),
     menuItem.category_id
-      ? supabase.schema("hotel").from("fb_menu_categories").select("default_course").eq("id", menuItem.category_id).maybeSingle()
+      ? supabase.schema("hotel").from("fb_menu_categories").select("default_course,name").eq("id", menuItem.category_id).maybeSingle()
       : Promise.resolve({ data: null }),
     supabase.schema("hotel").from("fb_outlets").select("outlet_type").eq("id", menuItem.outlet_id).maybeSingle(),
   ]);
@@ -563,6 +563,7 @@ export async function resolveOrderLine(
       : defaultCourseFor(
           (category?.default_course as number | null | undefined) ?? null,
           (outlet?.outlet_type as string | undefined) ?? null,
+          (category?.name as string | undefined) ?? null,
         );
 
   return {

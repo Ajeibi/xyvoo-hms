@@ -82,7 +82,6 @@ export function FbCourseSetup({
       ) : (
         <div className="space-y-5">
           {groups.map(({ outlet, cats }) => {
-            const fallback = courseLabel(defaultCourseFor(null, outlet.outlet_type));
             return (
               <div key={outlet.id}>
                 {groups.length > 1 ? (
@@ -91,6 +90,7 @@ export function FbCourseSetup({
                 <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {cats.map((cat) => {
                     const id = `course-${cat.id}`;
+                    const fallback = courseLabel(defaultCourseFor(null, outlet.outlet_type, cat.name));
                     return (
                       <li key={cat.id} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3 py-2">
                         <label htmlFor={id} className="min-w-0 flex-1 truncate text-sm font-medium text-slate-900">

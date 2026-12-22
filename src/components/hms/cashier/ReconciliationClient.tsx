@@ -13,6 +13,8 @@ type Payload = {
   history: CashupRow[];
   hotel: { summaries: CashupSummary[]; submitted: CashupRow[] } | null;
   canReview: boolean;
+  /** The caller's shift still open from an earlier day, if any. */
+  openEarlier?: { day: string; at: string } | null;
 };
 
 const TONE = { submitted: "amber", accepted: "green", returned: "red" } as const;
@@ -110,6 +112,14 @@ export function ReconciliationClient({ slug, currency, userId, initialDate }: { 
         <div className="h-40 animate-pulse rounded-2xl bg-slate-100" aria-busy="true" />
       ) : (
         <>
+          {data.openEarlier ? (
+            <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">
+              <span>You still have a shift open since {data.openEarlier.at}. It belongs to the cash-up for {data.openEarlier.day}. Close it, then submit that day.</span>
+              <button type="button" className={hmsButton.small} onClick={() => setDate(data.openEarlier!.day)}>
+                Show {data.openEarlier.day}
+              </button>
+            </div>
+          ) : null}
           <HmsCard title="My cash-up" icon={Scale} meaning="stock" description={mineToday ? `${LABEL[mineToday.status]}${mineToday.reviewedByName ? ` by ${mineToday.reviewedByName}` : ""}` : "Not submitted yet."}>
             {data.mine.shifts === 0 ? (
               <HmsEmptyState bare icon={Scale} meaning="stock" title="No shift on this day" description="Open and close a shift first. A cash-up is made from your closed shifts." />

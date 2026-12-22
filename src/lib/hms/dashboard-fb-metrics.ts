@@ -9,6 +9,7 @@ import {
   resolveOverdueMinutes,
 } from "@/lib/hms/fb-order-timing";
 import { formatPricingAmount } from "@/lib/hms/room-pricing";
+import { hotelWallClockIso } from "@/lib/hms/business-date";
 
 export type DashboardFbOrderRow = {
   id: string;
@@ -90,11 +91,12 @@ function isPosSettlement(method: string | null) {
 }
 
 /** Counter / PoS collections from closed F&B tickets today (not on guest folios). */
-export function fbPosRevenueForUtcDay(orders: DashboardFbOrderRow[], reference = new Date()) {
+export function fbPosRevenueForUtcDay(orders: DashboardFbOrderRow[], reference = new Date(), timeZone?: string) {
   let total = 0;
+  const ref = timeZone ? new Date(hotelWallClockIso(reference, timeZone)) : reference;
   for (const order of orders) {
     if (order.status !== "closed" || !order.closed_at) continue;
-    if (!inUtcDay(order.closed_at, reference)) continue;
+    if (!inUtcDay(timeZone ? hotelWallClockIso(new Date(order.closed_at), timeZone) : order.closed_at, ref)) continue;
     if (!isPosSettlement(order.settlement_method)) continue;
     total += num(order.subtotal);
   }
@@ -131,6 +133,8 @@ export function buildDashboardFbSections(params: {
   kitchenOverdueMinutes: number;
   period?: DashboardPeriod;
   reference?: Date;
+  /** The hotel's time zone: days and periods then follow the hotel's clock, not UTC. */
+  timeZone?: string;
 }): DashboardFbSections {
   const {
     orders,
@@ -140,7 +144,11 @@ export function buildDashboardFbSections(params: {
     kitchenOverdueMinutes,
     period = "day",
     reference = new Date(),
+    timeZone,
   } = params;
+  // Order times are real instants; read them on the hotel's clock so "today" is the hotel's day.
+  const wall = (iso: string) => (timeZone ? hotelWallClockIso(new Date(iso), timeZone) : iso);
+  const refWall = timeZone ? new Date(hotelWallClockIso(reference, timeZone)) : reference;
   const hasLiveFbData = orders.length > 0;
   const periodNoun = PERIOD_NOUN[period];
 
@@ -152,10 +160,10 @@ export function buildDashboardFbSections(params: {
   }
 
   const outletById = new Map(outlets.map((o) => [o.id, o]));
-  const fbPosRevenueToday = fbPosRevenueForUtcDay(orders, reference);
+  const fbPosRevenueToday = fbPosRevenueForUtcDay(orders, reference, timeZone);
 
   const closedInPeriod = orders.filter(
-    (o) => o.status === "closed" && o.closed_at && inUtcPeriod(o.closed_at, period, reference),
+    (o) => o.status === "closed" && o.closed_at && inUtcPeriod(wall(o.closed_at), period, refWall),
   );
   const fbRevenueInPeriod =
     Math.round(
@@ -189,7 +197,7 @@ export function buildDashboardFbSections(params: {
       value: formatPricingAmount(fbRevenueInPeriod, currency),
       description:
         ordersInPeriod > 0
-          ? `${ordersInPeriod} closed ticket(s) ${periodNoun} (UTC).`
+          ? `${ordersInPeriod} closed ticket(s) ${periodNoun}, by hotel day.`
           : `No F&B tickets closed ${periodNoun} yet.`,
     },
     {
@@ -267,7 +275,7 @@ export function buildDashboardFbSections(params: {
         order.status === "closed" &&
         order.kitchen_ready_at &&
         order.sent_to_kitchen_at &&
-        inUtcPeriod(order.kitchen_ready_at, period, reference)
+        inUtcPeriod(wall(order.kitchen_ready_at), period, refWall)
       ) {
         const mins = kitchenTimeMinutes({
           sent_to_kitchen_at: order.sent_to_kitchen_at,

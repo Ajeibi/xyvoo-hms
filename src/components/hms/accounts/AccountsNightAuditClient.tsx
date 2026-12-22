@@ -318,7 +318,7 @@ export function AccountsNightAuditClient({
                 hint="Charged on rooms for the government; goes to Taxes Payable"
               />
               <HmsStatTile label="Cash" value={fmt(breakdown.cashTotal)} icon={Banknote} meaning="money" />
-              <HmsStatTile label="Card / POS" value={fmt(breakdown.cardTotal)} icon={CreditCard} meaning="money" />
+              <HmsStatTile label="Card, POS & transfer" value={fmt(breakdown.cardTotal)} hint="Bank transfers clear here until matched to the bank" icon={CreditCard} meaning="money" />
               <HmsStatTile label="City ledger" value={fmt(breakdown.cityLedgerTotal)} icon={Building2} meaning="money" />
               <HmsStatTile label="Guest ledger movement" value={fmt(breakdown.guestLedgerNet)} icon={BookUser} meaning="guests" />
             </HmsStatStrip>
@@ -367,8 +367,6 @@ export function AccountsNightAuditClient({
           <p className="text-sm text-slate-600">No activity found for this date.</p>
         )}
       </HmsCard>
-
-      {report ? <NightAuditReportView report={report} onClose={() => setReport(null)} /> : null}
 
       <HmsCard id="night-audit-history" title="Days closed" icon={History} meaning="money" flush className="print:hidden">
         {runs.length === 0 ? (
@@ -502,6 +500,9 @@ export function AccountsNightAuditClient({
           </>
         )}
       </HmsCard>
+
+      {/* Opens below the list, so the rows the reader clicked do not move. */}
+      {report ? <NightAuditReportView report={report} onClose={() => setReport(null)} /> : null}
 
       {canChangeSettings ? <NightAuditSettingsCard slug={slug} settings={settings} businessDate={business.businessDate} today={business.today} /> : null}
     </HmsPage>

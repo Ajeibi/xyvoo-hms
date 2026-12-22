@@ -225,11 +225,14 @@ export function FbPosClient({
   }, [draft.lines]);
 
   const defaultCourseForItem = useCallback(
-    (item: { category_id: string | null; outlet_id: string }) =>
-      defaultCourseFor(
-        config.categories.find((c) => c.id === item.category_id)?.default_course ?? null,
+    (item: { category_id: string | null; outlet_id: string }) => {
+      const category = config.categories.find((c) => c.id === item.category_id);
+      return defaultCourseFor(
+        category?.default_course ?? null,
         config.outlets.find((o) => o.id === item.outlet_id)?.outlet_type ?? null,
-      ),
+        category?.name ?? null,
+      );
+    },
     [config.categories, config.outlets],
   );
 

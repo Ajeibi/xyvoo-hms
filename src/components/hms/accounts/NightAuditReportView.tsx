@@ -74,7 +74,7 @@ export function NightAuditReportView({ report, onClose }: { report: AuditReport;
         </Block>
         <Block title="Money">
           <Row label="Cash taken" value={money(r.payments.cashTotal)} />
-          <Row label="Card and POS" value={money(r.payments.cardTotal)} />
+          <Row label="Card, POS and bank transfer" value={money(r.payments.cardTotal)} />
           <Row label="Billed to companies" value={money(r.payments.cityLedgerTotal)} />
           <Row label="Deposits moved onto bills" value={money(r.payments.depositsApplied)} />
         </Block>

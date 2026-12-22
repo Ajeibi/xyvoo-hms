@@ -104,7 +104,7 @@ function emptyFoodAndBeverageView(currency: string, period: DashboardPeriod): Fo
       {
         label: "Orders",
         value: "0",
-        description: `Closed outlet orders ${periodNoun} (UTC).`,
+        description: `Closed outlet orders ${periodNoun}, by hotel day.`,
       },
       {
         label: "Average bill",
@@ -261,8 +261,8 @@ function emptyDashboardModel(currency: string): DashboardAnalyticsModel {
     movementItems: [
       { label: "Arrivals today", value: "0", description: "No arrivals scheduled for today." },
       { label: "Departures today", value: "0", description: "No departures scheduled for today." },
-      { label: "No-shows", value: "0", description: "Marked no-show in the last 7 days (UTC)." },
-      { label: "Cancellations", value: "0", description: "Cancelled in the last 30 days (UTC)." },
+      { label: "No-shows", value: "0", description: "Marked no-show in the last 7 days." },
+      { label: "Cancellations", value: "0", description: "Cancelled in the last 30 days." },
     ],
     roomStatusItems: [
       { label: "Occupied", value: 0 },
@@ -572,7 +572,7 @@ export async function getHotelDashboardMetrics(params: {
     {
       label: "No-shows",
       value: String(noShowsWindow),
-      description: "Marked no-show in the last 7 days (UTC).",
+      description: "Marked no-show in the last 7 days.",
     },
     {
       label: "Cancellations",
@@ -626,6 +626,7 @@ export async function getHotelDashboardMetrics(params: {
             kitchenOverdueMinutes: fbSettings.kitchenOverdueMinutes,
             period,
             reference: now,
+            timeZone,
           }),
         ]),
       )

@@ -22,6 +22,7 @@ import { isMinorOn } from "@/lib/hms/guest-age";
 import { DEFAULT_CHECKIN_RULES, fieldModeFor, isForeignGuest, missingMessage, missingRequired, type CheckInField, type CheckInRules } from "@/lib/hms/checkin-rules-shared";
 import type { GuardianDetails } from "@/lib/hms/walk-in-check-in-payload";
 import { CheckInRateSummaryCard } from "@/components/hms/frontdesk/CheckInRateSummaryCard";
+import { CheckInDepositFieldset, depositFromForm } from "@/components/hms/frontdesk/CheckInDepositFieldset";
 import { CheckInRegistrationComplianceFieldset } from "@/components/hms/frontdesk/CheckInRegistrationComplianceFieldset";
 import { AdditionalGuestsFieldset, StayInformationFieldset } from "@/components/hms/frontdesk/CheckInStayInformationFields";
 import {
@@ -649,6 +650,8 @@ export function FrontDeskCheckInForm({
       discountCode: discountCode || null,
       managerPin: managerPin.trim() || null,
       discountApprovedBy: managerPin.trim() && discountApprovedBy ? discountApprovedBy : null,
+      // A deposit taken at the desk while checking in; recorded on the new bill.
+      ...(mode === "check_in" && depositFromForm(form) ? { checkInPayment: depositFromForm(form) } : {}),
     };
 
     await sendCheckIn(payload);
@@ -876,6 +879,8 @@ export function FrontDeskCheckInForm({
             billToContactPhone={initialData?.billToContactPhone}
             billToContactEmail={initialData?.billToContactEmail}
           />
+
+          {mode === "check_in" ? <CheckInDepositFieldset slug={slug} currency={pricing.currency} /> : null}
 
           <ReleaseExtensionFieldset
             currency={pricing.currency}

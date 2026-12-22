@@ -111,7 +111,8 @@ export function AccountsConfirmationsClient({ slug, canAccessAllDepartments }: {
 
       <div role="tablist" aria-label="Show" className="flex flex-wrap gap-2">
         {INBOX_FILTERS.map((f) => {
-          const n = data?.counts[f] ?? 0;
+          // No number until the list has loaded, so a tab never claims 0 it hasn't counted.
+          const n = data ? data.counts[f] : "…";
           const on = f === filter;
           return (
             <button
@@ -142,7 +143,12 @@ export function AccountsConfirmationsClient({ slug, canAccessAllDepartments }: {
                     <span className="text-lg font-semibold tabular-nums text-slate-900">{money(it.amount)}</span>
                     <span className="text-sm font-medium text-slate-700">{CONFIRM_METHOD_LABEL[it.method]}</span>
                     <span className={`rounded-full border px-2 py-0.5 text-xs font-medium ${STATE_STYLE[it.state] ?? ""}`}>
-                      {it.state === "rejected" && it.settledAt ? "Rejected, settled" : CONFIRM_STATE_LABEL[it.state]}
+                      {it.state === "rejected" && it.settledAt
+                        ? "Rejected, settled"
+                        : it.state === "awaiting" && it.mode !== "before"
+                          ? // Nobody is held for it, so it sits under Unconfirmed, not Waiting.
+                            "Not confirmed yet"
+                          : CONFIRM_STATE_LABEL[it.state]}
                     </span>
                     {it.mode === "before" ? <span className="text-xs font-medium text-amber-800">Guest held for this</span> : null}
                   </p>

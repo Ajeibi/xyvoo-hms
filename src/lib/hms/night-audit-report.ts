@@ -133,10 +133,12 @@ export async function buildAuditReport(
   const res = () => service.schema("hotel").from("reservations");
   const count = (q: PromiseLike<{ count: number | null }>) => q.then((r) => r.count ?? 0);
 
-  const [totalRooms, sold, arrivals, departures, inHouse, inHouseStays, deposits, outletDay, offline] = await Promise.all([
+  const [totalRooms, soldOvernight, soldDayUse, arrivals, departures, inHouse, inHouseStays, deposits, outletDay, offline] = await Promise.all([
     count(service.schema("hotel").from("room_units").select("id", { count: "exact", head: true }).eq("tenant_id", tenantId)),
     // A room is sold for the night when a stay that checked in covers it: arrived by the end of the day, leaves after it starts.
     count(res().select("id", { count: "exact", head: true }).eq("tenant_id", tenantId).in("status", ["checked_in", "checked_out"]).lt("arrival_at", nextDay).gte("departure_at", nextDay)),
+    // A stay that arrived and left on the same day was still charged for the room, so it counts as sold too.
+    count(res().select("id", { count: "exact", head: true }).eq("tenant_id", tenantId).in("status", ["checked_in", "checked_out"]).gte("arrival_at", dayStart).lt("departure_at", nextDay)),
     count(res().select("id", { count: "exact", head: true }).eq("tenant_id", tenantId).in("status", ["checked_in", "checked_out"]).gte("arrival_at", dayStart).lt("arrival_at", nextDay)),
     count(res().select("id", { count: "exact", head: true }).eq("tenant_id", tenantId).eq("status", "checked_out").gte("departure_at", dayStart).lt("departure_at", nextDay)),
     count(res().select("id", { count: "exact", head: true }).eq("tenant_id", tenantId).eq("status", "checked_in")),
@@ -160,6 +162,7 @@ export async function buildAuditReport(
     for (const stay of byStay.values()) outstanding += computeFolioBalance(stay).balance;
   }
 
+  const sold = soldOvernight + soldDayUse;
   const stats = roomStats({ totalRooms, roomsSold: sold, roomRevenue: breakdown.roomRevenue });
   return {
     date: auditDate,

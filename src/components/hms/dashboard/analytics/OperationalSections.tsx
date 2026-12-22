@@ -83,7 +83,7 @@ export function ReservationsFrontDeskCard({ items }: { items: MetricTileItem[] }
       icon={CalendarRange}
       meaning="rooms"
       title="Reservations & Front Desk"
-      description="Daily movement from reservations (UTC day boundaries)."
+      description="Daily movement from reservations, by hotel day."
     >
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {items.map((item) => (
@@ -96,7 +96,7 @@ export function ReservationsFrontDeskCard({ items }: { items: MetricTileItem[] }
 
 export function OccupancyStatisticsCard({
   trend,
-  description = "Occupancy from reservation room-nights vs inventory (UTC months).",
+  description = "Occupancy from reservation room-nights vs inventory, by hotel month.",
 }: {
   trend: OccupancyTrend;
   description?: string;

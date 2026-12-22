@@ -1425,7 +1425,8 @@ export async function getFrontDeskBoardData(params: {
     occupiedRooms: inHouseCount,
     availableRooms: summaryCounts.available,
     reservedRooms: summaryCounts.reserved,
-    maintenanceRooms: summaryCounts.maintenance + summaryCounts.dirty + summaryCounts.outOfService,
+    // Dirty rooms are counted on their own; "Maintenance" is rooms being repaired or taken out of service.
+    maintenanceRooms: summaryCounts.maintenance + summaryCounts.outOfService,
     occupancyPercent: rooms.length > 0 ? Math.round((inHouseCount / rooms.length) * 100) : 0,
     inHouseGuestHeadcount,
   };

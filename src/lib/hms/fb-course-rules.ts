@@ -20,14 +20,31 @@ export function courseLabel(course: number) {
   return FB_COURSES.find((c) => c.value === course)?.label ?? `Course ${course}`;
 }
 
-/** The course a new line starts on: its category's setting, else straight away for bars and starters elsewhere. */
+/** The course a category's name points to ("Mains", "Desserts", "Soft drinks"), or null when it says nothing. */
+export function courseFromCategoryName(name: string | null | undefined): number | null {
+  const n = (name ?? "").toLowerCase();
+  if (!n) return null;
+  if (/\b(drinks?|beverages?|cocktails?|wines?|beers?|spirits?|juices?|coffee|tea|minerals?)\b/.test(n)) return 0;
+  if (/\b(desserts?|sweets?|puddings?|cakes?)\b/.test(n)) return 3;
+  if (/\b(mains?|main courses?|entr[eé]es?|grills?)\b/.test(n)) return 2;
+  if (/\b(starters?|appetizers?|appetisers?|soups?|small plates?)\b/.test(n)) return 1;
+  return null;
+}
+
+/**
+ * The course a new line starts on: its category's setting; else what the category's name says;
+ * else straight away for bars and starters elsewhere.
+ */
 export function defaultCourseFor(
   categoryDefault: number | null | undefined,
   outletType: string | null | undefined,
+  categoryName?: string | null,
 ) {
   if (categoryDefault != null && categoryDefault >= 0 && categoryDefault <= FB_COURSE_MAX) {
     return categoryDefault;
   }
+  const byName = courseFromCategoryName(categoryName);
+  if (byName != null) return byName;
   return outletType === "bar" ? 0 : 1;
 }
 
