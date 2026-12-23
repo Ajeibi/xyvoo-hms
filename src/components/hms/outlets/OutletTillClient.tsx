@@ -56,6 +56,7 @@ export function OutletTillClient({
   initialProducts,
   initialShift,
   initialSales,
+  lastCount = null,
 }: {
   slug: string;
   outletId: string;
@@ -67,6 +68,8 @@ export function OutletTillClient({
   initialProducts: TillProduct[];
   initialShift: Shift | null;
   initialSales: Sale[];
+  /** The last count here, while no till is open: the next person's float. */
+  lastCount?: { amount: number; byName: string | null; closedAt: string } | null;
 }) {
   const api = `/api/hotel/outlets/${outletId}/till`;
   const money = (n: number) => formatMoney(n, currency);
@@ -81,7 +84,7 @@ export function OutletTillClient({
   const [paying, setPaying] = useState(false);
   const [rows, setRows] = useState<PayRow[]>([]);
   const [done, setDone] = useState<{ sale: Sale; change: number } | null>(null);
-  const [float, setFloat] = useState("");
+  const [float, setFloat] = useState(lastCount ? String(lastCount.amount) : "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [voiding, setVoiding] = useState<{ saleId: string; reason: string } | null>(null);
@@ -217,6 +220,7 @@ export function OutletTillClient({
       const data = (await call({ action: "open", openingFloat: parse(float) })) as { shift: Shift };
       setShift(data.shift);
       setSales([]);
+      window.dispatchEvent(new Event("hms-shift-changed"));
       toastSuccess("Shift opened", `Float ${money(data.shift.openingFloat)}.`);
     } catch (err) {
       setError((err as Error).message);
@@ -254,6 +258,11 @@ export function OutletTillClient({
             {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null} Open shift
           </button>
         </div>
+        <p className="mt-3 text-xs text-slate-600">
+          {lastCount
+            ? `Taking over: ${lastCount.byName ?? "the last person"} counted ${money(lastCount.amount)} at ${new Date(lastCount.closedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}. Check it and change the float if the drawer holds something else.`
+            : "Opening the till starts your shift. Closing it with a count ends your shift."}
+        </p>
         {error ? <div className="mt-3"><HmsAlert message={error} /></div> : null}
       </HmsCard>
     );

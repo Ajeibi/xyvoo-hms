@@ -7,6 +7,7 @@ import { closeShift, loadOpenShift, loadSales, loadTillProducts, openShift, reco
 import { CloseShiftSchema, OpenShiftSchema, SaleSchema, VoidSchema, checkPayments, receiptNo } from "@/lib/hms/outlet-till-rules";
 import { gatePayment, linkPaymentConfirmation, loadPaymentConfirmationRules, type ConfirmLink } from "@/lib/hms/payment-confirmation";
 import { isConfirmMethod, modeFor, paymentConfirmationFields } from "@/lib/hms/payment-confirmation-shared";
+import { linkTillClosed, linkTillOpened, shiftForOutletSale, stampShift } from "@/lib/hms/shifts/till-shift";
 
 /*
  * The till of a point of sale (outlets plan, Phase 4). Anyone who holds the outlet opens and closes the shift and
@@ -69,6 +70,8 @@ export async function POST(req: Request, { params }: Ctx) {
     if (body.action === "open") {
       const r = await openShift(service, tenant.id, outlet.id, actor, body.openingFloat);
       if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status ?? 400 });
+      // The till follows the shift: opening it starts (or joins) the person's shift at this point of sale.
+      await linkTillOpened(service, { tenantId: tenant.id, userId: actor.userId, userName: actor.name, kind: "outlet", outletId: outlet.id, tillSessionId: r.value.id });
       await audit("outlet_shift_opened", { opening_float: body.openingFloat });
       return NextResponse.json({ ok: true, shift: r.value });
     }
@@ -76,6 +79,7 @@ export async function POST(req: Request, { params }: Ctx) {
     if (body.action === "close") {
       const r = await closeShift(service, tenant.id, outlet.id, actor, body);
       if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status ?? 400 });
+      await linkTillClosed(service, { tenantId: tenant.id, tillSessionId: r.value.id, by: actor, note: body.note });
       await audit("outlet_shift_closed", { expected_cash: r.value.expectedCash, counted_cash: r.value.countedCash, over_short: r.value.overShort });
       return NextResponse.json({ ok: true, shift: r.value });
     }
@@ -124,6 +128,7 @@ export async function POST(req: Request, { params }: Ctx) {
 
     const r = await recordSale(service, tenant.id, outlet.id, actor, body);
     if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status ?? 400 });
+    await stampShift(service, "outlet_sales", tenant.id, r.value, await shiftForOutletSale(service, { tenantId: tenant.id, userId: actor.userId, userName: actor.name, outletId: outlet.id }));
     for (const { leg, link } of links) {
       await linkPaymentConfirmation(service, {
         tenantId: tenant.id,

@@ -5,7 +5,7 @@ import { HmsAlert, HmsPage, HmsPageHeader } from "@/components/hms/hms-ui";
 import { OutletTillClient } from "@/components/hms/outlets/OutletTillClient";
 import { loadRetailOutletPage } from "@/lib/hms/outlet-page-data";
 import { listOutletCatalog } from "@/lib/hms/outlet-products";
-import { loadOpenShift, loadSales, loadTillProducts, tillAvailable } from "@/lib/hms/outlet-till";
+import { loadLastCount, loadOpenShift, loadSales, loadTillProducts, tillAvailable } from "@/lib/hms/outlet-till";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "Till" };
@@ -20,6 +20,7 @@ export default async function OutletTillPage({ params }: { params: Promise<{ slu
     ? await Promise.all([loadTillProducts(service, tenant.id, outlet.id), listOutletCatalog(service, tenant.id, outlet.id), loadOpenShift(service, tenant.id, outlet.id)])
     : [[], { categories: [] }, null];
   const sales = available && shift ? await loadSales(service, tenant.id, outlet.id, { shiftId: shift.id, limit: 100 }) : [];
+  const lastCount = available && !shift ? await loadLastCount(service, tenant.id, outlet.id) : null;
 
   return (
     <HMSLayout slug={slug} requiredSection="outlet">
@@ -38,6 +39,7 @@ export default async function OutletTillPage({ params }: { params: Promise<{ slu
             initialProducts={products}
             initialShift={shift}
             initialSales={sales}
+            lastCount={lastCount}
           />
         ) : (
           <HmsAlert message="The till isn't switched on yet. The database update (20270101100000_hms_outlet_till) hasn't been run." />

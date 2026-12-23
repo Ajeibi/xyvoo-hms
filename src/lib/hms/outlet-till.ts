@@ -82,6 +82,23 @@ export async function loadOpenShift(service: SupabaseClient, tenantId: string, o
   return data ? toShift(data) : null;
 }
 
+/** The last count at this outlet within 12 hours, while no till is open: the next person's float (count-and-handover). */
+export async function loadLastCount(service: SupabaseClient, tenantId: string, outletId: string): Promise<{ amount: number; byName: string | null; closedAt: string } | null> {
+  const { data } = await service
+    .schema("hotel")
+    .from("outlet_shifts")
+    .select("counted_cash, closed_by_name, closed_at")
+    .eq("tenant_id", tenantId)
+    .eq("outlet_id", outletId)
+    .eq("status", "closed")
+    .gte("closed_at", new Date(Date.now() - 12 * 3_600_000).toISOString())
+    .order("closed_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (!data || data.counted_cash == null) return null;
+  return { amount: num(data.counted_cash), byName: (data.closed_by_name as string | null) ?? null, closedAt: String(data.closed_at) };
+}
+
 export async function openShift(service: SupabaseClient, tenantId: string, outletId: string, actor: Actor, openingFloat: number): Promise<Result<Shift>> {
   const { data, error } = await service
     .schema("hotel")

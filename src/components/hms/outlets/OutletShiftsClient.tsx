@@ -50,6 +50,7 @@ export function OutletShiftsClient({
       setShifts(shifts.map((x) => (x.id === open.id ? { ...x, ...s, status: "closed" } : x)));
       setCounted("");
       setNote("");
+      window.dispatchEvent(new Event("hms-shift-changed"));
       toastSuccess("Shift closed", s.overShort ? `${s.overShort > 0 ? "Over" : "Short"} by ${money(Math.abs(s.overShort))}.` : "Cash matches.");
     } catch (err) {
       setError((err as Error).message);

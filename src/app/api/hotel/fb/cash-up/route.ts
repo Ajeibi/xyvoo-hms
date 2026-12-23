@@ -14,6 +14,7 @@ import { loadTipStaff } from "@/lib/hms/fb-tips";
 import { checkFbCashSession, checkFbOutlet, inFbScope } from "@/lib/hms/fb-outlet-scope";
 import { verifyManagerPin } from "@/lib/hms/folio";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
+import { linkTillClosed, linkTillOpened, loadFbShifts } from "@/lib/hms/shifts/till-shift";
 import { fbForbidden, requireFbApi } from "../_lib";
 
 const money = z.coerce.number().min(0, "Amounts can't be negative.").max(1_000_000_000);
@@ -71,7 +72,18 @@ export async function GET(req: Request) {
       expected[s.id] = await liveExpectedCash(auth.service, auth.tenant.id, s);
     }
   }
-  return NextResponse.json({ sessions, staff, expected, isManager });
+  // Shifts and their tills together (staff shifts plan, Phase 3).
+  const shifts = await loadFbShifts(auth.service, auth.tenant.id, { outletIds: scope ? scope.ids : null, withMoney: isManager });
+  // A till changing hands: the next person's float starts from the last count at that outlet (within 12 hours).
+  const handover: Record<string, { amount: number; by: string | null; closedAt: string }> = {};
+  const openOutlets = new Set(sessions.filter((s) => s.status === "open").map((s) => s.outletId));
+  const recent = Date.now() - 12 * 3_600_000;
+  for (const s of sessions) {
+    if (s.status !== "closed" || openOutlets.has(s.outletId) || handover[s.outletId] || s.countedCash == null || !s.closedAt) continue;
+    if (new Date(s.closedAt).getTime() < recent) continue;
+    handover[s.outletId] = { amount: s.countedCash, by: s.closedBy, closedAt: s.closedAt };
+  }
+  return NextResponse.json({ sessions, staff, expected, isManager, shifts, handover });
 }
 
 export async function POST(req: Request) {
@@ -95,6 +107,8 @@ export async function POST(req: Request) {
         openedBy: auth.user.id,
       });
       if (!result.session) return NextResponse.json({ error: result.error }, { status: 400 });
+      // The till follows the shift: opening it starts (or joins) the person's F&B shift.
+      await linkTillOpened(auth.service, { tenantId: auth.tenant.id, userId: auth.user.id, userName: auth.actorName, kind: "fb", outletId: body.outletId, tillSessionId: result.session.id });
       await writeAuditLog({
         tenantId: auth.tenant.id,
         actorUserId: auth.user.id,
@@ -158,6 +172,8 @@ export async function POST(req: Request) {
     if (closed.error || !closed.session) {
       return NextResponse.json({ error: closed.error ?? "Could not close the till." }, { status: 400 });
     }
+    // Counting the till ends the shift that held it (a count-and-handover when someone else closes it).
+    await linkTillClosed(auth.service, { tenantId: auth.tenant.id, tillSessionId: body.id, by: { userId: auth.user.id, name: auth.actorName }, note: body.notes });
     await writeAuditLog({
       tenantId: auth.tenant.id,
       actorUserId: auth.user.id,

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Calculator, Loader2, Printer, Vault } from "lucide-react";
 import { varianceLabel } from "@/lib/hms/fb-cashup-rules";
 import type { FbCashSession } from "@/lib/hms/fb-cashup";
+import type { TillShiftRow } from "@/lib/hms/shifts/till-shift";
 import { formatPricingAmount } from "@/lib/hms/room-pricing";
 import { cashUpReportUrl, openPrint } from "@/lib/hms/fb-print-links";
 import { toastError, toastSuccess } from "@/lib/app-toast";
@@ -17,6 +18,10 @@ type CashUpData = {
   /** What each open till should hold now (managers only; staff count blind). */
   expected: Record<string, number>;
   isManager: boolean;
+  /** F&B shifts and the till each held (newest first). */
+  shifts?: TillShiftRow[];
+  /** Per outlet with no till open: the last count there, the next person's float. */
+  handover?: Record<string, { amount: number; by: string | null; closedAt: string }>;
 };
 
 type Closing = {
@@ -100,8 +105,11 @@ export function FbCashUpClient({
     return { ok: res.ok, json: await res.json().catch(() => ({})) };
   };
 
+  const floatValue = (outletId: string) => floats[outletId] ?? (data?.handover?.[outletId] ? String(data.handover[outletId].amount) : "");
+  const outletName = (id: string | null) => outlets.find((o) => o.id === id)?.name ?? "Outlet";
+
   const openTill = async (outletId: string, outletName: string) => {
-    const float = Number(floats[outletId] ?? "0");
+    const float = Number(floatValue(outletId) || "0");
     if (!Number.isFinite(float) || float < 0) {
       toastError("Check the float", "Enter the cash put in the till, or 0.");
       return;
@@ -114,7 +122,12 @@ export function FbCashUpClient({
         return;
       }
       toastSuccess(`${outletName} till open`, `Float ${money(float)}. Cash and card payments now count towards it.`);
-      setFloats((f) => ({ ...f, [outletId]: "" }));
+      setFloats((f) => {
+        const next = { ...f };
+        delete next[outletId];
+        return next;
+      });
+      window.dispatchEvent(new Event("hms-shift-changed"));
       reload();
     } catch {
       toastError("Could not open the till", "Check your connection and try again.");
@@ -154,6 +167,7 @@ export function FbCashUpClient({
       toastSuccess("Till closed", `${varianceLabel(s.variance ?? 0, money)} · expected ${money(s.expectedCash ?? 0)}`);
       if (json.postingError) toastError("Closed, but not booked to the accounts", json.postingError);
       setClosing(null);
+      window.dispatchEvent(new Event("hms-shift-changed"));
       reload();
     } catch {
       toastError("Could not close the till", "Check your connection and try again.");
@@ -370,7 +384,7 @@ export function FbCashUpClient({
                         min={0}
                         step="0.01"
                         placeholder="0"
-                        value={floats[outlet.id] ?? ""}
+                        value={floatValue(outlet.id)}
                         disabled={busy !== null}
                         onChange={(e) => setFloats((f) => ({ ...f, [outlet.id]: e.target.value }))}
                         className={cn(hmsInput, "max-w-40")}
@@ -380,11 +394,72 @@ export function FbCashUpClient({
                       {busy === `open:${outlet.id}` ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null}
                       Open till
                     </button>
+                    <p className="w-full text-xs text-slate-600">
+                      {data.handover?.[outlet.id]
+                        ? `Taking over: ${nameOf(data.handover[outlet.id].by) || "the last person"} counted ${money(data.handover[outlet.id].amount)} at ${when(data.handover[outlet.id].closedAt)}. Check it and change the float if the drawer holds something else.`
+                        : "Opening the till starts your shift. Counting and closing it ends your shift."}
+                    </p>
                   </form>
                 )}
               </article>
             );
           })}
+        </section>
+      ) : null}
+
+      {data && data.shifts?.length ? (
+        <section aria-labelledby="fb-cashup-shifts" className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
+          <h2 id="fb-cashup-shifts" className="font-heading text-base font-semibold text-slate-900">
+            Shifts and their tills
+          </h2>
+          <p className="mt-1 text-sm text-slate-600">Who worked F&B, which till they held, and the orders and payments they took on the shift.</p>
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full min-w-160 text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 text-left text-slate-600">
+                  <th scope="col" className="py-2 pr-3 font-medium">Person</th>
+                  <th scope="col" className="py-2 pr-3 font-medium">Shift</th>
+                  <th scope="col" className="py-2 pr-3 font-medium">Till</th>
+                  <th scope="col" className="py-2 pr-3 text-right font-medium">Orders</th>
+                  <th scope="col" className="py-2 pr-3 text-right font-medium">Payments</th>
+                  {data.isManager ? <th scope="col" className="py-2 text-right font-medium">Cash taken</th> : null}
+                </tr>
+              </thead>
+              <tbody>
+                {data.shifts.map((sh) => {
+                  const till = sh.tillSessionId ? data.sessions.find((x) => x.id === sh.tillSessionId) : null;
+                  return (
+                    <tr key={sh.id} className="border-b border-slate-100 align-top last:border-0">
+                      <th scope="row" className="py-2 pr-3 text-left font-medium text-slate-900">
+                        {sh.userName ?? "Unnamed staff"}
+                        {sh.handoverNote ? <span className="block max-w-64 text-xs font-normal text-slate-600">Note: {sh.handoverNote}</span> : null}
+                      </th>
+                      <td className="py-2 pr-3 text-slate-700">
+                        {when(sh.startedAt)} to {sh.endedAt ? when(sh.endedAt) : <span className="font-medium text-emerald-800">now</span>}
+                        {sh.endKind === "auto_closed" ? <span className="block text-xs text-amber-800">Auto-closed</span> : null}
+                        {sh.endKind === "manager_closed" ? <span className="block text-xs text-slate-600">Closed by someone else</span> : null}
+                      </td>
+                      <td className="py-2 pr-3 text-slate-700">
+                        {sh.tillSessionId ? (
+                          <>
+                            {till?.outletName ?? outletName(sh.outletId)}
+                            <span className="block text-xs text-slate-600">
+                              {till ? (till.status === "open" ? "Open" : `Counted ${money(till.countedCash ?? 0)}`) : "Till held"}
+                            </span>
+                          </>
+                        ) : (
+                          <span className="text-slate-500">No till (duty only)</span>
+                        )}
+                      </td>
+                      <td className="py-2 pr-3 text-right tabular-nums">{sh.orders}</td>
+                      <td className="py-2 pr-3 text-right tabular-nums">{sh.payments}</td>
+                      {data.isManager ? <td className="py-2 text-right tabular-nums">{money(sh.cashTaken ?? 0)}</td> : null}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </section>
       ) : null}
 

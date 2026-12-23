@@ -3,6 +3,7 @@ import { z } from "zod";
 import { chargeFbOrderToRoom, settleFbOrderAtOutlet } from "@/lib/hms/fb-orders";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
 import { checkFbOrder } from "@/lib/hms/fb-outlet-scope";
+import { openShiftId, requireShiftForCash } from "@/lib/hms/shifts/till-shift";
 import { fbForbidden, requireFbApi } from "../../../_lib";
 
 const FolioSchema = z.object({
@@ -53,6 +54,7 @@ export async function POST(
         orderId: id,
         reservationId: folioBody.reservationId,
         postedBy: auth.user.id,
+        staffShiftId: await openShiftId(auth.service, auth.tenant.id, auth.user.id),
       });
       if (charged.error) return NextResponse.json({ error: charged.error }, { status: 400 });
       await writeAuditLog({
@@ -75,6 +77,9 @@ export async function POST(
       if (denied) return NextResponse.json({ error: denied.error }, { status: denied.status });
 
       const payBody = body as z.infer<typeof PaymentSchema>;
+      // Cash needs the person's open shift, so it is counted in their till or drawer; card and terminal don't.
+      const shift = await requireShiftForCash(auth.service, auth.tenant.id, auth.user.id);
+      if (payBody.method === "cash" && !shift.ok) return NextResponse.json({ error: shift.error, code: shift.code }, { status: shift.status });
       const paid = await settleFbOrderAtOutlet(auth.service, {
         tenantId: auth.tenant.id,
         orderId: id,
@@ -86,6 +91,7 @@ export async function POST(
         tip: payBody.tip,
         tipStaffId: payBody.tipStaffId,
         settledBy: auth.user.id,
+        staffShiftId: shift.ok ? shift.shiftId : null,
       });
       if (paid.error) return NextResponse.json({ error: paid.error }, { status: 400 });
       await writeAuditLog({

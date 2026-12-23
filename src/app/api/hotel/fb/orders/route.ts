@@ -20,6 +20,7 @@ import { loadPricingNow } from "@/lib/hms/fb-pricing";
 import { FB_OFFLINE_MAX_AGE_HOURS } from "@/lib/hms/pwa/offline/kitchen-actions";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
 import { offlineMetaSchema, runOfflineAction } from "@/lib/hms/offline-contract";
+import { openShiftId } from "@/lib/hms/shifts/till-shift";
 import { fbForbidden, requireFbApi } from "../_lib";
 
 const QuerySchema = z.object({
@@ -193,6 +194,7 @@ export async function POST(req: Request) {
           tabLabel: body.tabLabel,
           reservationId: body.reservationId,
           placedBy: auth.user.id,
+          staffShiftId: await openShiftId(auth.service, auth.tenant.id, auth.user.id),
           notes: body.notes,
           rush: body.rush,
           clientRef: body.clientRef,

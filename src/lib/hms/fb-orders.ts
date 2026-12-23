@@ -31,6 +31,7 @@ import {
 import { resolveTippedPayment } from "@/lib/hms/fb-tip-rules";
 import { linkPaymentToOpenTill, openSessionIdForOutlet } from "@/lib/hms/fb-cashup";
 import { postStockMovement } from "@/lib/hms/inventory-stock";
+import { stampShift } from "@/lib/hms/shifts/till-shift";
 import type {
   FbKitchenStatus,
   FbKitchenTicket,
@@ -430,6 +431,8 @@ export async function createFbOrder(
     clientRef?: string | null;
     /** When a ticket taken offline was really ordered. */
     offlineOrderedAt?: string | null;
+    /** The waiter's open shift, put on the order. */
+    staffShiftId?: string | null;
     /** Placed by the guest from their room (needs the room-service migrations). */
     guestRoom?: { roomUnitId: string; payment: "room" | "on_delivery"; acceptedAt?: string | null } | null;
   },
@@ -469,6 +472,7 @@ export async function createFbOrder(
     return { order: null, error: null, duplicateOf: await findOrderByClientRef(supabase, params.tenantId, params.clientRef) };
   }
   if (error || !data) return { order: null, error: error?.message ?? "Could not create order.", duplicateOf: null };
+  await stampShift(supabase, "fb_orders", params.tenantId, data.id as string, params.staffShiftId ?? null);
   return { order: mapOrder(data as Record<string, unknown>), error: null, duplicateOf: null };
 }
 
@@ -1745,6 +1749,8 @@ export async function settleFbOrderAtOutlet(
     tip?: number | null;
     tipStaffId?: string | null;
     settledBy: string;
+    /** The taker's open shift, put on the payment. */
+    staffShiftId?: string | null;
   },
 ) {
   const order = await loadOrderById(supabase, params.tenantId, params.orderId);
@@ -1797,6 +1803,7 @@ export async function settleFbOrderAtOutlet(
   const result = data as { payment_id: string; settled: boolean; remaining: number; change_given: number; tip?: number };
   // Counts in the cash-up of the till open at this outlet (if one is open).
   await linkPaymentToOpenTill(supabase, params.tenantId, result.payment_id, order.outlet_id);
+  await stampShift(supabase, "fb_order_payments", params.tenantId, result.payment_id, params.staffShiftId ?? null);
 
   const closed = result.settled ? await closeFbOrder(supabase, params.tenantId, params.orderId) : null;
   return {
@@ -1821,6 +1828,7 @@ export async function chargeFbOrderToRoom(
     orderId: string;
     reservationId: string;
     postedBy: string;
+    staffShiftId?: string | null;
   },
 ) {
   const order = await loadOrderById(supabase, params.tenantId, params.orderId);
@@ -1890,7 +1898,7 @@ export async function chargeFbOrderToRoom(
   }
 
   const now = new Date().toISOString();
-  await supabase.schema("hotel").from("fb_order_payments").insert({
+  const { data: roomPayment } = await supabase.schema("hotel").from("fb_order_payments").insert({
     tenant_id: params.tenantId,
     order_id: params.orderId,
     method: "room_charge",
@@ -1900,7 +1908,8 @@ export async function chargeFbOrderToRoom(
     taken_by: params.postedBy,
     // Shown on the shift report of the till open at this outlet (no cash involved).
     cash_session_id: await openSessionIdForOutlet(supabase, params.tenantId, order.outlet_id),
-  });
+  }).select("id").maybeSingle();
+  if (roomPayment) await stampShift(supabase, "fb_order_payments", params.tenantId, roomPayment.id as string, params.staffShiftId ?? null);
   await supabase
     .schema("hotel")
     .from("fb_orders")

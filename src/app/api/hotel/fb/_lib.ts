@@ -11,6 +11,8 @@ export type FbApiAuth = {
   service: SupabaseClient;
   role: string;
   departmentRole: string | null;
+  /** Who is at the screen (the PIN-switched person, if any), by name. */
+  actorName: string;
   capabilities: FbRoleCapabilities;
   /** The F&B outlets a Bar / food point-of-sale login is limited to; null = no limit (outlets plan, Phase 9). */
   outletScope: FbOutletScope | null;
@@ -43,6 +45,7 @@ export async function requireFbApi(slug: string, options: { outletAware?: boolea
     service: auth.service,
     role: auth.role,
     departmentRole,
+    actorName: auth.actor.name,
     capabilities,
     outletScope,
   };
