@@ -8,7 +8,7 @@ const routes: Array<{
   priority: number;
 }> = [
   { path: "", changeFrequency: "weekly", priority: 1 },
-  { path: "/pricing", changeFrequency: "weekly", priority: 0.9 },
+  // { path: "/pricing", changeFrequency: "weekly", priority: 0.9 },
   { path: "/solution/hms", changeFrequency: "monthly", priority: 0.9 },
   { path: "/solution/storefront", changeFrequency: "monthly", priority: 0.9 },
   { path: "/templates", changeFrequency: "monthly", priority: 0.8 },

@@ -68,7 +68,7 @@ const BLUE_HERO_PREFIXES = [
   "/business-types/independent-hotels",
   "/business-types/hotel-groups",
 ];
-const BLUE_HERO_EXACT = ["/support", "/pricing", "/blog", "/resources"];
+const BLUE_HERO_EXACT = ["/support", /* "/pricing", */ "/blog", "/resources"];
 
 /** Which loader to show for the page at `pathname` (mirrors each page's hero). */
 function curtainThemeFor(pathname: string): CurtainTheme {
@@ -96,7 +96,7 @@ const CURTAIN_WORDS: [string, string][] = [
   ["/contact", "hello"],
   ["/waitlist", "soon"],
   ["/support", "help"],
-  ["/pricing", "plans"],
+  // ["/pricing", "plans"],
   ["/blog", "stories"],
   ["/resources", "guides"],
 ];
@@ -119,7 +119,7 @@ const CURTAIN_CAPTIONS: [string, string][] = [
   ["/contact", "Taking you to contact"],
   ["/waitlist", "Taking you to the front of the line"],
   ["/support", "Taking you to the help desk"],
-  ["/pricing", "Taking you to plans that fit"],
+  // ["/pricing", "Taking you to plans that fit"],
   ["/blog", "Taking you to the stories"],
   ["/resources", "Taking you to the guides"],
 ];

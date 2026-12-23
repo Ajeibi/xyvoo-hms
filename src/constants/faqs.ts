@@ -256,13 +256,14 @@ export const XYVOO_FAQS: XyvooFaq[] = [
     answer:
       "The XYVOO Storefront is a multi-tenant e-commerce platform. Merchants sign up and get a fully branded online storefront on their own subdomain - your storefront, your name, your products. The dashboard covers everything: product management, inventory, orders, customers, payments, shipping, analytics, and marketing tools.",
   },
-  {
-    category: "XYVOO Storefront",
-    question: "How much does the XYVOO Storefront cost?",
-    keywords: ["storefront pricing", "store pricing", "storefront cost", "free plan", "standard plan", "enterprise", "storefront subscription", "how much", "storefront price"],
-    answer:
-      "The Storefront has three plans. The Free plan costs nothing but charges a 4% platform fee per order. The Standard plan costs N10,000 per month with zero platform fees. The Enterprise plan has custom pricing with custom transaction fees and dedicated support for larger businesses.",
-  },
+  // Pricing hidden for now
+  // {
+  //   category: "XYVOO Storefront",
+  //   question: "How much does the XYVOO Storefront cost?",
+  //   keywords: ["storefront pricing", "store pricing", "storefront cost", "free plan", "standard plan", "enterprise", "storefront subscription", "how much", "storefront price"],
+  //   answer:
+  //     "The Storefront has three plans. The Free plan costs nothing but charges a 4% platform fee per order. The Standard plan costs N10,000 per month with zero platform fees. The Enterprise plan has custom pricing with custom transaction fees and dedicated support for larger businesses.",
+  // },
   {
     category: "XYVOO Storefront",
     question: "Do I need to build a website to use the XYVOO Storefront?",
@@ -356,13 +357,14 @@ export const XYVOO_FAQS: XyvooFaq[] = [
   },
 
   // Category 4 — Pricing & Billing
-  {
-    category: "Pricing & Billing",
-    question: "How much does the XYVOO HMS cost?",
-    keywords: ["hms price", "hotel system cost", "how much", "pricing", "subscription", "cost", "monthly", "yearly", "hms subscription"],
-    answer:
-      "The HMS has one plan - all features included. Three billing cycles are available: Monthly at N200,000 per month, Quarterly at N550,000 per quarter saving 8%, and Yearly at N2,000,000 per year saving 17%. All cycles include every feature, every integration, and unlimited staff accounts.",
-  },
+  // Pricing hidden for now
+  // {
+  //   category: "Pricing & Billing",
+  //   question: "How much does the XYVOO HMS cost?",
+  //   keywords: ["hms price", "hotel system cost", "how much", "pricing", "subscription", "cost", "monthly", "yearly", "hms subscription"],
+  //   answer:
+  //     "The HMS has one plan - all features included. Three billing cycles are available: Monthly at N200,000 per month, Quarterly at N550,000 per quarter saving 8%, and Yearly at N2,000,000 per year saving 17%. All cycles include every feature, every integration, and unlimited staff accounts.",
+  // },
   {
     category: "Pricing & Billing",
     question: "Can I buy XYVOO once, like older hotel software?",
@@ -398,20 +400,22 @@ export const XYVOO_FAQS: XyvooFaq[] = [
     answer:
       "No. If you cancel or your account is suspended, your data is preserved. You can reactivate at any time and pick up exactly where you left off. Data is only permanently deleted upon a formal written deletion request.",
   },
-  {
-    category: "Pricing & Billing",
-    question: "Are there any hidden fees?",
-    keywords: ["hidden fees", "extra charges", "additional cost", "transaction fee", "setup fee", "onboarding fee", "extra cost"],
-    answer:
-      "No hidden fees for the HMS. The price you see is the price you pay. There are no setup fees, onboarding fees, or per-transaction charges on the HMS. For the Storefront, the Free plan charges a 4% platform fee per order - the Standard plan has zero platform fees.",
-  },
-  {
-    category: "Pricing & Billing",
-    question: "Do all billing cycles include the same features?",
-    keywords: ["same features", "plan features", "monthly vs yearly", "feature difference", "what's included", "all features"],
-    answer:
-      "Yes. Every billing cycle - monthly, quarterly, and yearly - includes every feature. The only difference is the billing frequency and the total cost. Longer commitments receive a discount: 8% on quarterly and 17% on yearly.",
-  },
+  // Pricing hidden for now
+  // {
+  //   category: "Pricing & Billing",
+  //   question: "Are there any hidden fees?",
+  //   keywords: ["hidden fees", "extra charges", "additional cost", "transaction fee", "setup fee", "onboarding fee", "extra cost"],
+  //   answer:
+  //     "No hidden fees for the HMS. The price you see is the price you pay. There are no setup fees, onboarding fees, or per-transaction charges on the HMS. For the Storefront, the Free plan charges a 4% platform fee per order - the Standard plan has zero platform fees.",
+  // },
+  // Pricing hidden for now
+  // {
+  //   category: "Pricing & Billing",
+  //   question: "Do all billing cycles include the same features?",
+  //   keywords: ["same features", "plan features", "monthly vs yearly", "feature difference", "what's included", "all features"],
+  //   answer:
+  //     "Yes. Every billing cycle - monthly, quarterly, and yearly - includes every feature. The only difference is the billing frequency and the total cost. Longer commitments receive a discount: 8% on quarterly and 17% on yearly.",
+  // },
   {
     category: "Pricing & Billing",
     question: "Can I get a refund if I change my mind?",

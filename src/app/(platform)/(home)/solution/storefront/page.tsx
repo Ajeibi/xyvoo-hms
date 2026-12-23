@@ -87,12 +87,13 @@ export default function SolutionsStorefrontPage() {
                 Get started
                 <ArrowRight className="h-4 w-4 shrink-0" />
               </Link>
-              <Link
+              {/* Pricing hidden for now */}
+              {/* <Link
                 href="/pricing"
                 className="inline-flex items-center gap-2 rounded-2xl border-2 border-white/20 bg-white/5 px-8 py-4 text-base font-semibold text-white transition-colors hover:border-white/30 hover:bg-white/10"
               >
                 Pricing
-              </Link>
+              </Link> */}
             </div>
           </div>
 

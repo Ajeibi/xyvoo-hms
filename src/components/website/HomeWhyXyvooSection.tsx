@@ -13,8 +13,8 @@ type TopCard = {
   iconBg: string;
   title: string;
   description: string;
-  linkLabel: string;
-  linkHref: string;
+  linkLabel?: string;
+  linkHref?: string;
 };
 
 type BottomCard = {
@@ -31,8 +31,9 @@ const TOP_CARDS: TopCard[] = [
     title: "Flexible Payments",
     description:
       "Accept payments the way your customers already pay, with support for multiple currencies and local payment methods, without relying on plugins or complicated workarounds.",
-    linkLabel: "See pricing",
-    linkHref: "/pricing",
+    // Pricing hidden for now
+    // linkLabel: "See pricing",
+    // linkHref: "/pricing",
   },
   {
     id: "data-protection",
@@ -173,13 +174,15 @@ export function HomeWhyXyvooSection({
                     <p className="mb-4 flex-1 text-[14.5px] leading-[1.7] text-xyvoo-navy/65">
                       {card.description}
                     </p>
-                    <Link
-                      href={card.linkHref}
-                      className="inline-flex items-center gap-1.5 text-[13.5px] font-semibold text-xyvoo-blue"
-                    >
-                      {card.linkLabel}
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </Link>
+                    {card.linkHref && (
+                      <Link
+                        href={card.linkHref}
+                        className="inline-flex items-center gap-1.5 text-[13.5px] font-semibold text-xyvoo-blue"
+                      >
+                        {card.linkLabel}
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </Link>
+                    )}
                   </div>
                 </div>
               </FadeIn>

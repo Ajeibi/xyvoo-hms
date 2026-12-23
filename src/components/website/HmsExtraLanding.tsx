@@ -5,7 +5,8 @@ import Link from "next/link";
 import { motion } from "framer-motion";
 import { ArrowUpRight } from "lucide-react";
 import { HeroWatermark } from "@/components/website/HeroWatermark";
-import { HomePricingSection } from "@/components/website/HomePricingSection";
+// Pricing hidden for now
+// import { HomePricingSection } from "@/components/website/HomePricingSection";
 import { SolutionAtAGlance } from "@/components/website/SolutionAtAGlance";
 import { SolutionFeatureGroups } from "@/components/website/SolutionFeatureGroups";
 import { SolutionFeatureShowcase } from "@/components/website/SolutionFeatureShowcase";
@@ -113,7 +114,7 @@ export function HmsExtraLanding({ page }: { page: HmsExtraPage }) {
     />
   );
 
-  const pricing = <HomePricingSection defaultTab="hms" />;
+  // const pricing = <HomePricingSection defaultTab="hms" />;
 
   // Fresh alternatives to finePrint/onboarding/growthStack, used only for
   // "compact"/"rich" business-type pages — the three original feature
@@ -242,7 +243,7 @@ export function HmsExtraLanding({ page }: { page: HmsExtraPage }) {
         </>
       )}
 
-      {pricing}
+      {/* {pricing} */}
     </>
   );
 }

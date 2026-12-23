@@ -112,7 +112,7 @@ const HOTEL_AUTH_PATHS = ["/register", "/auth/login"];
 /** Pages whose hero runs up behind the header, so the header sits on the hero
  * (transparent) rather than as a separate white bar above it. Dark heroes also
  * switch the header to its light-on-dark styling. */
-const DARK_HERO_PATHS = ["/pricing", "/blog", "/resources", "/support"];
+const DARK_HERO_PATHS = [/* "/pricing", */ "/blog", "/resources", "/support"];
 const LIGHT_HERO_PATHS = ["/about", "/contact"];
 const LIGHT_HERO_PATH_PREFIXES = ["/resources/", "/blog/"];
 
@@ -360,7 +360,8 @@ const NAV: NavItem[] = [
     ],
   },
   { label: "About", href: "/about" },
-  { label: "Pricing", href: "/pricing" },
+  // Pricing hidden for now
+  // { label: "Pricing", href: "/pricing" },
   { label: "Contact", href: "/contact" },
 ];
 
@@ -904,7 +905,7 @@ export default function WebsiteLayout({
                     ["Solution: HMS", "/solution/hms"],
                     ["Solution: Storefront", "/solution/storefront"],
                     ["Website templates", "/templates"],
-                    ["Pricing", "/pricing"],
+                    // ["Pricing", "/pricing"],
                     ["Get started: HMS", XYVOO_AUTH_ROUTES.hms.register],
                     ["Get started: Storefront", XYVOO_AUTH_ROUTES.storefront.register],
                   ],

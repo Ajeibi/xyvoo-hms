@@ -173,9 +173,8 @@ const SECTIONS: { id: string; heading: string; body: ReactNode }[] = [
         <Clause n="5.3">
           Free Storefront plans may be subject to a platform fee on each order processed through the storefront, as
           shown on our{" "}
-          <Link href="/pricing" className={LINK}>
-            pricing page
-          </Link>{" "}
+          {/* Pricing hidden for now: <Link href="/pricing" className={LINK}>pricing page</Link> */}
+          pricing page{" "}
           at the time the order is placed.
         </Clause>
       </>

@@ -5,7 +5,8 @@ import Link from "next/link";
 import { motion } from "framer-motion";
 import { ArrowUpRight } from "lucide-react";
 import { HeroWatermark } from "@/components/website/HeroWatermark";
-import { HomePricingSection } from "@/components/website/HomePricingSection";
+// Pricing hidden for now
+// import { HomePricingSection } from "@/components/website/HomePricingSection";
 import { SolutionAtAGlance } from "@/components/website/SolutionAtAGlance";
 import { SolutionFeatureGroups } from "@/components/website/SolutionFeatureGroups";
 import { SolutionGrowthStack } from "@/components/website/SolutionGrowthStack";
@@ -95,7 +96,7 @@ export function StorefrontExtraLanding({ page }: { page: StorefrontExtraPage }) 
     />
   );
 
-  const pricing = <HomePricingSection defaultTab="storefront" />;
+  // const pricing = <HomePricingSection defaultTab="storefront" />;
 
   // Storefront-specific alternatives to finePrint/onboarding/growthStack —
   // deliberately NOT the same components HMS uses (just recoloured), so the
@@ -236,7 +237,7 @@ export function StorefrontExtraLanding({ page }: { page: StorefrontExtraPage }) 
         </>
       )}
 
-      {pricing}
+      {/* {pricing} */}
     </>
   );
 }
