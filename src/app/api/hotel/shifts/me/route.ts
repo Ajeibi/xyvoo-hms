@@ -6,6 +6,7 @@ import { getOpenShift } from "@/lib/hms/cashier/shifts";
 import { departmentsForRoles, isShiftDepartment, SHIFT_DEPARTMENTS, type ShiftDepartment } from "@/lib/hms/shifts/departments";
 import { autoCloseDutyShifts, endDutyShift, getOpenDutyShift, markHandoverNotesRead, shiftLabel, startDutyShift, tillSessionOpen, unreadHandoverNotes } from "@/lib/hms/shifts/duty";
 import { loadShiftSettings } from "@/lib/hms/shifts/money-shift";
+import { listDepartmentNotes } from "@/lib/hms/shifts/handover";
 
 /**
  * The signed-in (or PIN-switched) person's shift.
@@ -41,7 +42,13 @@ async function state(auth: Auth, slug: string) {
     sharedDrawer: d.key === "frontdesk" && settings.sharedDeskDrawer,
   }));
   const [shift, drawer] = await Promise.all([getOpenDutyShift(auth.service, tenantId, auth.user.id), getOpenShift(auth.service, tenantId, auth.user.id)]);
-  const notes = shift ? await unreadHandoverNotes(auth.service, tenantId, auth.user.id, shift.department) : [];
+  const [notes, boardNotes] = shift
+    ? await Promise.all([
+        unreadHandoverNotes(auth.service, tenantId, auth.user.id, shift.department),
+        // The department's open handover notes (Shifts and the front desk board), still to deal with.
+        shift.department === "outlet" ? Promise.resolve([]) : listDepartmentNotes(auth.service, tenantId, { departments: [shift.department], openOnly: true, sinceDays: 3, limit: 10 }),
+      ])
+    : [[], []];
   // A shift holding an F&B or point-of-sale till ends when the till is counted and closed.
   const tillOpen = shift?.tillSessionId ? await tillSessionOpen(auth.service, tenantId, shift) : false;
   const tillPath = !shift?.tillSessionId
@@ -60,6 +67,7 @@ async function state(auth: Auth, slug: string) {
     tillPath,
     shiftLabel: shift ? shiftLabel(shift.department) : null,
     notes,
+    boardNotes,
     autoClosed: swept.closed.length > 0,
   };
 }

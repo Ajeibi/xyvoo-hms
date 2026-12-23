@@ -6,6 +6,7 @@ import { runOfflineAction } from "@/lib/hms/offline-contract";
 import type { FbKitchenStatus } from "@/lib/hms/fb-types";
 import { checkFbOrderItem } from "@/lib/hms/fb-outlet-scope";
 import { fbForbidden, requireFbApi } from "../../_lib";
+import { stampReadyShift } from "@/lib/hms/shifts/till-shift";
 
 const PatchSchema = z.object({
   slug: z.string().min(1),
@@ -63,6 +64,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
             ? await markFbOrderServed(auth.service, auth.tenant.id, row!.order_id as string, auth.user.id, [id])
             : await updateOrderItemKitchenStatus(auth.service, auth.tenant.id, id, body.kitchenStatus as FbKitchenStatus);
         if (result.error) return { refused: result.error };
+        if (body.kitchenStatus === "ready") await stampReadyShift(auth.service, auth.tenant.id, id, auth.user.id);
         return { ok: true, entityType: "fb_order_item", entityId: id, result: { status: body.kitchenStatus } };
       },
     });
@@ -94,6 +96,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       body.kitchenStatus as FbKitchenStatus,
     );
     if (result.error) return NextResponse.json({ error: result.error }, { status: 400 });
+    if (body.kitchenStatus === "ready") await stampReadyShift(auth.service, auth.tenant.id, id, auth.user.id);
     return NextResponse.json({ ok: true, item: result.item });
   } catch (e) {
     if (e instanceof z.ZodError) {

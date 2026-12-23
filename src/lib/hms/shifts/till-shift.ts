@@ -96,6 +96,14 @@ export async function stampShift(service: SupabaseClient, tableName: "fb_orders"
   if (error && !/staff_shift_id/.test(error.message)) console.warn(`[shifts] could not stamp ${tableName}`, error.message);
 }
 
+/** A kitchen bump: the dish marked ready carries the cook's open shift (if they are on one). Best effort. */
+export async function stampReadyShift(service: SupabaseClient, tenantId: string, itemId: string, userId: string) {
+  const shiftId = await openShiftId(service, tenantId, userId);
+  if (!shiftId) return;
+  const { error } = await service.schema("hotel").from("fb_order_items").update({ ready_shift_id: shiftId }).eq("tenant_id", tenantId).eq("id", itemId).is("ready_shift_id", null);
+  if (error && !/ready_shift_id/.test(error.message)) console.warn("[shifts] could not stamp the kitchen bump", error.message);
+}
+
 export type TillShiftRow = {
   id: string;
   userName: string | null;

@@ -15,15 +15,30 @@ function groupLabel(shiftDate: string) {
   return shiftDate;
 }
 
+/**
+ * Handover notes for a department (the front desk's by default). Used on the front desk board and, per department,
+ * on Shifts.
+ */
 export function FrontDeskShiftNotes({
   slug,
   notes: initialNotes,
+  department = "frontdesk",
+  title = "Shift notes",
+  sectionId = "fd-shift-notes",
 }: {
   slug: string;
   notes: FrontDeskShiftNoteItem[];
+  department?: string;
+  title?: string;
+  sectionId?: string;
 }) {
   const router = useRouter();
   const [notes, setNotes] = useState(initialNotes);
+  const [seen, setSeen] = useState(initialNotes);
+  if (seen !== initialNotes) {
+    setSeen(initialNotes);
+    setNotes(initialNotes);
+  }
   const [body, setBody] = useState("");
   const [priority, setPriority] = useState("normal");
   const [saving, setSaving] = useState(false);
@@ -46,7 +61,7 @@ export function FrontDeskShiftNotes({
       const res = await fetch("/api/hotel/shift-notes", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug, body: body.trim(), priority }),
+        body: JSON.stringify({ slug, body: body.trim(), priority, department }),
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (res.ok) {
@@ -79,11 +94,11 @@ export function FrontDeskShiftNotes({
 
   return (
     <section
-      id="fd-shift-notes"
+      id={sectionId}
       className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-3 shadow-sm sm:p-6"
     >
       <p className="text-sm font-medium text-slate-600">Handover</p>
-      <h2 className="mt-1 text-lg font-semibold text-slate-900">Shift notes</h2>
+      <h2 className="mt-1 text-lg font-semibold text-slate-900">{title}</h2>
       <form onSubmit={handleSubmit} className="mt-4 flex flex-col gap-3 sm:flex-row">
         <textarea
           value={body}

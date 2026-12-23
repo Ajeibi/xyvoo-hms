@@ -702,6 +702,12 @@ function adminNavItems(slug: string): HmsNavItem[] {
       path: `/hms/${slug}/outlets`,
     },
     {
+      key: "shifts",
+      icon: "hr",
+      label: "Shifts",
+      path: `/hms/${slug}/shifts`,
+    },
+    {
       key: "activity",
       icon: "clipboardCheck",
       label: "Activity",

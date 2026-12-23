@@ -1011,6 +1011,8 @@ export async function getFrontDeskBoardData(params: {
       .from("shift_notes")
       .select("id,body,priority,author_user_id,shift_date,resolved_at,created_at")
       .eq("tenant_id", tenantId)
+      // Other departments keep their own handover notes (on Shifts); the board shows the front desk's.
+      .eq("department", "frontdesk")
       .order("created_at", { ascending: false })
       .limit(20),
     supabase

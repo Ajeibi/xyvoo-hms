@@ -240,6 +240,7 @@ export const getHmsAccessContext = cache(async (slug: string): Promise<HmsAccess
           ...(standing.staffLevel === "hod"
             ? [
                 { key: "team", icon: "hr" as const, label: "My team", path: `/hms/${slug}/team` },
+                { key: "shifts", icon: "hr" as const, label: "Shifts", path: `/hms/${slug}/shifts` },
                 { key: "activity", icon: "clipboardCheck" as const, label: "Activity", path: `/hms/${slug}/activity` },
               ]
             : []),
