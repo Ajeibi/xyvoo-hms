@@ -368,7 +368,7 @@ function ReceiveDialog({
                         onChange={(e) => updateLine(lid, { qtyRejected: e.target.value, autoRejected: false })}
                       />
                     </HmsField>
-                    <HmsField id={`receive-cost-${lid}`} label="Unit cost">
+                    <HmsField id={`receive-cost-${lid}`} label={order?.currency ? `Unit cost (${order.currency})` : "Unit cost"}>
                       <input
                         id={`receive-cost-${lid}`}
                         type="number"

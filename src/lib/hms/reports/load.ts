@@ -44,7 +44,7 @@ export async function loadStays(service: SupabaseClient, tenantId: string, from:
     service
       .schema("hotel")
       .from("reservations")
-      .select("id,status,arrival_at,departure_at,total_room_charges,created_at,room_type_code")
+      .select("id,status,arrival_at,departure_at,nights,total_room_charges,created_at,room_type_code")
       .eq("tenant_id", tenantId)
       .in("status", ["confirmed", "checked_in", "checked_out"])
       .lt("arrival_at", `${addDays(to, 1)}T00:00:00Z`)

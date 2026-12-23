@@ -9,6 +9,7 @@ import { describePolicy, policyFromSnapshot } from "@/lib/hms/reservation-cancel
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { HmsCard, HmsEmptyState, HmsPage, HmsPageHeader, HmsPill, hmsButton } from "@/components/hms/hms-ui";
 import { getHotelTenantBySlug } from "@/lib/hms/data";
+import { getHotelTimeZone } from "@/lib/hms/business-date";
 import { getArrivalDetail } from "@/lib/hms/arrivals-workbench";
 import { normalizePricingSetup, formatPricingAmount } from "@/lib/hms/room-pricing";
 import { READINESS_LABEL } from "@/components/hms/frontdesk/arrivals/FrontDeskAssignRoomPicker";
@@ -57,6 +58,7 @@ export default async function ReservationDetailPage({
   if (!tenant) notFound();
 
   const pricing = normalizePricingSetup(tenant.pricing_setup);
+  const timeZone = await getHotelTimeZone(createServerSupabaseClient(), tenant.id);
   const detail = await getArrivalDetail({ tenantId: tenant.id, reservationId: id, currency: pricing.currency });
   if (!detail) notFound();
 
@@ -144,8 +146,8 @@ export default async function ReservationDetailPage({
                 label="Room readiness"
                 value={r.roomReadiness ? READINESS_LABEL[r.roomReadiness] ?? r.roomReadiness : null}
               />
-              <Field label="Arrival" value={new Date(r.arrivalAt).toLocaleString("en-GB")} />
-              <Field label="Departure" value={new Date(r.departureAt).toLocaleString("en-GB")} />
+              <Field label="Arrival" value={new Date(r.arrivalAt).toLocaleString("en-GB", { timeZone: "UTC" })} />
+              <Field label="Departure" value={new Date(r.departureAt).toLocaleString("en-GB", { timeZone: "UTC" })} />
               <Field label="Nights" value={r.nights} />
               <Field label="Party size" value={`${r.adults} adults, ${r.childrenCount} children`} />
               <Field label="Market segment" value={r.marketSegment} />
@@ -207,7 +209,7 @@ export default async function ReservationDetailPage({
               {activityTimeline.slice(0, 20).map((entry) => (
                 <li key={entry.id} className="flex flex-wrap justify-between gap-x-4 gap-y-1 py-2.5 text-sm first:pt-0 last:pb-0">
                   <span className="text-slate-800">{entry.message}</span>
-                  <span className="shrink-0 text-slate-600">{new Date(entry.createdAt).toLocaleString("en-GB")}</span>
+                  <span className="shrink-0 text-slate-600">{new Date(entry.createdAt).toLocaleString("en-GB", { timeZone })}</span>
                 </li>
               ))}
             </ul>

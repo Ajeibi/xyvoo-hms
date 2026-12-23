@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { floorLabelPlain } from "@/lib/hms/floor-label";
-import { getBusinessDate } from "@/lib/hms/business-date";
+import { getBusinessDate, hotelDateTime } from "@/lib/hms/business-date";
 import { getDepartmentLoginsForTenant } from "@/lib/hms/department-logins";
 import { getHousekeepingDailyReport } from "@/lib/hms/housekeeping-reports";
 import { stayLinePart } from "@/lib/hms/folio";
@@ -111,6 +111,8 @@ type StayListRow = {
   nights: number;
   adults: number;
   room_type_code: string;
+  /** The room type's name from the hotel's room setup (the booking only keeps its id). */
+  room_type: string;
   rate_per_night: number | string;
   total_room_charges: number | string;
   source: string;
@@ -143,7 +145,13 @@ type TimeRange = { gte?: string; lt?: string };
 type StayFilter = { statuses: string[]; arrival?: TimeRange; departure?: TimeRange };
 
 async function listStays(ctx: ReportContext, filter: StayFilter): Promise<StayListRow[]> {
-  return fetchAll<StayListRow>((a, b) => {
+  const [types, rows] = await Promise.all([loadRoomTypes(ctx.service, ctx.tenantId), listStayRows(ctx, filter)]);
+  const names = new Map(types.map((t) => [t.id, t.name]));
+  return rows.map((r) => ({ ...r, room_type: names.get(r.room_type_code) ?? r.room_type_code }));
+}
+
+function listStayRows(ctx: ReportContext, filter: StayFilter) {
+  return fetchAll<Omit<StayListRow, "room_type">>((a, b) => {
     let q = ctx.service.schema("hotel").from("reservations").select(STAY_LIST_SELECT).eq("tenant_id", ctx.tenantId).in("status", filter.statuses);
     if (filter.arrival?.gte) q = q.gte("arrival_at", filter.arrival.gte);
     if (filter.arrival?.lt) q = q.lt("arrival_at", filter.arrival.lt);
@@ -234,7 +242,7 @@ const ARRIVALS: ReportDef = {
             code: r.confirmation_code,
             guest: guestOf(r),
             room: roomOf(r),
-            type: r.room_type_code,
+            type: r.room_type,
             arrival: r.arrival_at.slice(11, 16),
             nights: num(r.nights),
             adults: num(r.adults),
@@ -275,7 +283,7 @@ const DEPARTURES: ReportDef = {
             code: r.confirmation_code,
             guest: guestOf(r),
             room: roomOf(r),
-            type: r.room_type_code,
+            type: r.room_type,
             departure: r.departure_at.slice(11, 16),
             nights: num(r.nights),
             status: STATUS_LABEL[r.status] ?? r.status,
@@ -318,7 +326,7 @@ const IN_HOUSE: ReportDef = {
             code: r.confirmation_code,
             guest: guestOf(r),
             room: roomOf(r),
-            type: r.room_type_code,
+            type: r.room_type,
             arrival: r.arrival_at.slice(0, 10),
             departure: r.departure_at.slice(0, 10),
             adults: num(r.adults),
@@ -358,7 +366,7 @@ const GUEST_LEDGER: ReportDef = {
         columns: cols,
         rows: shown.map((r) => {
           const b = balances.get(r.id)!;
-          return { code: r.confirmation_code, guest: guestOf(r), room: roomOf(r), type: r.room_type_code, dates: `${r.arrival_at.slice(5, 10)} to ${r.departure_at.slice(5, 10)}`, charges: money(b.charges), paid: money(b.credits), balance: money(b.balance) };
+          return { code: r.confirmation_code, guest: guestOf(r), room: roomOf(r), type: r.room_type, dates: `${r.arrival_at.slice(5, 10)} to ${r.departure_at.slice(5, 10)}`, charges: money(b.charges), paid: money(b.credits), balance: money(b.balance) };
         }),
         totals: shown.length
           ? { code: "Total", charges: money(round2(shown.reduce((s, r) => s + balances.get(r.id)!.charges, 0))), paid: money(round2(shown.reduce((s, r) => s + balances.get(r.id)!.credits, 0))), balance: money(round2(shown.reduce((s, r) => s + balances.get(r.id)!.balance, 0))) }
@@ -409,6 +417,9 @@ const CASHIER: ReportDef = {
         .order("id", { ascending: true })
         .range(a, b),
     );
+    // A deposit counts as what the guest really handed over (cash, card machine...), so the cash here matches the drawers.
+    // It counts on the day it goes on the bill.
+    const paidWith = (l: { method: string; metadata: { depositMethod?: string } | null }) => (l.method === "deposit" ? l.metadata?.depositMethod || "deposit" : l.method);
     const bucket = (method: string) => (method === "cash" ? "cash" : method === "card" || method === "pos" ? "card" : "other");
     type Day = { cash: number; card: number; other: number; refunds: number };
     const days = new Map<string, Day>(eachDate(p.from, p.to).map((d) => [d, { cash: 0, card: 0, other: 0, refunds: 0 }]));
@@ -423,24 +434,24 @@ const CASHIER: ReportDef = {
       const day = days.get(hotelDate(l.created_at, ctx.timeZone));
       const amount = Math.abs(n(l.amount));
       if (!day) continue;
+      const method = paidWith(l);
       {
         const who = l.posted_by ? nameOf.get(l.posted_by) ?? "Owner or admin" : "Not recorded";
         const person = byPerson.get(who) ?? { cash: 0, card: 0, other: 0, refunds: 0, count: 0 };
         if (l.kind === "refund") person.refunds += amount;
-        else person[bucket(l.method)] += amount;
+        else person[bucket(method)] += amount;
         person.count += 1;
         byPerson.set(who, person);
       }
       if (l.kind === "refund") day.refunds += amount;
-      else day[bucket(l.method)] += amount;
-      const key = l.kind === "refund" ? `Refund (${l.method})` : l.method;
+      else day[bucket(method)] += amount;
+      const key = l.kind === "refund" ? `Refund (${method})` : l.method === "deposit" && method !== "deposit" ? `deposit (${method})` : method;
       const m = methods.get(key) ?? { count: 0, total: 0 };
       m.count += 1;
       m.total += amount;
       methods.set(key, m);
-      // A deposit taken on a card machine counts here too, once it is on the bill (it shows under Other by day).
-      const onCardMachine = l.method === "pos" || (l.method === "deposit" && l.metadata?.depositMethod === "pos");
-      if (l.kind !== "refund" && onCardMachine) {
+      // A deposit taken on a card machine counts here too, once it is on the bill.
+      if (l.kind !== "refund" && method === "pos") {
         const tKey = l.pos_terminal_name?.trim() || "No machine recorded";
         const t = terminals.get(tKey) ?? { count: 0, total: 0 };
         t.count += 1;
@@ -488,7 +499,7 @@ const CASHIER: ReportDef = {
             { key: "date", label: "Date", kind: "date" },
             { key: "cash", label: "Cash in", kind: "money" },
             { key: "card", label: "Card and POS in", kind: "money" },
-            { key: "other", label: "Other in (bank, company, deposit)", kind: "money" },
+            { key: "other", label: "Other in (bank, company)", kind: "money" },
             { key: "refunds", label: "Refunds paid out", kind: "money" },
             { key: "net", label: "Net", kind: "money" },
           ],
@@ -544,8 +555,8 @@ const CASHIER: ReportDef = {
           ],
           rows: sessions.map((s) => ({
             cashier: s.opened_by_name || (s.opened_by ? nameOf.get(s.opened_by) : null) || "Not recorded",
-            opened: s.opened_at.slice(0, 16).replace("T", " "),
-            closed: s.closed_at ? s.closed_at.slice(0, 16).replace("T", " ") : "Still open",
+            opened: hotelDateTime(s.opened_at, ctx.timeZone),
+            closed: s.closed_at ? hotelDateTime(s.closed_at, ctx.timeZone) : "Still open",
             opening: money(n(s.opening_balance)),
             expected: money(s.expected_balance == null ? null : n(s.expected_balance)),
             counted: money(s.closing_balance == null ? null : n(s.closing_balance)),
@@ -554,7 +565,7 @@ const CASHIER: ReportDef = {
           emptyMessage: "No cash drawers were opened in this period.",
         },
       ],
-      ["Bills settled to a company or deposit are shown as Other, and the Card machines table also counts deposits taken on a card machine. Outlet sales are closed restaurant and bar bills paid in cash, by card or by POS at the outlet; room-charged bills are already on guests' bills."],
+      ["A deposit counts under the way it was paid (cash, card machine or bank), on the day it went on the guest's bill. Bills settled to a company are shown as Other. Outlet sales are closed restaurant and bar bills paid in cash, by card or by POS at the outlet; room-charged bills are already on guests' bills."],
     );
   },
 };
@@ -1061,7 +1072,7 @@ const CANCELLATIONS: ReportDef = {
           { key: "status", label: "What happened", kind: "text" },
           { key: "at", label: "Room revenue at stake", kind: "money" },
         ]),
-        rows: rows.map((r) => ({ code: r.confirmation_code, guest: guestOf(r), room: roomOf(r), type: r.room_type_code, arrival: r.arrival_at.slice(0, 10), cancelledOn: cancelledOn.get(r.id) ?? "Not recorded", nights: num(r.nights), source: sourceLabel(r.source), status: STATUS_LABEL[r.status] ?? r.status, at: money(n(r.total_room_charges)) })),
+        rows: rows.map((r) => ({ code: r.confirmation_code, guest: guestOf(r), room: roomOf(r), type: r.room_type, arrival: r.arrival_at.slice(0, 10), cancelledOn: cancelledOn.get(r.id) ?? "Not recorded", nights: num(r.nights), source: sourceLabel(r.source), status: STATUS_LABEL[r.status] ?? r.status, at: money(n(r.total_room_charges)) })),
         totals: rows.length ? { code: `${rows.length} booking${rows.length === 1 ? "" : "s"}`, nights: num(rows.reduce((s, r) => s + r.nights, 0)), at: money(round2(at)) } : undefined,
         emptyMessage: "No cancellations or no-shows in this period.",
       },

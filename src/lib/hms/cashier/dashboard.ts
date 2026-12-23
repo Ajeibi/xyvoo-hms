@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { zonedDayBounds, type BusinessDateInfo } from "@/lib/hms/business-date";
+import { hotelDateTime, zonedDayBounds, type BusinessDateInfo } from "@/lib/hms/business-date";
 import { countBuckets, listSettleable, type SettleRow } from "@/lib/hms/cashier/folios";
 import { getHandover, getOpenShift, mapShift, shiftFigures, staleOpenShifts, round2, type ShiftFigures, type ShiftRow } from "@/lib/hms/cashier/shifts";
 import type { CashierSettings } from "@/lib/hms/cashier/settings";
@@ -73,7 +73,7 @@ export async function loadCashierDashboard(
 
   const alerts: CashierAlert[] = [];
   for (const s of stale) {
-    alerts.push({ key: `stale:${s.id}`, tone: "red", title: p.seesAll && s.opened_by !== p.userId ? `${s.opened_by_name ?? "A cashier"} left a shift open` : "You left a shift open", detail: `Opened ${s.opened_at.slice(0, 16).replace("T", " ")}. Count the cash and close it.`, href: `${base}/shifts` });
+    alerts.push({ key: `stale:${s.id}`, tone: "red", title: p.seesAll && s.opened_by !== p.userId ? `${s.opened_by_name ?? "A cashier"} left a shift open` : "You left a shift open", detail: `Opened ${hotelDateTime(s.opened_at, p.info.timeZone)}. Count the cash and close it.`, href: `${base}/shifts` });
   }
   for (const row of flagged.data ?? []) {
     const s: ShiftRow = mapShift(row as Record<string, unknown>);

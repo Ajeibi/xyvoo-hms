@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { PrintLabelsButton } from "@/components/hms/outlets/PrintLabelsButton";
 import { getHmsAccessContext } from "@/lib/hms/access";
 import { getHotelTenantBySlug } from "@/lib/hms/data";
+import { getHotelTimeZone } from "@/lib/hms/business-date";
 import { outletForPage } from "@/lib/hms/outlet-access";
 import { loadSales } from "@/lib/hms/outlet-till";
 import { methodLabel, receiptNo } from "@/lib/hms/outlet-till-rules";
@@ -27,7 +28,7 @@ export default async function OutletReceiptPage({ params }: { params: Promise<{ 
   const currency = normalizePricingSetup(tenant.pricing_setup).currency;
   const money = (n: number) => formatMoney(n, currency);
   const header = outlet.receiptHeader?.trim() || `${tenant.display_name ?? tenant.name}\n${outlet.name}`;
-  const when = new Date(sale.createdAt).toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  const when = new Date(sale.createdAt).toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: await getHotelTimeZone(createServerSupabaseClient(), tenant.id) });
   const change = sale.payments.reduce((t, p) => t + p.changeGiven, 0);
 
   return (

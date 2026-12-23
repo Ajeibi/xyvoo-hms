@@ -17,6 +17,7 @@ import { useFbRealtime } from "@/hooks/useFbRealtime";
 import { Banknote, BedDouble, Hourglass } from "lucide-react";
 import { HmsCard, HmsEmptyState, HmsPageHeader, HmsPill, HmsStatStrip, HmsStatTile } from "@/components/hms/hms-ui";
 import { HmsFilterChips } from "@/components/hms/hms-ui-client";
+import { useHotelTimeZone } from "@/components/hms/HotelTimeZone";
 
 const HISTORY_RANGES: { value: FbOrderHistoryRange; label: string }[] = [
   { value: "all", label: "All time" },
@@ -64,25 +65,25 @@ function rowKitchenTimingStatus(
   return mins >= effective ? "late" : "on_time";
 }
 
-// Locale and timeZone are pinned (not left to the runtime default) so the
+// Times are the hotel's own. Locale and timeZone are pinned (not left to the runtime default) so the
 // server-rendered markup always matches what the client re-renders — an
 // empty/omitted locale resolves differently on Node (SSR) vs the browser
 // (CSR), which is a classic hydration-mismatch source.
-function formatTime(iso: string | null) {
+function formatTime(iso: string | null, timeZone: string) {
   if (!iso) return "—";
   return new Date(iso).toLocaleTimeString("en-GB", {
     hour: "2-digit",
     minute: "2-digit",
-    timeZone: "UTC",
+    timeZone,
   });
 }
 
-function formatDate(iso: string | null) {
+function formatDate(iso: string | null, timeZone: string) {
   if (!iso) return "—";
   return new Date(iso).toLocaleDateString("en-GB", {
     month: "short",
     day: "numeric",
-    timeZone: "UTC",
+    timeZone,
   });
 }
 
@@ -179,6 +180,7 @@ export function FbOrderHistoryClient({
   description?: string;
   historyApiPath?: string;
 }) {
+  const timeZone = useHotelTimeZone();
   const [rows, setRows] = useState<FbOrderHistoryRow[]>(initial.rows);
   const [range, setRange] = useState<FbOrderHistoryRange>("all");
   const [paymentFilter, setPaymentFilter] = useState<PaymentFilter>("all");
@@ -388,13 +390,13 @@ export function FbOrderHistoryClient({
                     </td>
                     <td className="px-4 py-3 tabular-nums text-slate-800">{row.item_count}</td>
                     <td className="px-4 py-3 tabular-nums text-slate-700">
-                      {formatDate(completedAt ?? row.created_at)}
+                      {formatDate(completedAt ?? row.created_at, timeZone)}
                     </td>
                     <td className="px-4 py-3 tabular-nums text-slate-700">
-                      {formatTime(row.sent_to_kitchen_at ?? row.created_at)}
+                      {formatTime(row.sent_to_kitchen_at ?? row.created_at, timeZone)}
                     </td>
                     <td className="px-4 py-3 tabular-nums text-slate-700">
-                      {formatTime(completedAt)}
+                      {formatTime(completedAt, timeZone)}
                     </td>
                     <td className="px-4 py-3 tabular-nums">
                       {timeMode === "service" ? (

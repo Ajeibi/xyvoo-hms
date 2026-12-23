@@ -1,4 +1,4 @@
-import { isBookedStayLine, stayLinePart } from "@/lib/hms/folio";
+import { EARLY_CHECKOUT_ADJUSTMENT_REF, isBookedStayLine, stayLinePart } from "@/lib/hms/folio";
 import { isExtraNightLine } from "@/lib/hms/folio-extra-nights";
 import { addDays, eachDate, stayDate } from "@/lib/hms/reports/dates";
 
@@ -15,6 +15,8 @@ import { addDays, eachDate, stayDate } from "@/lib/hms/reports/dates";
  *   Extra nights past the departure day are charged on the bill as they happen, so their room charge counts
  *   on the day it was posted, never as a share of the booked charge. Check-out adds them to the stay's room
  *   charge, so from then on they are shared over the nights and their bill lines are left out.
+ *   A guest who leaves early has the unused nights taken off the stay's own room charge, so the credit for them
+ *   on the bill is left out too, or the same nights would come off twice.
  * - ADR = room revenue / rooms sold. RevPAR = room revenue / rooms available. Occupancy = sold / available.
  * - Rooms available: every room in the inventory, less rooms out of order now for tonight and later nights
  *   (the dates a room was out of order are not kept, so past nights keep every room).
@@ -27,6 +29,8 @@ export type StayRow = {
   arrival_at: string;
   departure_at: string;
   total_room_charges: number | string | null;
+  /** Nights on the booking; cut to the nights stayed when a guest leaves early. */
+  nights?: number | null;
   created_at: string;
   /** The room type's id from the hotel's room setup. */
   room_type_code?: string | null;
@@ -43,6 +47,8 @@ export type FolioRevenueLine = {
   description?: string | null;
   /** The stay it was posted on. */
   reservation_id?: string | null;
+  /** An early check-out credit whose stay still carries its full room charge (check-out was held up after the credit was posted). */
+  stayNotCut?: boolean;
 };
 
 export type WalkInFbOrder = { subtotal: number | string; closed_at: string | null };
@@ -153,6 +159,14 @@ function addFolioLine(line: FolioRevenueLine, into: Split): void {
   if (line.department === "rooms") {
     const part = stayLinePart(asRow);
     if (GOVERNMENT_TAX_PARTS.has(part)) return;
+    // Unused nights credited: the room part is already off the stay's room charge (check-out and shortening both cut
+    // it), apart from any room discount those nights carried, which the credit gives back. Service charge comes off
+    // the hotel's other income, where the booked one is counted.
+    if (line.reference === EARLY_CHECKOUT_ADJUSTMENT_REF) {
+      if (part === "room") into.rooms += line.stayNotCut ? sign * amount : num(line.metadata?.roomDiscountUndone as number | undefined);
+      else into.other += sign * amount;
+      return;
+    }
     // The booked stay's room line is spread over its nights instead; its service charge is the hotel's other income.
     if (isBookedStayLine({ ...asRow, kind: line.kind as "charge", department: line.department, method: line.method })) {
       if (part === "room") return;
@@ -206,9 +220,14 @@ export function buildDaySeries(params: {
 }): DayFigures[] {
   const sold = nightsSold(params.stays, params.dates, params.today);
   const left = new Set(params.stays.filter((s) => s.status === "checked_out").map((s) => s.id));
-  const folio = params.folio.filter(
-    (l) => !(l.department === "rooms" && l.reservation_id && left.has(l.reservation_id) && l.reference?.endsWith(":room") && isExtraNightLine({ reference: l.reference })),
-  );
+  const nightsOf = new Map(params.stays.map((s) => [s.id, s.nights ?? null]));
+  const folio = params.folio
+    .filter((l) => !(l.department === "rooms" && l.reservation_id && left.has(l.reservation_id) && l.reference?.endsWith(":room") && isExtraNightLine({ reference: l.reference })))
+    .map((l) => {
+      if (l.reference !== EARLY_CHECKOUT_ADJUSTMENT_REF || !l.reservation_id) return l;
+      const nights = nightsOf.get(l.reservation_id);
+      return nights != null && nights === num(l.metadata?.bookedNights as number | undefined) ? { ...l, stayNotCut: true } : l;
+    });
   const posted = postedRevenueByDate(folio, params.walkIn, params.dateOf);
   return params.dates.map((date) => {
     const s = sold.get(date) ?? { sold: 0, revenue: 0 };

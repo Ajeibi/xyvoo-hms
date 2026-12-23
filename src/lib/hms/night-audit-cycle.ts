@@ -83,7 +83,7 @@ export async function closeBusinessDay(
     // A drawer opened for tonight's shift is fine; one open longer than a shift lasts was forgotten.
     const { autoCloseHours } = await loadShiftSettings(service, params.tenantId);
     const before = new Date(now.getTime() - autoCloseHours * 3_600_000).toISOString();
-    await alertStaleShifts(params.tenantId, await staleOpenShifts(service, params.tenantId, before, null));
+    await alertStaleShifts(service, params.tenantId, await staleOpenShifts(service, params.tenantId, before, null));
   } catch (e) {
     console.warn("[night-audit] shift sweep failed", e);
   }

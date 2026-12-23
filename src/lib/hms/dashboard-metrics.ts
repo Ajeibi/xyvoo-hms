@@ -409,7 +409,7 @@ export async function getHotelDashboardMetrics(params: {
           .schema("hotel")
           .from("reservations")
           .select(
-            "id,status,arrival_at,departure_at,adults,children_json,rate_per_night,total_room_charges,checked_in_at,checked_out_at,room_unit_id",
+            "id,status,arrival_at,departure_at,nights,adults,children_json,rate_per_night,total_room_charges,checked_in_at,checked_out_at,room_unit_id",
           )
           .eq("tenant_id", tenantId)
           .order("id", { ascending: true })

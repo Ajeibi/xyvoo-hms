@@ -9,6 +9,7 @@ import {
 import { isForeignGuest, loadCheckInContext, missingRequired, type CheckInField, type OfflineCheckInDue } from "@/lib/hms/checkin-rules";
 import { dueForReservation, offlineDue, type DueReservation } from "@/lib/hms/checkin-due";
 import { formatAuditMessage } from "@/lib/hms/front-desk-ops";
+import { getHotelTimeZone } from "@/lib/hms/business-date";
 import { customLabelMap, listCustomBookingOptionsSafe } from "@/lib/hms/booking-options";
 import { bookingOptionLabel } from "@/lib/hms/booking-options-shared";
 import { computeFolioBalance, getFolioForReservation, mapFolioLineRow, type FolioLineRow } from "@/lib/hms/folio";
@@ -579,6 +580,7 @@ export async function getArrivalDetail(params: {
     .eq("tenant_id", params.tenantId);
 
   const nameByUser = new Map((profiles ?? []).map((p) => [p.user_id, p.contact_name ?? "Staff"]));
+  const timeZone = await getHotelTimeZone(supabase, params.tenantId);
 
   const auditTimeline = (auditRows ?? [])
     .filter((a) => a.entity_id === params.reservationId || a.entity_type === "reservation")
@@ -591,6 +593,7 @@ export async function getArrivalDetail(params: {
         before: a.before_state as Record<string, unknown> | null,
         after: a.after_state as Record<string, unknown> | null,
         createdAt: a.created_at,
+        timeZone,
       }),
       createdAt: a.created_at,
     }));

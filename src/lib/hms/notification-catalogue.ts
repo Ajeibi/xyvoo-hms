@@ -92,6 +92,7 @@ const TYPE_GROUP: Record<string, AlertGroup> = {
   charge_voided: "approvals",
   tips_paid_out: "approvals",
   stock_bought_direct: "approvals",
+  guest_left_owing: "approvals",
   department_report_sent: "approvals",
   department_reports_in: "approvals",
 

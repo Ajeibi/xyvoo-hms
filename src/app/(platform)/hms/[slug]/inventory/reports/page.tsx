@@ -3,6 +3,7 @@ import HMSLayout from "@/components/hms/HMSLayout";
 import { InventorySubNav } from "@/components/hms/inventory/InventorySubNav";
 import { HmsCard, HmsEmptyState, HmsPage, HmsPageHeader } from "@/components/hms/hms-ui";
 import { getHotelTenantBySlug } from "@/lib/hms/data";
+import { getHotelTimeZone } from "@/lib/hms/business-date";
 import { getHmsAccessContext } from "@/lib/hms/access";
 import { normalizePricingSetup, formatPricingAmount } from "@/lib/hms/room-pricing";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
@@ -34,7 +35,8 @@ export default async function InventoryReportsPage({ params }: { params: Promise
   const supabase = createServerSupabaseClient();
   const currency = normalizePricingSetup(tenant.pricing_setup).currency;
 
-  const [stockLevels, items, categories, movements] = await Promise.all([
+  const [timeZone, stockLevels, items, categories, movements] = await Promise.all([
+    getHotelTimeZone(supabase, tenant.id),
     getStockLevels(supabase, tenant.id),
     listItems(supabase, tenant.id),
     listCategories(supabase, tenant.id),
@@ -328,7 +330,7 @@ export default async function InventoryReportsPage({ params }: { params: Promise
                     <div>
                       <dt className="text-xs font-medium text-slate-600">When</dt>
                       <dd className="mt-0.5 text-slate-900">
-                        {new Date(row.created_at).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}
+                        {new Date(row.created_at).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", timeZone })}
                       </dd>
                     </div>
                     <div className="col-span-2">
@@ -372,6 +374,7 @@ export default async function InventoryReportsPage({ params }: { params: Promise
                           month: "short",
                           hour: "2-digit",
                           minute: "2-digit",
+                          timeZone,
                         })}
                       </td>
                     </tr>

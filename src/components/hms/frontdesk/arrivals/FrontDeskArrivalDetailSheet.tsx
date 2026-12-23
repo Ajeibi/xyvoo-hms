@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useHotelTimeZone } from "@/components/hms/HotelTimeZone";
 import Link from "next/link";
 import {
   Accessibility,
@@ -170,6 +171,7 @@ export function FrontDeskArrivalDetailSheet({
   capabilities: ArrivalsRoleCapabilities;
   currency: string;
 }) {
+  const timeZone = useHotelTimeZone();
   const [detail, setDetail] = useState<ArrivalDetailPayload | null>(null);
   const [requests, setRequests] = useState<GuestRequest[]>([]);
   const [loading, setLoading] = useState(false);
@@ -557,7 +559,7 @@ export function FrontDeskArrivalDetailSheet({
                                     day: "numeric",
                                     hour: "numeric",
                                     minute: "2-digit",
-                                    timeZone: "UTC",
+                                    timeZone,
                                   })}
                                 </td>
                                 <td className="px-3 py-2 text-slate-800">

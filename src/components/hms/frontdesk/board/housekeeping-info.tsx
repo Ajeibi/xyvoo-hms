@@ -1,5 +1,6 @@
 import type { HousekeepingTaskInfo } from "@/lib/hms/front-desk-board";
-import { formatBoardDateTime } from "@/lib/hms/front-desk-board";
+import { formatBoardMoment } from "@/lib/hms/front-desk-board";
+import { useHotelTimeZone } from "@/components/hms/HotelTimeZone";
 
 export function HousekeepingInfoBlock({
   unitStatus,
@@ -8,6 +9,7 @@ export function HousekeepingInfoBlock({
   unitStatus: string;
   task: HousekeepingTaskInfo | null;
 }) {
+  const timeZone = useHotelTimeZone();
   const show =
     task ||
     unitStatus === "dirty" ||
@@ -37,20 +39,20 @@ export function HousekeepingInfoBlock({
         {task?.dueBy ? (
           <div className="flex justify-between gap-4">
             <dt className="text-slate-500">Due by</dt>
-            <dd className="font-medium">{formatBoardDateTime(task.dueBy)}</dd>
+            <dd className="font-medium">{formatBoardMoment(task.dueBy, timeZone)}</dd>
           </div>
         ) : null}
         <div className="flex justify-between gap-4">
           <dt className="text-slate-500">Started</dt>
-          <dd>{task?.startedAt ? formatBoardDateTime(task.startedAt) : "—"}</dd>
+          <dd>{task?.startedAt ? formatBoardMoment(task.startedAt, timeZone) : "—"}</dd>
         </div>
         <div className="flex justify-between gap-4">
           <dt className="text-slate-500">Cleaned</dt>
-          <dd>{task?.completedAt ? formatBoardDateTime(task.completedAt) : "—"}</dd>
+          <dd>{task?.completedAt ? formatBoardMoment(task.completedAt, timeZone) : "—"}</dd>
         </div>
         <div className="flex justify-between gap-4">
           <dt className="text-slate-500">Inspected</dt>
-          <dd>{task?.inspectedAt ? formatBoardDateTime(task.inspectedAt) : "—"}</dd>
+          <dd>{task?.inspectedAt ? formatBoardMoment(task.inspectedAt, timeZone) : "—"}</dd>
         </div>
         <div className="flex justify-between gap-4">
           <dt className="text-slate-500">Assigned</dt>

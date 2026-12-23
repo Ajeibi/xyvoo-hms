@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { getHotelTimeZone } from "@/lib/hms/business-date";
 import { getActiveCashFloatSession } from "@/lib/hms/folio";
 import { expectedCardInFloat, expectedCashInFloat } from "@/lib/hms/folio-refunds";
 import { recordAudit } from "@/lib/hms/audit";
@@ -387,8 +388,10 @@ export async function staleOpenShifts(service: SupabaseClient, tenantId: string,
 }
 
 /** Raises the alert for each stale shift (once every twelve hours each). Called when the Cashier home is opened. */
-export async function alertStaleShifts(tenantId: string, stale: ShiftRow[]) {
+export async function alertStaleShifts(service: SupabaseClient, tenantId: string, stale: ShiftRow[]) {
+  if (!stale.length) return;
+  const timeZone = await getHotelTimeZone(service, tenantId);
   for (const s of stale) {
-    await alertShiftLeftOpen({ tenantId, shiftId: s.id, cashierId: s.opened_by, cashierName: s.opened_by_name ?? "A cashier", openedAt: s.opened_at });
+    await alertShiftLeftOpen({ tenantId, shiftId: s.id, cashierId: s.opened_by, cashierName: s.opened_by_name ?? "A cashier", openedAt: s.opened_at, timeZone });
   }
 }

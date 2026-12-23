@@ -7,7 +7,8 @@ import { rotateRoomKeySafely } from "@/lib/hms/room-orders/access";
 import { syncLoyaltyEarnings } from "@/lib/hms/guest-loyalty";
 import { requestStayFeedback } from "@/lib/hms/stay-feedback";
 import { isAdminLikeRole } from "@/lib/hms/department-access";
-import { getFolioForReservation, getTenantFolioSettings, adjustFolioForEarlyCheckout } from "@/lib/hms/folio";
+import { EARLY_CHECKOUT_ADJUSTMENT_REF, getFolioForReservation, getTenantFolioSettings, adjustFolioForEarlyCheckout, verifyManagerPin } from "@/lib/hms/folio";
+import { tellManager } from "@/lib/hms/manager/notices";
 import { normalizePricingSetup } from "@/lib/hms/room-pricing";
 import {
   postExtraNightCharges,
@@ -34,6 +35,8 @@ const CheckoutSchema = offlineMetaSchema
     roomCode: z.string().min(1).max(20).optional(),
     notes: z.string().max(500).optional(),
     overrideBalance: z.boolean().optional(),
+    /** Needed with overrideBalance from anyone but an owner or admin. */
+    managerPin: z.string().max(20).optional(),
     /** Offline: the balance the device showed when the guest left (from its saved copy). */
     localBalance: z.number().optional(),
   })
@@ -70,7 +73,7 @@ export async function POST(req: Request) {
       handler: (ctx) => checkOut(req, body, auth, ctx, refusal),
     });
     // The checkout dialog shows the amount due beside the refusal.
-    if ((out.body.code === "balance_due" || out.body.code === "payment_rejected") && refusal.balance != null) out.body.balance = refusal.balance;
+    if ((out.body.code === "balance_due" || out.body.code === "payment_rejected" || out.body.code === "manager_pin") && refusal.balance != null) out.body.balance = refusal.balance;
     // An owner or admin may let the guest leave owing, once they have seen the amount and said yes.
     if (out.body.code === "balance_due" && refusal.canConfirm) out.body.canConfirm = true;
     return NextResponse.json(out.body, { status: out.status });
@@ -199,6 +202,16 @@ async function checkOut(
     }
 
     const folio = await getFolioForReservation(auth.service, auth.tenant.id, reservation.id);
+    // An earlier try may have credited the unused nights and then been held up (money still owed). The stay's own
+    // nights and room charge were not cut then, so they are cut now, by the nights that credit was for.
+    if (earlyCheckoutCredit === 0) {
+      const earlier = folio.lines.filter((l) => !l.voided_at && l.reference === EARLY_CHECKOUT_ADJUSTMENT_REF && Number(l.metadata?.bookedNights) === reservation.nights);
+      const stayed = Number(earlier[0]?.metadata?.actualNights);
+      if (stayed > 0 && stayed < reservation.nights) {
+        actualStayNights = stayed;
+        earlyCheckoutCredit = Math.round(earlier.reduce((s, l) => s + Math.abs(Number(l.amount)), 0) * 100) / 100;
+      }
+    }
     const settings = await getTenantFolioSettings(auth.service, auth.tenant.id);
 
     // Windows linked to a company account are billed to it; the guest settles the rest.
@@ -225,15 +238,21 @@ async function checkOut(
       }
     }
     // A check-out that waited on a device stands: the guest has gone. What is still owed is flagged below.
-    if (
-      dueNow > 0.01 &&
-      !ctx.tookOffline &&
-      !settings.allowCheckoutWithBalance &&
-      !body.overrideBalance
-    ) {
+    const leavesOwing = dueNow > 0.01 && !ctx.tookOffline && !settings.allowCheckoutWithBalance;
+    if (leavesOwing) {
       refusal.balance = dueNow;
-      refusal.canConfirm = isAdminLikeRole(auth.role);
-      return { refused: "Outstanding folio balance must be settled before checkout.", code: "balance_due", status: 409 };
+      if (!body.overrideBalance) {
+        refusal.canConfirm = isAdminLikeRole(auth.role);
+        return { refused: "Outstanding folio balance must be settled before checkout.", code: "balance_due", status: 409 };
+      }
+      // Ticking the box is not enough: a manager has to agree, by doing it themself or with their PIN.
+      if (!(await verifyManagerPin(auth.service, auth.tenant.id, body.managerPin, auth.role))) {
+        return {
+          refused: body.managerPin?.trim() ? "That manager PIN isn't right." : "Letting a guest leave with money owed needs a manager's PIN.",
+          code: "manager_pin",
+          status: 403,
+        };
+      }
     }
 
     let unitCode: string | null = null;
@@ -403,8 +422,11 @@ async function checkOut(
       action: "checkout_completed",
       entityType: "reservation",
       entityId: reservation.id,
-      after: { room_code: roomCode, status: "checked_out" },
+      after: { room_code: roomCode, status: "checked_out", ...(leavesOwing ? { left_owing: dueNow } : {}) },
     });
+    if (leavesOwing) {
+      await tellManager(auth, { type: "guest_left_owing", what: "Guest left with money owed", amount: dueNow, currency, reason: `${guestName}, room ${roomCode}`, entityType: "reservation", entityId: reservation.id });
+    }
 
     await notifyCheckoutCompleted({
       tenantId: auth.tenant.id,

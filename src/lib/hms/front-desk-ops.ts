@@ -1,3 +1,4 @@
+import { DEFAULT_FB_TIME_ZONE } from "@/lib/hms/fb-price-rules";
 import { recordAudit } from "@/lib/hms/audit";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { departmentScopeForRole } from "@/lib/hms/guest-services-rbac";
@@ -53,10 +54,13 @@ export function formatAuditMessage(params: {
   before?: Record<string, unknown> | null;
   after?: Record<string, unknown> | null;
   createdAt: string;
+  /** The hotel's time zone. */
+  timeZone?: string;
 }) {
   const time = new Date(params.createdAt).toLocaleTimeString("en-US", {
     hour: "numeric",
     minute: "2-digit",
+    timeZone: params.timeZone ?? DEFAULT_FB_TIME_ZONE,
   });
   if (params.entityType === "room_unit" && params.before?.status && params.after?.status) {
     return `${params.actorName} changed Room ${params.after.room_code ?? params.before.room_code ?? "?"} from ${params.before.status} → ${params.after.status} at ${time}`;

@@ -67,6 +67,7 @@ export const NOTICE_TYPES = [
   "charge_voided",
   "tips_paid_out",
   "stock_bought_direct",
+  "guest_left_owing",
   "hr_leave_request",
   "hr_leave_decided",
   "hr_shift_swap",

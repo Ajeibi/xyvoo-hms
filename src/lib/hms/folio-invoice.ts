@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { getHotelTimeZone, hotelWallClockIso } from "@/lib/hms/business-date";
 import { EARLY_CHECKOUT_ADJUSTMENT_REF, fetchFolioLines, isBookedStayLine, stayLinePart, type FolioLineRow } from "@/lib/hms/folio";
 import { EXTRA_NIGHT_REF_PREFIX } from "@/lib/hms/folio-extra-nights";
 import { DISCOUNT_REF_PREFIX } from "@/lib/hms/folio-discounts";
@@ -201,6 +202,11 @@ export async function loadInvoiceData(supabase: SupabaseClient, tenantId: string
     fetchFolioLines(supabase, tenantId, reservationId),
   ]);
 
+  // Real moments (check-in, check-out, each line) are turned to the hotel's clock, the way booked times are already kept,
+  // so everything on the invoice prints the same way.
+  const timeZone = await getHotelTimeZone(supabase, tenantId);
+  const atHotel = (iso: string) => hotelWallClockIso(new Date(iso), timeZone);
+
   const embeds = (r.reservation_guests ?? []) as { is_primary: boolean; guests: GuestEmbed | GuestEmbed[] | null }[];
   const primary = embeds.find((e) => e.is_primary) ?? embeds[0];
   const g = Array.isArray(primary?.guests) ? primary?.guests[0] : primary?.guests;
@@ -213,7 +219,7 @@ export async function loadInvoiceData(supabase: SupabaseClient, tenantId: string
     .filter((v) => v && !address.toLowerCase().includes(v.toLowerCase()));
   const place = [address, ...extras].filter(Boolean).join(", ");
   return {
-    ...buildInvoiceBody(lines),
+    ...buildInvoiceBody(lines.map((l) => ({ ...l, created_at: atHotel(l.created_at) }))),
     hotelName: (tenant?.display_name as string) || (tenant?.name as string) || "Hotel",
     logoUrl: (tenant?.logo_url as string | null) ?? null,
     hotelLines: [place, profile?.contact_phone ? `Phone ${profile.contact_phone}` : ""].filter(Boolean) as string[],
@@ -236,9 +242,9 @@ export async function loadInvoiceData(supabase: SupabaseClient, tenantId: string
     confirmationCode: r.confirmation_code as string,
     folioNumber: r.folio_number as string,
     invoiceNumber,
-    issuedAt: issuedAt ?? new Date().toISOString(),
-    arrivalAt: (r.checked_in_at as string | null) ?? (r.arrival_at as string | null) ?? null,
-    departureAt: (r.checked_out_at as string | null) ?? (r.departure_at as string | null) ?? null,
+    issuedAt: atHotel(issuedAt ?? new Date().toISOString()),
+    arrivalAt: (r.checked_in_at ? atHotel(r.checked_in_at as string) : null) ?? (r.arrival_at as string | null) ?? null,
+    departureAt: (r.checked_out_at ? atHotel(r.checked_out_at as string) : null) ?? (r.departure_at as string | null) ?? null,
     nights: Number(r.nights) || 0,
     isFinal,
   };

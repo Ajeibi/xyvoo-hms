@@ -5,6 +5,7 @@ import HMSLayout from "@/components/hms/HMSLayout";
 import { HmsCard, HmsEmptyState, HmsIconBadge, HmsPage, HmsPageHeader, HmsPill, HmsStatStrip, HmsStatTile, hmsButton } from "@/components/hms/hms-ui";
 import { getHmsAccessContext } from "@/lib/hms/access";
 import { getHotelTenantBySlug } from "@/lib/hms/data";
+import { getHotelTimeZone } from "@/lib/hms/business-date";
 import { listMyWork } from "@/lib/hms/my-work";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 
@@ -19,6 +20,7 @@ const label = (s: string) => s.replace(/_/g, " ").replace(/^./, (c) => c.toUpper
 export default async function MyWorkPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   const [tenant, access] = await Promise.all([getHotelTenantBySlug(slug), getHmsAccessContext(slug)]);
+  const timeZone = tenant ? await getHotelTimeZone(createServerSupabaseClient(), tenant.id) : undefined;
   const items = tenant && access.userId ? await listMyWork(createServerSupabaseClient(), tenant.id, slug, access.userId) : [];
 
   const overdue = items.filter((i) => i.dueAt && isLate(i.dueAt)).length;
@@ -26,7 +28,7 @@ export default async function MyWorkPage({ params }: { params: Promise<{ slug: s
   const kindLabel = { housekeeping: "Housekeeping", cashier: "Cashier", guest_request: "Guest request" } as const;
   const kindIcon = { housekeeping: BedDouble, cashier: Wallet, guest_request: ConciergeBell } as const;
   const kindMeaning = { housekeeping: "care", cashier: "money", guest_request: "guests" } as const;
-  const due = (iso: string) => new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const due = (iso: string) => new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone });
 
   return (
     <HMSLayout slug={slug} requiredSection="my-work">

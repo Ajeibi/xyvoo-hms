@@ -2,19 +2,20 @@
 
 import type { StaySummary } from "@/lib/hms/folio-stay-summary";
 import { formatPricingAmount } from "@/lib/hms/room-pricing";
+import { useHotelTimeZone } from "@/components/hms/HotelTimeZone";
 
 /*
  * The checkout screen's picture of the stay and its bill, in plain words: what was booked, the
  * discount given at check-in, how many nights the guest stayed, and every amount that makes up
- * the balance. Times are wall-clock stored as UTC, like the rest of the front desk.
+ * the balance. Booked dates are wall-clock stored as UTC; check-in and payments are real moments, shown in hotel time.
  */
 
-function day(iso: string | null) {
+function day(iso: string | null, timeZone = "UTC") {
   if (!iso) return "—";
-  return new Date(iso).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+  return new Date(iso).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone });
 }
 
-function dayAndTime(iso: string | null) {
+function dayAndTime(iso: string | null, timeZone: string) {
   if (!iso) return "—";
   return new Date(iso).toLocaleString("en-GB", {
     weekday: "short",
@@ -22,7 +23,7 @@ function dayAndTime(iso: string | null) {
     month: "short",
     hour: "2-digit",
     minute: "2-digit",
-    timeZone: "UTC",
+    timeZone,
   });
 }
 
@@ -70,6 +71,7 @@ export function CheckoutStayBill({
   /** Parts of the bill sent to company accounts at check-out. */
   toAccounts?: { window: string; payerName: string; amount: number }[];
 }) {
+  const timeZone = useHotelTimeZone();
   const leaving = leavingText(stay);
   const discount = stay.checkInDiscount;
   const leftToPay = Math.round((stay.balanceAtCheckout - toAccounts.reduce((s, a) => s + a.amount, 0)) * 100) / 100;
@@ -87,7 +89,7 @@ export function CheckoutStayBill({
             {stay.arrivalDate ? `, ${day(stay.arrivalDate)} to ${day(stay.departureDate)}` : `, leaving ${day(stay.departureDate)}`}
           </dd>
           <dt className="text-slate-600">Checked in</dt>
-          <dd className="text-slate-900">{dayAndTime(stay.checkedInAt)}</dd>
+          <dd className="text-slate-900">{dayAndTime(stay.checkedInAt, timeZone)}</dd>
           {leaving ? (
             <>
               <dt className="text-slate-600">If they leave now</dt>
@@ -161,20 +163,20 @@ export function CheckoutStayBill({
               <Row
                 key={d.id}
                 label={d.description.startsWith("Discount") ? d.description : `Discount: ${d.description}`}
-                detail={`Given ${day(d.createdAt)}${d.withTaxes ? ", with the taxes on it" : ""}`}
+                detail={`Given ${day(d.createdAt, timeZone)}${d.withTaxes ? ", with the taxes on it" : ""}`}
                 amount={d.amount}
                 currency={currency}
                 credit
               />
             ))}
             {stay.payments.map((p) => (
-              <Row key={p.id} label={`Paid, ${p.method.toLowerCase()}`} detail={dayAndTime(p.createdAt)} amount={p.amount} currency={currency} credit />
+              <Row key={p.id} label={`Paid, ${p.method.toLowerCase()}`} detail={dayAndTime(p.createdAt, timeZone)} amount={p.amount} currency={currency} credit />
             ))}
             {toAccounts.map((a) => (
               <Row key={`account-${a.window}`} label={`Billed to ${a.payerName}`} detail="Sent to their company account at check-out" amount={a.amount} currency={currency} credit />
             ))}
             {stay.refunds.map((r) => (
-              <Row key={r.id} label={r.description} detail={`Handed back ${day(r.createdAt)}`} amount={r.amount} currency={currency} />
+              <Row key={r.id} label={r.description} detail={`Handed back ${day(r.createdAt, timeZone)}`} amount={r.amount} currency={currency} />
             ))}
           </tbody>
           <tfoot>

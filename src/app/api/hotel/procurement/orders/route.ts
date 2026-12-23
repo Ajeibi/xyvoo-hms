@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { createPurchaseOrder, listPurchaseOrders } from "@/lib/hms/procurement-orders";
 import type { PurchaseOrderStatus } from "@/lib/hms/procurement-types";
+import { normalizePricingSetup } from "@/lib/hms/room-pricing";
 
 const STATUS_VALUES = [
   "draft",
@@ -76,12 +77,20 @@ export async function POST(req: Request) {
     const auth = await requireHotelApiMember(body.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
+    // An order in another currency needs its rate, or its goods would enter stock at the wrong cost. In the hotel's own there is none.
+    const base = normalizePricingSetup(auth.tenant.pricing_setup).currency;
+    const currency = body.currency?.trim().toUpperCase() || base;
+    const foreign = currency !== base;
+    if (foreign && (!body.fxRate || body.fxRate === 1)) {
+      return NextResponse.json({ error: `Enter the exchange rate: how many ${base} make 1 ${currency}.` }, { status: 400 });
+    }
+
     const { order, error } = await createPurchaseOrder(auth.service, {
       tenantId: auth.tenant.id,
       vendorId: body.vendorId,
       department: body.department,
-      currency: body.currency,
-      fxRate: body.fxRate,
+      currency,
+      fxRate: foreign ? body.fxRate : 1,
       tax: body.tax,
       expectedDeliveryDate: body.expectedDeliveryDate,
       notes: body.notes,

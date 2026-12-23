@@ -203,11 +203,14 @@ export async function receiveAgainstPurchaseOrder(
     locationId: string;
     receivedBy: string;
     receivedByName?: string | null;
+    /** The hotel's own currency, which stock is valued in. */
+    baseCurrency: string;
     notes?: string;
     lines: ProcurementReceiptLineInput[];
   },
 ): Promise<{ receipt: ProcurementReceipt | null; error: string | null; billNote?: string | null }> {
   if (!params.lines.length) return { receipt: null, error: "Add at least one item received." };
+  const round2 = (n: number) => Math.round(n * 100) / 100;
 
   // A line that fails its quality checklist can't silently post to stock in full — the
   // receiver must account for the failure as a rejected quantity. Without this, qtyAccepted
@@ -261,16 +264,19 @@ export async function receiveAgainstPurchaseOrder(
   // check below run (and potentially fail the whole call) before stock actually moves, so a
   // misconfigured chart of accounts never leaves goods received with no ledger trail possible.
   const totalAcceptedValue = params.lines.reduce((sum, l) => sum + Math.max(l.qtyReceived - l.qtyRejected, 0) * l.unitCost, 0);
+  // "1 of the order's currency = fx_rate of the hotel's own". Stock is always valued in the hotel's own currency,
+  // so every cost from the order is converted before it reaches the store.
   const poFxRate = num(po.fx_rate) || 1;
+  const poCurrency = (po.currency as string) || params.baseCurrency;
+  const rateMissing = poCurrency !== params.baseCurrency && poFxRate === 1;
+  const stockCost = (unitCost: number) => round2(unitCost * poFxRate);
   let billAccounts: { inventoryAccountId: string; apAccountId: string } | null = null;
   let billSkipReason: string | null = null;
   if (totalAcceptedValue > 0) {
-    if (poFxRate !== 1) {
-      // Receiving still succeeds and stock still moves — only the auto-bill is skipped.
-      // Auto-posting a correctly fx-converted GL entry against unconverted stock valuation
-      // (procurement-receiving overwrites unit_cost in the PO's own currency, not base
-      // currency) would create a new, silent GL-vs-stock mismatch that can't happen today.
-      billSkipReason = "This purchase order is in a foreign currency — create the vendor bill manually in Accounts.";
+    if (rateMissing) {
+      // An order raised in another currency with no exchange rate: the goods are here, so they are counted in, but
+      // what they cost in the hotel's currency is unknown. The item keeps its cost and no bill is guessed.
+      billSkipReason = `This order is in ${poCurrency} with no exchange rate, so the item costs were left as they were. Create the vendor bill in Accounts with the right rate.`;
     } else {
       const [inventoryAccountId, apAccountId] = await Promise.all([
         getAccountIdByCode(supabase, params.tenantId, "1400"),
@@ -314,7 +320,7 @@ export async function receiveAgainstPurchaseOrder(
       purchase_order_line_id: l.purchaseOrderLineId,
       item_id: l.itemId,
       qty_received: l.qtyReceived,
-      unit_cost: l.unitCost,
+      unit_cost: rateMissing ? 0 : stockCost(l.unitCost),
       qty_rejected: l.qtyRejected,
       discrepancy_type: l.discrepancyType,
       quality_passed: l.qualityPassed,
@@ -335,18 +341,18 @@ export async function receiveAgainstPurchaseOrder(
         locationId: params.locationId,
         movementType: "receipt",
         qty: qtyAccepted,
-        unitCost: line.unitCost,
+        unitCost: rateMissing ? undefined : stockCost(line.unitCost),
         referenceType: "purchase_order",
         referenceId: params.poId,
         performedBy: params.receivedBy,
       });
       if (result.error) return { receipt: null, error: `${line.itemId}: ${result.error}` };
 
-      if (line.unitCost > 0) {
+      if (line.unitCost > 0 && !rateMissing) {
         await supabase
           .schema("hotel")
           .from("inventory_items")
-          .update({ unit_cost: line.unitCost, updated_at: new Date().toISOString() })
+          .update({ unit_cost: stockCost(line.unitCost), updated_at: new Date().toISOString() })
           .eq("id", line.itemId)
           .eq("tenant_id", params.tenantId);
       }

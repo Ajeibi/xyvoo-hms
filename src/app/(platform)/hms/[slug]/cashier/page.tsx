@@ -38,7 +38,7 @@ async function Body({ slug, page }: { slug: string; page: NonNullable<Awaited<Re
   // A shift left open past its day: tell the person who opened it (and managers), once a day.
   const { start } = zonedDayBounds(info.businessDate, info.timeZone);
   try {
-    await alertStaleShifts(auth.tenant.id, await staleOpenShifts(auth.service, auth.tenant.id, start, auth.seesAll ? null : auth.user.id));
+    await alertStaleShifts(auth.service, auth.tenant.id, await staleOpenShifts(auth.service, auth.tenant.id, start, auth.seesAll ? null : auth.user.id));
   } catch {
     // An alert that can't be sent must never stop the page.
   }

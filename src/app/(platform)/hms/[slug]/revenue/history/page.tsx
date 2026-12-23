@@ -2,6 +2,7 @@ import { History } from "lucide-react";
 import { HmsCard, HmsEmptyState } from "@/components/hms/hms-ui";
 import { RevenueShell } from "@/components/hms/revenue/RevenueShell";
 import { getHotelTenantBySlug } from "@/lib/hms/data";
+import { getHotelTimeZone } from "@/lib/hms/business-date";
 import { normalizePricingSetup } from "@/lib/hms/room-pricing";
 import { RATE_ACTIONS, describeRateChange } from "@/lib/hms/rates/history";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
@@ -13,7 +14,8 @@ export default async function RateHistoryPage({ params }: { params: Promise<{ sl
     if (!tenant) return <HmsEmptyState art="page" meaning="money" title="We couldn't find this hotel" description="Check the web address, or go back to your dashboard and try again." />;
     const currency = normalizePricingSetup(tenant.pricing_setup).currency;
     const db = createServerSupabaseClient();
-    const [{ data: logs }, { data: profiles }] = await Promise.all([
+    const [timeZone, { data: logs }, { data: profiles }] = await Promise.all([
+      getHotelTimeZone(db, tenant.id),
       db
         .schema("hotel")
         .from("audit_logs")
@@ -37,7 +39,7 @@ export default async function RateHistoryPage({ params }: { params: Promise<{ sl
               <p className="text-slate-900">{describeRateChange(r.action as string, r.before_state as Record<string, unknown> | null, r.after_state as Record<string, unknown> | null, currency)}</p>
               <p className="text-xs text-slate-600">
                 {r.actor_user_id ? names.get(r.actor_user_id as string) ?? "Staff" : "System"} ·{" "}
-                {new Date(r.created_at as string).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}
+                {new Date(r.created_at as string).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone })}
               </p>
             </li>
           ))}

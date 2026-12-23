@@ -3,6 +3,9 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getHmsAccessContext } from "@/lib/hms/access";
 import { getHotelTenantBySlug } from "@/lib/hms/data";
+import { getHotelTimeZone } from "@/lib/hms/business-date";
+import { DEFAULT_FB_TIME_ZONE } from "@/lib/hms/fb-price-rules";
+import { HotelTimeZoneProvider } from "@/components/hms/HotelTimeZone";
 import { listUserPlaces } from "@/lib/hms/groups/group-access";
 import { normalizePricingSetup } from "@/lib/hms/room-pricing";
 import HMSLayoutShell from "@/components/hms/HMSLayoutShell";
@@ -90,11 +93,12 @@ export default async function HmsSlugLayout({
   // Any failure (migration not run yet) just leaves the lock off.
   let lockPeople: LockPerson[] = [];
   let idleLockMinutes = 0;
+  let timeZone = DEFAULT_FB_TIME_ZONE;
   if (tenant) {
     const sessionUserId = access.sessionUserId ?? access.userId;
     try {
       const service = createServerSupabaseClient();
-      const [people, settings] = await Promise.all([
+      const [people, settings, hotelZone] = await Promise.all([
         listSwitchablePeople(service, tenant.id, sessionUserId),
         service
           .schema("hotel")
@@ -102,7 +106,9 @@ export default async function HmsSlugLayout({
           .select("idle_lock_enabled, idle_lock_minutes")
           .eq("tenant_id", tenant.id)
           .maybeSingle(),
+        getHotelTimeZone(service, tenant.id),
       ]);
+      timeZone = hotelZone;
       lockPeople = people;
       const enabled = settings.error ? true : (settings.data?.idle_lock_enabled ?? true);
       const minutes = settings.error ? 5 : (settings.data?.idle_lock_minutes ?? 5);
@@ -164,7 +170,7 @@ export default async function HmsSlugLayout({
           </div>
         }
       >
-        {children}
+        <HotelTimeZoneProvider timeZone={timeZone}>{children}</HotelTimeZoneProvider>
       </Suspense>
     </HMSLayoutShell>
     {access.supportUntil ? <SupportBanner tenantName={access.hotelDisplayName} until={access.supportUntil} product="hotel" /> : null}

@@ -590,6 +590,8 @@ export function computeEarlyCheckoutCredit(
   // The credit split by what it comes off (room, service charge, levy, VAT), so the tax on the
   // bill stays right. Rounding is settled on the room part.
   const parts: { part: string; amount: number }[] = [];
+  // How much room discount the credited nights carried. The credit is that much smaller than the nights' full price.
+  let roomDiscountUndone = 0;
   if (unusedNights > 0 && !alreadyCredited && stayCharges.length > 0) {
     const currentStayTotal = stayCharges.reduce((s, l) => s + l.amount, 0);
     const targetTotal = Math.round(currentStayTotal * (actualNights / bookedNights) * 100) / 100;
@@ -598,6 +600,8 @@ export function computeEarlyCheckoutCredit(
     if (creditAmount > 0) {
       const byPart = new Map<string, number>();
       for (const l of stayCharges) byPart.set(stayLinePart(l), (byPart.get(stayLinePart(l)) ?? 0) + l.amount);
+      const roomDiscount = stayCharges.reduce((s, l) => (l.kind === "discount" && stayLinePart(l) === "room" ? s + Math.abs(l.amount) : s), 0);
+      roomDiscountUndone = Math.round(roomDiscount * (unusedNights / bookedNights) * 100) / 100;
       let allotted = 0;
       for (const [part, total] of byPart) {
         if (part === "room") continue;
@@ -610,7 +614,7 @@ export function computeEarlyCheckoutCredit(
       parts.unshift({ part: "room", amount: Math.round((creditAmount - allotted) * 100) / 100 });
     }
   }
-  return { bookedNights, actualNights, unusedNights, creditAmount, alreadyCredited, parts };
+  return { bookedNights, actualNights, unusedNights, creditAmount, alreadyCredited, parts, roomDiscountUndone };
 }
 
 /**
@@ -630,7 +634,7 @@ export async function adjustFolioForEarlyCheckout(
   },
 ): Promise<{ adjusted: boolean; unusedNights: number; creditAmount: number; actualNights: number }> {
   const lines = await fetchFolioLines(supabase, params.tenantId, params.reservationId);
-  const { bookedNights, actualNights, unusedNights, creditAmount, parts } = computeEarlyCheckoutCredit(lines, params);
+  const { bookedNights, actualNights, unusedNights, creditAmount, parts, roomDiscountUndone } = computeEarlyCheckoutCredit(lines, params);
 
   if (creditAmount <= 0) {
     return { adjusted: false, unusedNights, creditAmount: 0, actualNights };
@@ -663,7 +667,7 @@ export async function adjustFolioForEarlyCheckout(
         reference: EARLY_CHECKOUT_ADJUSTMENT_REF,
         split_leg: "guest",
         currency_code: params.currencyCode ?? "NGN",
-        metadata: { part: p.part, bookedNights, actualNights, unusedNights },
+        metadata: { part: p.part, bookedNights, actualNights, unusedNights, ...(p.part === "room" && roomDiscountUndone > 0 ? { roomDiscountUndone } : {}) },
       })),
     );
 

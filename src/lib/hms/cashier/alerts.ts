@@ -1,3 +1,4 @@
+import { hotelDateTime } from "@/lib/hms/business-date";
 import { sendAlert } from "@/lib/hms/alerts";
 
 /*
@@ -22,12 +23,12 @@ export async function alertVarianceFlagged(p: { tenantId: string; shiftId: strin
   });
 }
 
-export async function alertShiftLeftOpen(p: { tenantId: string; shiftId: string; cashierId: string | null; cashierName: string; openedAt: string }) {
+export async function alertShiftLeftOpen(p: { tenantId: string; shiftId: string; cashierId: string | null; cashierName: string; openedAt: string; timeZone: string }) {
   return sendAlert({
     tenantId: p.tenantId,
     type: "cashier_shift_left_open",
     title: `Shift left open: ${p.cashierName}`,
-    body: `${p.cashierName} opened a shift on ${p.openedAt.slice(0, 16).replace("T", " ")} and has not closed it. Count the cash and close it.`,
+    body: `${p.cashierName} opened a shift on ${hotelDateTime(p.openedAt, p.timeZone)} and has not closed it. Count the cash and close it.`,
     severity: "warning",
     entityType: "cash_float_session",
     entityId: p.shiftId,

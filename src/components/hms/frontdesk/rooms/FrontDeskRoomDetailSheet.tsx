@@ -25,7 +25,8 @@ import {
 } from "@/lib/hms/room-detail-cache";
 import type { RoomsRoleCapabilities } from "@/lib/hms/rooms-rbac";
 import type { FrontDeskRoomBoardItem } from "@/lib/hms/front-desk-board";
-import { formatBoardDateTime } from "@/lib/hms/front-desk-board";
+import { formatBoardDateTime, formatBoardMoment } from "@/lib/hms/front-desk-board";
+import { useHotelTimeZone } from "@/components/hms/HotelTimeZone";
 import { formatPricingAmount } from "@/lib/hms/room-pricing";
 import { FrontDeskRoomFlagsEditor } from "../board/FrontDeskRoomFlagsEditor";
 import { ROOM_STATUS_CELL_CLASS } from "../board/status-styles";
@@ -86,6 +87,7 @@ export function FrontDeskRoomDetailSheet({
   currency: string;
   onOpenOp: (action: RoomOpsAction) => void;
 }) {
+  const timeZone = useHotelTimeZone();
   const [detail, setDetail] = useState<RoomDetailPayload | null>(null);
   const [history, setHistory] = useState<{
     audit: { id: string; message: string; createdAt: string }[];
@@ -490,7 +492,7 @@ export function FrontDeskRoomDetailSheet({
                     <div>
                       <p className="text-xs text-slate-500">Due by</p>
                       <p className="font-medium">
-                        {formatBoardDateTime(detail.housekeepingDetail.dueBy)}
+                        {formatBoardMoment(detail.housekeepingDetail.dueBy, timeZone)}
                       </p>
                     </div>
                   ) : null}
@@ -498,7 +500,7 @@ export function FrontDeskRoomDetailSheet({
                     <div>
                       <p className="text-xs text-slate-500">Last updated</p>
                       <p className="font-medium">
-                        {formatBoardDateTime(detail.housekeepingDetail.updatedAt)}
+                        {formatBoardMoment(detail.housekeepingDetail.updatedAt, timeZone)}
                       </p>
                     </div>
                   ) : null}
@@ -563,7 +565,7 @@ export function FrontDeskRoomDetailSheet({
                       {formatBoardDateTime(stay.departureAt)}
                     </p>
                     {stay.checkInAt ? (
-                      <p className="text-slate-600">Checked in {formatBoardDateTime(stay.checkInAt)}</p>
+                      <p className="text-slate-600">Checked in {formatBoardMoment(stay.checkInAt, timeZone)}</p>
                     ) : null}
                     <p className="text-slate-600">{stay.paymentLabel}</p>
                     <p className="text-slate-600">
@@ -948,7 +950,7 @@ export function FrontDeskRoomDetailSheet({
                       ? (history?.hkCleans ?? []).map((h) => (
                           <li key={h.id} className="border-l-2 border-slate-200 pl-3">
                             {h.status.replace(/_/g, " ")} · {h.priorityLevel ?? "normal"} ·{" "}
-                            {formatBoardDateTime(h.updatedAt)}
+                            {formatBoardMoment(h.updatedAt, timeZone)}
                           </li>
                         ))
                       : null}

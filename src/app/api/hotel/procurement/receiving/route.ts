@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { listProcurementReceipts, receiveAgainstPurchaseOrder } from "@/lib/hms/procurement-receiving";
+import { normalizePricingSetup } from "@/lib/hms/room-pricing";
 import { offlineMetaSchema, runOfflineAction } from "@/lib/hms/offline-contract";
 
 const QuerySchema = z.object({ slug: z.string().min(1), limit: z.coerce.number().int().positive().max(500).optional() });
@@ -68,6 +69,7 @@ export async function POST(req: Request) {
           locationId: body.locationId,
           receivedBy: auth.user.id,
           receivedByName: auth.actor.name,
+          baseCurrency: normalizePricingSetup(auth.tenant.pricing_setup).currency,
           notes: body.notes,
           lines: body.lines,
         });

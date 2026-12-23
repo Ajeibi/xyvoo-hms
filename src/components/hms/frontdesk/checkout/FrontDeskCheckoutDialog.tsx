@@ -131,6 +131,10 @@ export function FrontDeskCheckoutDialog({
   const [confirmOverrideOpen, setConfirmOverrideOpen] = useState(false);
   /** What the server says is still owed, when an owner or admin may let the guest leave anyway. */
   const [owedToConfirm, setOwedToConfirm] = useState<number | null>(null);
+  /** Someone who isn't an owner or admin needs a manager's PIN to let a guest leave owing. */
+  const [pinNeeded, setPinNeeded] = useState(false);
+  const [managerPin, setManagerPin] = useState("");
+  const [pinError, setPinError] = useState<string | null>(null);
   const [extraNights, setExtraNights] = useState<ExtraNightsInfo | null>(null);
   const [stay, setStay] = useState<StaySummary | null>(null);
   const [guestEmail, setGuestEmail] = useState<string | null>(null);
@@ -159,6 +163,10 @@ export function FrontDeskCheckoutDialog({
     setOverrideBalance(false);
     setCashFloatActive(null);
     setConfirmOverrideOpen(false);
+    setOwedToConfirm(null);
+    setPinNeeded(false);
+    setManagerPin("");
+    setPinError(null);
     setSubmitting(false);
   }, []);
 
@@ -367,6 +375,7 @@ export function FrontDeskCheckoutDialog({
           reservationId,
           roomCode: roomCode || undefined,
           overrideBalance: overrideBalance || leaveOwing != null,
+          managerPin: managerPin.trim() || undefined,
           // What the bill showed on this device: offline, anything still owed stays on the bill after check-out.
           localBalance: Math.round((leaveOwing ?? remainingAfterPayment) * 100) / 100,
         },
@@ -377,6 +386,15 @@ export function FrontDeskCheckoutDialog({
         // Complete again can never record money nobody took.
         setManualPayAmount("");
         setOwedToConfirm(Number(r.data.balance) || 0);
+        return;
+      }
+      if (r.kind === "refused" && r.code === "manager_pin") {
+        await loadFolio(reservationId);
+        setManualPayAmount("");
+        setPinError(managerPin.trim() ? r.message : null);
+        setManagerPin("");
+        setPinNeeded(true);
+        setOwedToConfirm(Number(r.data?.balance) || 0);
         return;
       }
       if (r.kind === "refused") {
@@ -756,7 +774,7 @@ export function FrontDeskCheckoutDialog({
                   onChange={(e) => setOverrideBalance(e.target.checked)}
                 />
                 <span>
-                  Manager override: let the guest leave with money still owed
+                  Manager override: let the guest leave with money still owed. Staff need a manager&apos;s PIN.
                 </span>
               </label>
             </div>
@@ -864,9 +882,32 @@ export function FrontDeskCheckoutDialog({
             {`${guestName || "This guest"}${roomCode ? ` (Room ${roomCode})` : ""} hasn't paid the whole bill. If you check them out now, the amount stays unpaid on their bill.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
+        {pinNeeded ? (
+          <div>
+            <label htmlFor="checkout-owing-pin" className="mb-1 block text-sm font-medium text-slate-800">
+              Manager PIN
+            </label>
+            <Input
+              id="checkout-owing-pin"
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              className="h-11 max-w-48 rounded-xl border-slate-300"
+              value={managerPin}
+              aria-describedby="checkout-owing-pin-hint"
+              aria-invalid={pinError ? true : undefined}
+              onChange={(e) => setManagerPin(e.target.value)}
+            />
+            <p id="checkout-owing-pin-hint" role={pinError ? "alert" : undefined} className={`mt-1 text-xs ${pinError ? "text-red-700" : "text-slate-600"}`}>
+              {pinError ?? "Only a manager can let a guest leave with money owed. Ask one to enter their PIN."}
+            </p>
+          </div>
+        ) : null}
         <AlertDialogFooter>
           <AlertDialogCancel>Go back to the bill</AlertDialogCancel>
-          <AlertDialogAction onClick={() => void completeCheckout(undefined, owedToConfirm ?? 0)}>Check out anyway</AlertDialogAction>
+          <AlertDialogAction disabled={pinNeeded && !managerPin.trim()} onClick={() => void completeCheckout(undefined, owedToConfirm ?? 0)}>
+            Check out anyway
+          </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

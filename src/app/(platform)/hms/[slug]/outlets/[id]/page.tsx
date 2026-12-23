@@ -9,7 +9,7 @@ import { OutletSubNav } from "@/components/hms/outlets/OutletSubNav";
 import { getHmsAccessContext } from "@/lib/hms/access";
 import { getHotelTenantBySlug } from "@/lib/hms/data";
 import { canManageOutlet, outletForPage } from "@/lib/hms/outlet-access";
-import { postingDate } from "@/lib/hms/business-date";
+import { getHotelTimeZone, postingDate } from "@/lib/hms/business-date";
 import { loadOutletsDay } from "@/lib/hms/outlet-reports";
 import { linkFbOutlet } from "@/lib/hms/outlet-fb-link";
 import { outletHomePath, templateLabel } from "@/lib/hms/outlet-keys";
@@ -23,8 +23,6 @@ import { createServerSupabaseClient } from "@/lib/supabase/server";
 export const metadata: Metadata = { title: "Point of sale" };
 
 const TH = "px-5 py-3 font-medium";
-const time = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-const when = (iso: string) => new Date(iso).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
 const fmtQty = (n: number) => new Intl.NumberFormat("en-GB", { maximumFractionDigits: 3 }).format(n);
 
 /** A point of sale's dashboard: the shift, today's takings, stock that needs attention and the latest sales. */
@@ -36,6 +34,9 @@ export default async function OutletHomePage({ params }: { params: Promise<{ slu
   // Not theirs, not this hotel's, or (for staff) paused: back to their own home.
   if (!outlet || !tenant) redirect(access.homePath);
   const base = outletHomePath(slug, outlet.id);
+  const timeZone = await getHotelTimeZone(createServerSupabaseClient(), tenant.id);
+  const time = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone });
+  const when = (iso: string) => new Date(iso).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", timeZone });
   const paused = outlet.status === "paused";
   const pausedWarning = paused ? (
     <HmsWarning title="Paused">Nothing can be sold or bought here until an owner or admin switches it back on. Its records are kept.</HmsWarning>

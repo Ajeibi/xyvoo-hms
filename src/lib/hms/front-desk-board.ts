@@ -1491,6 +1491,7 @@ export async function getFrontDeskBoardData(params: {
     createdAt: n.created_at,
   }));
 
+  const boardZone = await getReportTimeZone(supabase, tenantId);
   const auditFeed: FrontDeskAuditItem[] = (
     (auditRows ?? []) as {
       id: string;
@@ -1512,6 +1513,7 @@ export async function getFrontDeskBoardData(params: {
       before: log.before_state,
       after: log.after_state,
       createdAt: log.created_at,
+      timeZone: boardZone,
     }),
     createdAt: log.created_at,
   }));
@@ -1533,7 +1535,7 @@ export async function getFrontDeskBoardData(params: {
     now,
   );
   try {
-    const tz = await getReportTimeZone(supabase, tenantId);
+    const tz = boardZone;
     const businessDate = (await getBusinessDate(supabase, tenantId, now)).businessDate;
     const today = hotelDate(now, tz);
     const [inventory, period] = await Promise.all([
@@ -1835,6 +1837,12 @@ export async function loadFrontDeskRoomBoardItemForUnit(params: {
   };
 }
 
+/** Booked arrival and departure times, which are kept as the hotel's clock time. For a real moment use formatBoardMoment. */
 export function formatBoardDateTime(iso: string) {
   return formatDateTime(iso);
+}
+
+/** A real moment (a clean finished, a guest checked in) at the hotel's clock. */
+export function formatBoardMoment(iso: string, timeZone: string) {
+  return new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone });
 }

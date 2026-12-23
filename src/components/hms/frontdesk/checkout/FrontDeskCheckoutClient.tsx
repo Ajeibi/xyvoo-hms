@@ -17,12 +17,14 @@ import { formatPricingAmount } from "@/lib/hms/room-pricing";
 import { openCheckoutDialog } from "@/lib/hms/open-checkout-bus";
 import type { CheckoutDueRow } from "@/lib/hms/frontdesk-checkout";
 
+/** Booked times are kept as the hotel's clock time, so they are shown as they stand (UTC). */
 function formatDeparture(iso: string) {
   return new Date(iso).toLocaleString("en-GB", {
     day: "2-digit",
     month: "short",
     hour: "2-digit",
     minute: "2-digit",
+    timeZone: "UTC",
   });
 }
 

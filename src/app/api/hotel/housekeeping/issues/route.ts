@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
+import { getHotelTimeZone, hotelDateTime } from "@/lib/hms/business-date";
 import { getHousekeepingCapabilities } from "@/lib/hms/housekeeping-rbac";
 import { addEvent, createWorkOrder } from "@/lib/hms/maintenance-orders";
 import { runQueueableAction } from "@/lib/hms/pwa/queueable";
@@ -49,7 +50,7 @@ export async function POST(req: Request) {
         if ("error" in stored) return { error: stored.error };
 
         const when =
-          ctx.tookOffline && ctx.offlineAt ? ` (noticed ${ctx.offlineAt.toISOString().slice(0, 16).replace("T", " ")} UTC, sent later)` : "";
+          ctx.tookOffline && ctx.offlineAt ? ` (noticed ${hotelDateTime(ctx.offlineAt, await getHotelTimeZone(auth.service, auth.tenant.id))}, sent later)` : "";
         const description = [body.details?.trim() || null, `Reported by Housekeeping from room ${unit.room_code}${when}.`]
           .filter(Boolean)
           .join("\n");
