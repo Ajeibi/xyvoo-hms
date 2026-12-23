@@ -10,6 +10,7 @@ import { PinField, cashierApi, dateTime, fmt } from "@/components/hms/cashier/ca
 import { checkVariance, countTotal } from "@/lib/hms/cashier/shared";
 import type { ShiftFigures } from "@/lib/hms/cashier/shifts";
 import type { CashierSettings } from "@/lib/hms/cashier/settings";
+import { SHIFT_CHANGED_EVENT } from "@/components/hms/shifts/ShiftButton";
 
 type Handover = { sessionId: string; closedAt: string; closedByName: string; amount: number } | null;
 const KIND_LABEL = { paid_in: "Paid in", paid_out: "Paid out", drop: "Cash drop" } as const;
@@ -90,6 +91,7 @@ export function ShiftPanel({
     close();
     setNotice("Shift open. You can record payments now.");
     router.refresh();
+    window.dispatchEvent(new Event(SHIFT_CHANGED_EVENT));
   }
 
   async function recordEvent() {
@@ -129,6 +131,7 @@ export function ShiftPanel({
     setPin("");
     setNotice(res.data.flagged ? `Shift closed. The count was ${res.data.variance < 0 ? "short" : "over"} by ${fmt(Math.abs(res.data.variance), currency)}, so a manager will review it.` : "Shift closed and locked. The count matched.");
     router.refresh();
+    window.dispatchEvent(new Event(SHIFT_CHANGED_EVENT));
   }
 
   const f = shift?.cash;

@@ -60,6 +60,7 @@ import { ResponsiveTables } from "@/components/hms/ResponsiveTables";
 import { PlaceSwitcher } from "@/components/hms/groups/PlaceSwitcher";
 import type { UserPlace } from "@/lib/hms/groups/group-types";
 import LockScreen, { type LockPerson } from "@/components/hms/LockScreen";
+import { ShiftButton } from "@/components/hms/shifts/ShiftButton";
 
 type HMSLayoutShellProps = {
   children: React.ReactNode;
@@ -485,7 +486,8 @@ export default function HMSLayoutShell({
                 <Menu className="h-5 w-5" />
               </Button>
 
-              <div className="relative min-w-0 w-full max-w-xl">
+              {/* The front desk bar also holds check-in and check-out: the search box gives way until there is room. */}
+              <div className={`relative min-w-0 w-full max-w-xl ${showFrontDeskCta ? "hidden min-[1800px]:block" : ""}`}>
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
                   type="search"
@@ -495,10 +497,11 @@ export default function HMSLayoutShell({
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1 sm:gap-4">
+            <div className="flex shrink-0 items-center gap-1 sm:gap-2 min-[1800px]:gap-4">
               <form id={logoutFormId} action="/auth/logout" method="post" hidden />
               <OfflineStatusChip />
               <AttentionChip slug={slug} />
+              <ShiftButton slug={slug} />
               <PlaceSwitcher places={places} current={{ kind: "hotel", slug }} />
 
               {showFrontDeskCta ? (
@@ -511,7 +514,9 @@ export default function HMSLayoutShell({
                     >
                       <Link href={checkInPath}>
                         <UserPlus className="h-4 w-4" aria-hidden />
-                        Check In Guest
+                        <span>
+                          Check In<span className="hidden min-[1800px]:inline"> Guest</span>
+                        </span>
                       </Link>
                     </Button>
                   ) : null}
@@ -525,7 +530,9 @@ export default function HMSLayoutShell({
                     }}
                   >
                     <LogOut className="h-4 w-4" aria-hidden />
-                    Check Out Guest
+                    <span>
+                      Check Out<span className="hidden min-[1800px]:inline"> Guest</span>
+                    </span>
                   </Button>
                 </>
               ) : null}

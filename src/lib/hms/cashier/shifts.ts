@@ -8,6 +8,7 @@ import type { CashierAuth } from "@/lib/hms/cashier/auth";
 import type { CashierSettings } from "@/lib/hms/cashier/settings";
 import { checkVariance, countTotal } from "@/lib/hms/cashier/shared";
 import { loadShiftSettings, openDeskDrawer } from "@/lib/hms/shifts/money-shift";
+import { linkMoneyShiftClosed, linkMoneyShiftOpened } from "@/lib/hms/shifts/duty";
 
 /*
  * Shifts. A shift is the hotel's existing cash float session (one open per person), extended with paid-ins,
@@ -213,6 +214,8 @@ export async function openShift(auth: CashierAuth, input: { openingBalance: numb
     if (error?.code === "23505") return { ok: false, status: 409, error: deskDrawer ? "Someone else has just opened the desk drawer." : "You already have a shift open." };
     return { ok: false, status: 500, error: error?.message ?? "Could not open the shift." };
   }
+  // The money shift is also the person's duty shift (who's on, handover note).
+  await linkMoneyShiftOpened(auth.service, { tenantId: auth.tenant.id, userId: auth.user.id, userName: auth.actor.name, cashSessionId: data.id as string, department: input.place === "desk" ? "frontdesk" : "cashier" });
   await recordAudit(auth.service, { tenantId: auth.tenant.id, action: "cashier_shift_opened", entityType: "cash_float_session", entityId: data.id as string, after: { openingBalance: opening, carriedFrom: input.carriedFromSessionId ?? null, deskDrawer } });
   return { ok: true, shift: mapShift(data as Record<string, unknown>) };
 }
@@ -326,6 +329,7 @@ export async function closeShift(auth: CashierAuth, settings: CashierSettings, i
       secondApprover: second?.name ?? null,
     },
   });
+  await linkMoneyShiftClosed(auth.service, { tenantId: auth.tenant.id, cashSessionId: target.id, by: { userId: auth.user.id, name: auth.actor.name }, note: input.notes });
   if (flagged) {
     await alertVarianceFlagged({ tenantId: auth.tenant.id, shiftId: target.id, cashierId: target.opened_by, cashierName: target.opened_by_name ?? "A cashier", variance: check.variance, reason: input.varianceReason?.trim() ?? "" });
   }

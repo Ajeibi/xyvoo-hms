@@ -80,6 +80,7 @@ const TYPE_GROUP: Record<string, AlertGroup> = {
   vendor_bill_payment_recorded: "money",
   cashier_variance_flagged: "money",
   cashier_shift_left_open: "money",
+  staff_shift_auto_closed: "other",
   cashier_approval_needed: "money",
   cashier_cashup_review: "money",
   // Payment confirmation (CP-8..CP-10): accounting is asked, the desk went ahead, accounting decided.
@@ -137,6 +138,7 @@ const GROUP_PAGE: Record<AlertGroup, string> = {
 const TYPE_PAGE: Record<string, string> = {
   cashier_variance_flagged: "cashier/shifts",
   cashier_shift_left_open: "cashier/shifts",
+  staff_shift_auto_closed: "shifts",
   cashier_approval_needed: "cashier",
   cashier_cashup_review: "cashier/reconciliation",
   payment_confirmation_waiting: "accounts/confirmations",

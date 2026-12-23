@@ -7,6 +7,9 @@ import { processNoShows, type NoShowOutcome } from "@/lib/hms/night-audit-no-sho
 import { buildAuditReport, emailAuditReport, type AuditReport } from "@/lib/hms/night-audit-report";
 import { postExtraNightsForTenant } from "@/lib/hms/folio-extra-nights";
 import { normalizePricingSetup } from "@/lib/hms/room-pricing";
+import { autoCloseDutyShifts } from "@/lib/hms/shifts/duty";
+import { loadShiftSettings } from "@/lib/hms/shifts/money-shift";
+import { alertStaleShifts, staleOpenShifts } from "@/lib/hms/cashier/shifts";
 
 /*
  * Closing the business day, start to finish: the checks, charging overdue nights, handling
@@ -72,6 +75,18 @@ export async function closeBusinessDay(
 
   const ran = await runNightAudit(service, { tenantId: params.tenantId, auditDate: params.auditDate, createdBy: params.userId, automatic: params.automatic, overrideReason: reason });
   if (!ran.ok) return { ok: false, error: ran.error };
+
+  // Forgotten shifts: duty shifts past the hotel's hours are closed and their head of department told; a drawer still
+  // open is never closed here (cash has to be counted), so its holder and the manager are alerted instead.
+  try {
+    await autoCloseDutyShifts(service, params.tenantId, { now });
+    // A drawer opened for tonight's shift is fine; one open longer than a shift lasts was forgotten.
+    const { autoCloseHours } = await loadShiftSettings(service, params.tenantId);
+    const before = new Date(now.getTime() - autoCloseHours * 3_600_000).toISOString();
+    await alertStaleShifts(params.tenantId, await staleOpenShifts(service, params.tenantId, before, null));
+  } catch (e) {
+    console.warn("[night-audit] shift sweep failed", e);
+  }
 
   // The arrivals check is settled by the no-show step when that is switched on.
   const left = checked.checks.filter((c) => !(settings.processNoShows && c.key === "no_shows"));
