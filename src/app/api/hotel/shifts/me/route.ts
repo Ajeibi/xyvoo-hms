@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { z } from "zod";
 import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { hasFullHotelAccess } from "@/lib/hms/department-access";
@@ -7,6 +7,9 @@ import { departmentsForRoles, isShiftDepartment, SHIFT_DEPARTMENTS, type ShiftDe
 import { autoCloseDutyShifts, endDutyShift, getOpenDutyShift, markHandoverNotesRead, shiftLabel, startDutyShift, tillSessionOpen, unreadHandoverNotes } from "@/lib/hms/shifts/duty";
 import { loadShiftSettings } from "@/lib/hms/shifts/money-shift";
 import { listDepartmentNotes } from "@/lib/hms/shifts/handover";
+import { alertMissingStaff } from "@/lib/hms/hr/hr-time";
+import { rateLimitShared } from "@/lib/rate-limit";
+import { createServerSupabaseClient } from "@/lib/supabase/server";
 
 /**
  * The signed-in (or PIN-switched) person's shift.
@@ -76,6 +79,12 @@ export async function GET(req: Request) {
   const slug = new URL(req.url).searchParams.get("slug");
   const r = await load(slug);
   if ("failure" in r) return r.failure;
+  // Anyone on the rota who hasn't started 15 minutes in: checked at most every 5 minutes per hotel, after the reply.
+  const tenantId = r.auth.tenant.id;
+  after(async () => {
+    const gate = await rateLimitShared(`hr-late-check:${tenantId}`, 1, 5 * 60_000);
+    if (gate.ok) await alertMissingStaff(createServerSupabaseClient(), tenantId).catch((e) => console.warn("[hr late check]", e));
+  });
   return NextResponse.json(await state(r.auth, slug ?? ""));
 }
 

@@ -268,6 +268,7 @@ export function TimeClient(p: {
                                       {e.lateMinutes ? <span className="text-amber-800"> · {e.lateMinutes} min late</span> : null}
                                       {e.leftEarlyMinutes ? <span className="text-amber-800"> · left {e.leftEarlyMinutes} min early</span> : null}
                                       {!e.shiftId ? <span className="text-slate-500"> · not on the rota</span> : null}
+                                      {e.source === "app" ? <span className="text-slate-500"> · started their shift in the app</span> : null}
                                       {e.editedReason ? <span className="text-slate-500"> · changed: {e.editedReason}</span> : null}
                                       {p.photosOn && e.source === "kiosk" && !e.clockInPhoto ? <span className="text-amber-800"> · no clock-in photo</span> : null}
                                     </span>

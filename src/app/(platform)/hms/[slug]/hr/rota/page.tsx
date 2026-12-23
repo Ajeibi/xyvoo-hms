@@ -9,6 +9,7 @@ import { listEmployees, listPayProfiles } from "@/lib/hms/hr/hr-employees";
 import { loadHrPage } from "@/lib/hms/hr/hr-page";
 import { dayTotals, hourlyCost, listShifts, listTemplates, weekWarnings } from "@/lib/hms/hr/hr-rota";
 import { getHrSettings } from "@/lib/hms/hr/hr-settings";
+import { rotaStatus } from "@/lib/hms/hr/hr-time";
 import { addDays, isoToLocalDate, shiftHours, weekDates, weekStart } from "@/lib/hms/hr/hr-shared";
 
 export default async function HrRotaPage({
@@ -38,7 +39,10 @@ export default async function HrRotaPage({
     ctx.canSeePrivate ? listPayProfiles(ctx.privateDb, ctx.tenantId) : Promise.resolve(new Map()),
     listSwaps(ctx.service, ctx.tenantId, { statuses: ["pending", "accepted"] }),
   ]);
-  const warnings = await weekWarnings(ctx.service, ctx.tenantId, shifts, allEmployees, start, end);
+  const [warnings, live] = await Promise.all([
+    weekWarnings(ctx.service, ctx.tenantId, shifts, allEmployees, start, end),
+    rotaStatus(ctx.service, ctx.tenantId, start, end, shifts),
+  ]);
   const byId = new Map(allEmployees.map((e) => [e.id, e]));
   const costOf = ctx.canSeePrivate
     ? (s: { employeeId: string | null; startsAt: string; endsAt: string; breakMinutes: number }) =>
@@ -63,6 +67,8 @@ export default async function HrRotaPage({
           employees={employees}
           shifts={shifts}
           warnings={warnings}
+          slotStatus={live.slots}
+          unplanned={live.unplanned}
           templates={templates.filter((t) => t.active)}
           totals={dayTotals(shifts, dates, costOf)}
           personHours={Object.fromEntries(employees.map((e) => [e.id, Math.round(shifts.filter((s) => s.employeeId === e.id).reduce((t, s) => t + shiftHours(s), 0) * 10) / 10]))}

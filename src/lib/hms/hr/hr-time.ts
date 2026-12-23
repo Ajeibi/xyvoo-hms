@@ -4,8 +4,10 @@ import { writeAuditLog } from "@/lib/hms/front-desk-ops";
 import type { HrActor } from "@/lib/hms/hr/hr-api";
 import { hashPin, mapEmployee } from "@/lib/hms/hr/hr-employees";
 import { getHrSettings, hashKioskToken } from "@/lib/hms/hr/hr-settings";
-import { addDays, entryHours, friendlyDbError, isoToLocalDate, isoToLocalTime, shiftHours, weekStart, type Employee, type TimeEntry } from "@/lib/hms/hr/hr-shared";
+import { addDays, entryHours, friendlyDbError, isoToLocalDate, isoToLocalTime, shiftHours, weekStart, type Employee, type Shift, type SlotStatus, type TimeEntry, type UnplannedWork } from "@/lib/hms/hr/hr-shared";
 import { splitOvertime } from "@/lib/hms/hr/payroll-calc";
+import { clockOutBlock, endDutyShift, getOpenDutyShift, mapDuty, startDutyShift, type DutyShift } from "@/lib/hms/shifts/duty";
+import { departmentForClockIn, matchRotaShift } from "@/lib/hms/shifts/hr-link";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -80,7 +82,7 @@ export async function listEntries(
     const { data: emps } = await service.schema("hotel").from("hr_employees").select("id, first_name, last_name, preferred_name").eq("tenant_id", tenantId);
     names = new Map((emps ?? []).map((e: any) => [e.id as string, `${e.preferred_name || e.first_name} ${e.last_name}`]));
   }
-  return rows.map((r: any) => mapEntry(r, names!.get(r.employee_id) ?? "Staff", r.shift_id ? (shiftMap.get(r.shift_id) ?? null) : null, settings.lateGraceMinutes));
+  return oncePerSlot(rows.map((r: any) => mapEntry(r, names!.get(r.employee_id) ?? "Staff", r.shift_id ? (shiftMap.get(r.shift_id) ?? null) : null, settings.lateGraceMinutes)));
 }
 
 /* ---------- the clock screen ---------- */
@@ -104,20 +106,9 @@ export async function openEntry(service: SupabaseClient, tenantId: string, emplo
   return data ?? null;
 }
 
-/** The published shift a clock-in belongs to: one starting up to 3 hours ahead or that started within its length. */
-async function matchShift(service: SupabaseClient, tenantId: string, employeeId: string, at: Date): Promise<string | null> {
-  const { data } = await service
-    .schema("hotel")
-    .from("hr_shifts")
-    .select("id, starts_at, ends_at")
-    .eq("tenant_id", tenantId)
-    .eq("employee_id", employeeId)
-    .eq("status", "published")
-    .lte("starts_at", new Date(at.getTime() + 3 * 3600000).toISOString())
-    .gte("ends_at", at.toISOString())
-    .order("starts_at")
-    .limit(1);
-  return (data?.[0]?.id as string | undefined) ?? null;
+/** The duty shift behind an employee's login (staff shifts plan, decision 13), if they are on one. */
+async function dutyShiftOf(service: SupabaseClient, tenantId: string, userId: string | null): Promise<DutyShift | null> {
+  return userId ? getOpenDutyShift(service, tenantId, userId) : null;
 }
 
 export type ClockAction = "clock_in" | "clock_out" | "break_start" | "break_end";
@@ -129,9 +120,17 @@ export async function clock(service: SupabaseClient, tenantId: string, employee:
 
   if (action === "clock_in") {
     if (open) return { error: "You're already clocked in.", message: "" };
-    const shiftId = await matchShift(service, tenantId, employee.id, now);
+    const shiftId = await matchRotaShift(service, tenantId, employee.id, now);
     const { data: made, error } = await table().insert({ tenant_id: tenantId, employee_id: employee.id, shift_id: shiftId, clock_in: now.toISOString(), source: "kiosk" }).select("id").single();
     if (error || !made) return { error: friendlyDbError(error?.message), message: "" };
+    // Clocking in here starts their shift in the app too: the same record both ways.
+    if (employee.userId) {
+      const department = await departmentForClockIn(service, tenantId, employee.userId, employee.department).catch(() => null);
+      if (department) {
+        const started = await startDutyShift(service, { tenantId, userId: employee.userId, userName: employee.fullName, department, fromClock: true });
+        if (!started.ok && started.status >= 500) console.warn("[clock screen] could not start the shift", started.error);
+      }
+    }
     return { error: null, entryId: made.id as string, message: shiftId ? `Clocked in. Have a good shift, ${employee.firstName}.` : `Clocked in, ${employee.firstName}. You're not on the rota now, so a manager will check this.` };
   }
   if (!open) return { error: "You're not clocked in.", message: "" };
@@ -150,9 +149,15 @@ export async function clock(service: SupabaseClient, tenantId: string, employee:
   }
 
   // clock_out
+  const duty = await dutyShiftOf(service, tenantId, employee.userId);
+  if (duty) {
+    const blocked = await clockOutBlock(service, tenantId, duty);
+    if (blocked) return { error: blocked, message: "" };
+  }
   const breakMinutes = num(open.break_minutes) + breakSoFar;
   const { error } = await table().update({ clock_out: now.toISOString(), break_started_at: null, break_minutes: breakMinutes }).eq("id", open.id);
   if (error) return { error: friendlyDbError(error.message), message: "" };
+  if (duty && employee.userId) await endDutyShift(service, { tenantId, shift: duty, by: { userId: employee.userId, name: employee.fullName } });
   const hours = entryHours({ clockIn: open.clock_in, clockOut: now.toISOString(), breakMinutes });
   return { error: null, entryId: open.id as string, message: `Clocked out after ${hours} hours. Thank you, ${employee.firstName}.` };
 }
@@ -165,7 +170,7 @@ export async function addEntry(
   input: { employeeId: string; clockIn: string; clockOut: string | null; breakMinutes: number; reason: string },
   actor: HrActor,
 ): Promise<{ error: string | null }> {
-  const shiftId = await matchShift(service, tenantId, input.employeeId, new Date(input.clockIn));
+  const shiftId = await matchRotaShift(service, tenantId, input.employeeId, new Date(input.clockIn));
   const { data, error } = await service
     .schema("hotel")
     .from("hr_time_entries")
@@ -197,6 +202,13 @@ export async function editEntry(
 ): Promise<{ error: string | null }> {
   const { data: before } = await service.schema("hotel").from("hr_time_entries").select("*").eq("tenant_id", tenantId).eq("id", id).maybeSingle();
   if (!before) return { error: "Time entry not found." };
+  // Clocking someone out from here ends the shift behind it, unless they still have cash to count.
+  let duty: DutyShift | null = null;
+  if (input.clockOut && !before.clock_out) {
+    const { data: row } = await service.schema("hotel").from("staff_shifts").select("*").eq("tenant_id", tenantId).eq("hr_time_entry_id", id).is("ended_at", null).maybeSingle();
+    duty = row ? mapDuty(row as Record<string, unknown>) : null;
+    if (duty && (await clockOutBlock(service, tenantId, duty))) return { error: "They still hold an open cash drawer or till. It has to be counted before they can be clocked out." };
+  }
   const { error } = await service
     .schema("hotel")
     .from("hr_time_entries")
@@ -212,6 +224,7 @@ export async function editEntry(
     .eq("tenant_id", tenantId)
     .eq("id", id);
   if (error) return { error: friendlyDbError(error.message) };
+  if (duty) await endDutyShift(service, { tenantId, shift: duty, by: { userId: actor.userId, name: actor.name ?? "HR" }, kind: "manager_closed" });
   await writeAuditLog({
     tenantId,
     actorUserId: actor.userId,
@@ -267,6 +280,22 @@ export type TimesheetRow = {
 };
 
 /** Worked against scheduled hours per person for a range, with overtime split by week. */
+/**
+ * Someone can clock out and back in on one rota slot (moving to another department ends one shift and starts the
+ * next). Only the first start in a slot can be late, and only the last clock-out can be early.
+ */
+function oncePerSlot(entries: TimeEntry[]): TimeEntry[] {
+  return entries.map((x) => {
+    if (!x.shiftId || (!x.lateMinutes && !x.leftEarlyMinutes)) return x;
+    const others = entries.filter((o) => o.id !== x.id && o.shiftId === x.shiftId);
+    return {
+      ...x,
+      lateMinutes: others.some((o) => o.clockIn < x.clockIn) ? null : x.lateMinutes,
+      leftEarlyMinutes: others.some((o) => o.clockIn > x.clockIn) ? null : x.leftEarlyMinutes,
+    };
+  });
+}
+
 export async function timesheet(service: SupabaseClient, tenantId: string, from: string, to: string, employees: Employee[]): Promise<TimesheetRow[]> {
   const settings = await getHrSettings(service, tenantId);
   const names = new Map(employees.map((e) => [e.id, e.fullName]));
@@ -313,6 +342,28 @@ export async function timesheet(service: SupabaseClient, tenantId: string, from:
   return rows.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** The live status of every published slot in a stretch of the rota, and who worked without a slot. */
+export async function rotaStatus(service: SupabaseClient, tenantId: string, from: string, to: string, shifts: Shift[]): Promise<{ slots: Record<string, SlotStatus>; unplanned: UnplannedWork[] }> {
+  const now = Date.now();
+  const [settings, entries] = await Promise.all([getHrSettings(service, tenantId), listEntries(service, tenantId, from, to, { names: new Map() })]);
+  const graceMs = settings.lateGraceMinutes * 60_000;
+  const slots: Record<string, SlotStatus> = {};
+  for (const s of shifts) {
+    if (s.status !== "published" || !s.employeeId) continue;
+    const mine = entries.filter((e) => e.shiftId === s.id);
+    if (mine.length) {
+      // Someone can clock out and back in on one slot: the first start decides late, the last one whether they're in.
+      const first = mine[0];
+      const last = mine[mine.length - 1];
+      slots[s.id] = { state: !last.clockOut ? (first.lateMinutes ? "late" : "started") : "done", clockIn: first.clockIn, clockOut: last.clockOut, lateMinutes: first.lateMinutes };
+    } else if (new Date(s.startsAt).getTime() + graceMs < now) {
+      slots[s.id] = { state: new Date(s.endsAt).getTime() < now ? "no_show" : "not_started", clockIn: null, clockOut: null, lateMinutes: null };
+    }
+  }
+  const unplanned = entries.filter((e) => !e.shiftId).map((e) => ({ id: e.id, employeeId: e.employeeId, date: isoToLocalDate(e.clockIn), clockIn: e.clockIn, clockOut: e.clockOut }));
+  return { slots, unplanned };
+}
+
 /** Who is clocked in right now, and who is late or missing for a shift that has started. */
 export async function liveAttendance(service: SupabaseClient, tenantId: string, employees: Employee[]) {
   const settings = await getHrSettings(service, tenantId);
@@ -345,10 +396,12 @@ export async function liveAttendance(service: SupabaseClient, tenantId: string, 
 
 /* ---------- late and no-show alerts ---------- */
 
+const NOT_STARTED_ALERT_MINUTES = 15;
+
 /**
  * Alerts HR when someone on the published rota hasn't clocked in once their shift is past the
  * lateness grace. One alert per shift (deduplicated by the shift id). Runs when the clock screen
- * is used and when the HR dashboard is opened, at most every few minutes per hotel.
+ * is used, when anyone at the hotel has the app open, and when the HR dashboard is opened, at most every few minutes per hotel.
  */
 export async function alertMissingStaff(service: SupabaseClient, tenantId: string): Promise<number> {
   const { data: emps } = await service.schema("hotel").from("hr_employees").select("*").eq("tenant_id", tenantId).eq("status", "active");
@@ -357,11 +410,13 @@ export async function alertMissingStaff(service: SupabaseClient, tenantId: strin
   const { missing } = await liveAttendance(service, tenantId, employees);
   let sent = 0;
   for (const m of missing) {
+    // The reminder waits 15 minutes even at a hotel with a shorter lateness grace.
+    if (Date.now() - new Date(m.startsAt).getTime() < NOT_STARTED_ALERT_MINUTES * 60_000) continue;
     const r = await sendAlert({
       tenantId,
       type: "hr_not_clocked_in",
       title: `${m.name} hasn't clocked in`,
-      body: `${m.name}'s shift started at ${isoToLocalTime(m.startsAt)} and they haven't clocked in yet.`,
+      body: `${m.name}'s shift started at ${isoToLocalTime(m.startsAt)} and they haven't clocked in or started their shift yet.`,
       severity: "warning",
       entityType: "hr_shift",
       entityId: m.shiftId,

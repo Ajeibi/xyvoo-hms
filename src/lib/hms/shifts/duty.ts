@@ -4,6 +4,7 @@ import { sendAlert } from "@/lib/hms/alerts";
 import { shiftDepartment, type ShiftDepartment } from "@/lib/hms/shifts/departments";
 import { loadShiftSettings } from "@/lib/hms/shifts/money-shift";
 import { getHotelTimeZone } from "@/lib/hms/business-date";
+import { clockInForShift, clockOutForShift, HOURS_AFTER_ROTA_END, rotaEnds } from "@/lib/hms/shifts/hr-link";
 
 /*
  * Duty shifts (hotel.staff_shifts): who is on, in which department, since when, and the note they left at the end.
@@ -74,6 +75,27 @@ export async function getOpenDutyShift(service: SupabaseClient, tenantId: string
   return data ? mapDuty(data as Record<string, unknown>) : null;
 }
 
+/** Starting a shift is clocking in: ties the shift to its HR clock-in. Best effort, work never waits for HR. */
+async function withClockIn(service: SupabaseClient, shift: DutyShift): Promise<DutyShift> {
+  if (shift.hrTimeEntryId) return shift;
+  try {
+    const stamp = await clockInForShift(service, { tenantId: shift.tenantId, userId: shift.userId, startedAt: shift.startedAt });
+    if (!stamp) return shift;
+    const { data } = await table(service).update(stamp).eq("tenant_id", shift.tenantId).eq("id", shift.id).select("*").maybeSingle();
+    return data ? mapDuty(data as Record<string, unknown>) : shift;
+  } catch (e) {
+    console.warn("[shifts] could not link the shift to HR", e);
+    return shift;
+  }
+}
+
+/** Why this person can't clock out yet (an open drawer or till), or null. */
+export async function clockOutBlock(service: SupabaseClient, tenantId: string, shift: DutyShift): Promise<string | null> {
+  if (await cashSessionOpen(service, tenantId, shift.cashSessionId)) return COUNT_DRAWER_FIRST;
+  if (await tillSessionOpen(service, tenantId, shift)) return COUNT_TILL_FIRST;
+  return null;
+}
+
 /** Whether a duty shift's till is still open: an F&B till (fb_cash_sessions) or a point-of-sale till (outlet_shifts). */
 export async function tillSessionOpen(service: SupabaseClient, tenantId: string, shift: Pick<DutyShift, "department" | "tillSessionId">): Promise<boolean> {
   if (!shift.tillSessionId) return false;
@@ -105,6 +127,8 @@ export async function startDutyShift(
     cashSessionId?: string | null;
     tillSessionId?: string | null;
     fromMoneyShift?: boolean;
+    /** Clocked in on the clock screen: a money department's shift starts too, and its float is counted next. */
+    fromClock?: boolean;
   },
 ): Promise<DutyResult> {
   const fromTill = Boolean(input.tillSessionId);
@@ -114,13 +138,13 @@ export async function startDutyShift(
   if (dept && !input.fromMoneyShift && !fromTill) {
     // (A point of sale has no mode of its own: selling there starts the seller's shift.)
     if (settings.departmentModes[dept.key] === "off") return { ok: false, status: 400, error: `${dept.label} doesn't use shifts at this hotel.` };
-    if (dept.money && !(dept.key === "frontdesk" && settings.sharedDeskDrawer)) {
+    if (dept.money && !input.fromClock && !(dept.key === "frontdesk" && settings.sharedDeskDrawer)) {
       return { ok: false, status: 409, code: "money_shift", error: "Open your shift with the float in the drawer on My shift." };
     }
   }
   const existing = await getOpenDutyShift(service, input.tenantId, input.userId);
   if (existing) {
-    if (existing.department === input.department) return { ok: true, shift: existing };
+    if (existing.department === input.department || input.fromClock) return { ok: true, shift: await withClockIn(service, existing) };
     return { ok: false, status: 409, code: "already_on", error: `You're already on shift in ${shiftLabel(existing.department)}. End that shift first.` };
   }
   const { data, error } = await table(service)
@@ -135,7 +159,7 @@ export async function startDutyShift(
     return { ok: false, status: isMissingTable(error) ? 503 : 500, error: isMissingTable(error) ? MISSING : (error?.message ?? "Could not start the shift.") };
   }
   await recordAudit(service, { tenantId: input.tenantId, action: "staff_shift_started", entityType: "staff_shift", entityId: data.id as string, after: { department: input.department, money: Boolean(input.cashSessionId || input.tillSessionId) } });
-  return { ok: true, shift: mapDuty(data as Record<string, unknown>) };
+  return { ok: true, shift: await withClockIn(service, mapDuty(data as Record<string, unknown>)) };
 }
 
 /**
@@ -164,6 +188,9 @@ export async function endDutyShift(
     .maybeSingle();
   if (error) return { ok: false, status: 500, error: error.message };
   if (!data) return { ok: false, status: 409, error: "That shift has already ended." };
+  if (input.shift.hrTimeEntryId) {
+    await clockOutForShift(service, { tenantId: input.tenantId, entryId: input.shift.hrTimeEntryId, endedAt: data.ended_at as string, autoClosed: kind === "auto_closed" }).catch((e) => console.warn("[shifts] could not clock out", e));
+  }
   await recordAudit(service, { tenantId: input.tenantId, action: "staff_shift_ended", entityType: "staff_shift", entityId: input.shift.id, after: { kind, department: input.shift.department, note: Boolean(note) } });
   return { ok: true, shift: mapDuty(data as Record<string, unknown>) };
 }
@@ -199,7 +226,8 @@ export async function linkMoneyShiftClosed(service: SupabaseClient, p: { tenantI
 }
 
 /**
- * Duty shifts still open `autoCloseHours` after they started are closed as "Auto-closed" and the head of department is told. A shift still holding an open drawer is never closed here (the night audit flags the drawer instead).
+ * Duty shifts still open `autoCloseHours` after they started (or, for someone on the rota, 4 hours after their rota
+ * slot ended) are closed as "Auto-closed" and the head of department is told. A shift still holding an open drawer is never closed here (the night audit flags the drawer instead).
  * `userId` limits it to one person (their own stale shift, closed when they next open the app).
  */
 export async function autoCloseDutyShifts(service: SupabaseClient, tenantId: string, opts: { userId?: string; now?: Date } = {}): Promise<{ closed: DutyShift[]; heldByDrawer: DutyShift[] }> {
@@ -213,8 +241,11 @@ export async function autoCloseDutyShifts(service: SupabaseClient, tenantId: str
   const closed: DutyShift[] = [];
   const heldByDrawer: DutyShift[] = [];
   const openShifts = (data ?? []).map((r) => mapDuty(r as Record<string, unknown>));
+  const slotEnds = await rotaEnds(service, tenantId, openShifts.flatMap((s) => (s.hrShiftId ? [s.hrShiftId] : [])));
   for (const shift of openShifts) {
-    if (now < new Date(shift.startedAt).getTime() + settings.autoCloseHours * 3_600_000) continue;
+    const slotEnd = shift.hrShiftId ? slotEnds.get(shift.hrShiftId) : undefined;
+    const due = slotEnd ? new Date(slotEnd).getTime() + HOURS_AFTER_ROTA_END * 3_600_000 : new Date(shift.startedAt).getTime() + settings.autoCloseHours * 3_600_000;
+    if (now < due) continue;
     if ((await cashSessionOpen(service, tenantId, shift.cashSessionId)) || (await tillSessionOpen(service, tenantId, shift))) {
       heldByDrawer.push(shift);
       continue;
@@ -229,7 +260,7 @@ export async function autoCloseDutyShifts(service: SupabaseClient, tenantId: str
       tenantId,
       type: "staff_shift_auto_closed",
       title: `Shift auto-closed: ${shift.userName ?? "A staff member"}`,
-      body: `${shift.userName ?? "Someone"}'s ${label} shift, started ${startedLabel}, was never ended, so it was closed after ${settings.autoCloseHours} hours. Check their hours.`,
+      body: `${shift.userName ?? "Someone"}'s ${label} shift, started ${startedLabel}, was never ended, so it was closed ${slotEnd ? `${HOURS_AFTER_ROTA_END} hours after their rota shift ended` : `after ${settings.autoCloseHours} hours`}. Check their hours.`,
       severity: "warning",
       entityType: "staff_shift",
       entityId: shift.id,

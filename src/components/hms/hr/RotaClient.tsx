@@ -6,7 +6,24 @@ import { useState } from "react";
 import { AlertTriangle, CalendarDays, ChevronLeft, ChevronRight, Copy, Plus, Send } from "lucide-react";
 import { HmsAlert, HmsCard, HmsField, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { callHr } from "@/components/hms/hr/hr-ui";
-import { addDays, formatDay, isoToLocalTime, naira, type Employee, type Shift, type ShiftTemplate, type ShiftWarning } from "@/lib/hms/hr/hr-shared";
+import { addDays, formatDay, isoToLocalTime, naira, type Employee, type Shift, type ShiftTemplate, type ShiftWarning, type SlotStatus, type UnplannedWork } from "@/lib/hms/hr/hr-shared";
+
+const SLOT_LOOK: Record<SlotStatus["state"], { dot: string; text: string }> = {
+  started: { dot: "bg-emerald-500", text: "text-emerald-800" },
+  late: { dot: "bg-amber-500", text: "text-amber-800" },
+  done: { dot: "bg-slate-400", text: "text-slate-600" },
+  not_started: { dot: "bg-red-500", text: "text-red-700" },
+  no_show: { dot: "bg-red-500", text: "text-red-700" },
+};
+
+/** "Started 08:02", "Late, 08:40", "08:02 to 16:05", "Not started", "No-show". */
+function slotText(s: SlotStatus): string {
+  if (s.state === "not_started") return "Not started";
+  if (s.state === "no_show") return "No-show";
+  const at = s.clockIn ? isoToLocalTime(s.clockIn) : "";
+  if (s.state === "done") return `${at} to ${s.clockOut ? isoToLocalTime(s.clockOut) : ""}${s.lateMinutes ? " (late)" : ""}`;
+  return s.state === "late" ? `Late, ${at}` : `Started ${at}`;
+}
 
 type Totals = { date: string; hours: number; cost: number | null; open: number }[];
 
@@ -31,6 +48,9 @@ export function RotaClient(p: {
   employees: Employee[];
   shifts: Shift[];
   warnings: Record<string, ShiftWarning[]>;
+  /** How each published slot is going, from the clock-ins. */
+  slotStatus: Record<string, SlotStatus>;
+  unplanned: UnplannedWork[];
   templates: ShiftTemplate[];
   totals: Totals;
   personHours: Record<string, number>;
@@ -262,6 +282,7 @@ export function RotaClient(p: {
                       <div className="space-y-1">
                         {cell.map((s) => {
                           const w = p.warnings[s.id];
+                          const live = p.slotStatus[s.id];
                           return (
                             <button
                               key={s.id}
@@ -277,6 +298,12 @@ export function RotaClient(p: {
                               </span>
                               {s.position ? <span className="block truncate text-slate-600">{s.position}</span> : null}
                               {s.status === "draft" ? <span className="block text-slate-500">Draft</span> : null}
+                              {live ? (
+                                <span className={`mt-0.5 flex items-center gap-1 font-medium ${SLOT_LOOK[live.state].text}`}>
+                                  <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${SLOT_LOOK[live.state].dot}`} aria-hidden />
+                                  {slotText(live)}
+                                </span>
+                              ) : null}
                               {w ? (
                                 <span className="mt-0.5 flex items-start gap-1 text-amber-800">
                                   <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden />
@@ -286,6 +313,16 @@ export function RotaClient(p: {
                             </button>
                           );
                         })}
+                        {row.id
+                          ? p.unplanned
+                              .filter((u) => u.employeeId === row.id && u.date === d)
+                              .map((u) => (
+                                <Link key={u.id} href={`/hms/${p.slug}/hr/time`} className="block rounded-lg border border-dashed border-amber-400 bg-amber-50 px-2 py-1 text-xs text-amber-900 hover:underline">
+                                  <span className="block font-semibold">Unplanned</span>
+                                  {isoToLocalTime(u.clockIn)} to {u.clockOut ? isoToLocalTime(u.clockOut) : "now"}
+                                </Link>
+                              ))
+                          : null}
                         <button
                           type="button"
                           onClick={() => openNew(d, row.id)}

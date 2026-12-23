@@ -200,7 +200,8 @@ export type TimeEntry = {
   clockOut: string | null;
   breakMinutes: number;
   onBreak: boolean;
-  source: "kiosk" | "manager";
+  /** Where the clock-in came from; "app" is Start my shift. */
+  source: "kiosk" | "manager" | "app";
   status: "pending" | "approved";
   editedReason: string | null;
   /** Minutes late against the linked shift (after the grace period), or null. */
@@ -211,6 +212,12 @@ export type TimeEntry = {
   clockInPhoto?: string | null;
   clockOutPhoto?: string | null;
 };
+
+/** How a rota slot is going, from its clock-in (staff shifts plan, Phase 5). */
+export type SlotStatus = { state: "started" | "late" | "done" | "not_started" | "no_show"; clockIn: string | null; clockOut: string | null; lateMinutes: number | null };
+
+/** Someone who worked with no rota slot, shown on the day they started. */
+export type UnplannedWork = { id: string; employeeId: string; date: string; clockIn: string; clockOut: string | null };
 
 export type LeaveType = {
   id: string;

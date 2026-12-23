@@ -85,7 +85,7 @@ export function ShiftSettingsForm({ slug, initial }: { slug: string; initial: Sh
             <input type="number" min={4} max={48} value={hours} onChange={(e) => setHours(e.target.value)} className="h-9 w-24 rounded-lg border border-slate-300 px-2 text-sm font-normal" />
             <span className="font-normal text-slate-600">hours</span>
           </span>
-          <span className="mt-1 block text-xs font-normal text-slate-500">The night audit closes a duty shift left open this long and tells the head of department. A shift holding a cash drawer is never closed for you: the drawer has to be counted.</span>
+          <span className="mt-1 block text-xs font-normal text-slate-500">The night audit closes a duty shift left open this long and tells the head of department. For someone on the rota it is 4 hours after their rota shift ends. A shift holding a cash drawer is never closed for you: the drawer has to be counted.</span>
         </label>
         <label className="flex items-start gap-3 text-sm text-slate-800">
           <input type="checkbox" className="mt-1 h-4 w-4" checked={shared} disabled={busy} onChange={(e) => setShared(e.target.checked)} />
