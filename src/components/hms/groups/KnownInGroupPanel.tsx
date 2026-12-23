@@ -27,7 +27,7 @@ export async function KnownInGroupPanel({ slug, tenantId, guestId, currency, can
   const elsewhere = points ? points.byHotel.filter((b) => b.tenantId !== tenantId).reduce((s, b) => s + b.points, 0) : 0;
 
   return (
-    <div className="mx-auto w-full max-w-6xl px-3 pb-8 sm:px-6 lg:px-8">
+    <div className="mx-auto w-full max-w-375 px-3 pb-8 sm:px-6 lg:px-8">
       <HmsCard id="known-in-group" title={`Known in ${info.group.name}`} icon={Network} meaning="guests" description="This guest's stays at your group's other hotels. IDs, contact details, notes and bills stay with each hotel.">
         {known.optedOut ? (
           <p className="text-sm text-slate-600">This guest is kept out of the group, so other hotels don&apos;t see them and they aren&apos;t matched.</p>

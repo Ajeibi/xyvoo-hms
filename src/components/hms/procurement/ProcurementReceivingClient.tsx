@@ -146,11 +146,18 @@ type DraftLine = {
   checklistItems: string[];
   checkedChecklistItems: Record<string, boolean>;
   manualQualityPassed: boolean;
+  /** The rejected quantity was filled in by unticking "passed", not typed. */
+  autoRejected: boolean;
   qualityNotes: string;
 };
 
 function lineQualityPassed(l: DraftLine) {
   return l.checklistItems.length > 0 ? l.checklistItems.every((item) => l.checkedChecklistItems[item]) : l.manualQualityPassed;
+}
+
+/** Checks still to tick, with nothing rejected: neither passed nor failed yet. */
+function lineChecksToFinish(l: DraftLine) {
+  return !lineQualityPassed(l) && !(Number(l.qtyRejected) > 0);
 }
 
 function ReceiveDialog({
@@ -188,6 +195,7 @@ function ReceiveDialog({
         checklistItems: checklistByItemId[l.item_id as string] ?? [],
         checkedChecklistItems: {},
         manualQualityPassed: true,
+        autoRejected: false,
         qualityNotes: "",
       }));
   }, [order, checklistByItemId]);
@@ -202,40 +210,38 @@ function ReceiveDialog({
     setLines((prev) => prev.map((l) => (l.purchaseOrderLineId === id ? { ...l, ...patch } : l)));
   };
 
+  // Ticking a check only ticks it: an unticked check means "not looked at yet", never "failed".
+  // Goods fail when the receiver enters a rejected quantity.
   const toggleChecklistItem = (id: string, item: string) => {
-    setLines((prev) =>
-      prev.map((l) => {
-        if (l.purchaseOrderLineId !== id) return l;
-        const checkedChecklistItems = { ...l.checkedChecklistItems, [item]: !l.checkedChecklistItems[item] };
-        const passed = l.checklistItems.every((i) => checkedChecklistItems[i]);
-        return {
-          ...l,
-          checkedChecklistItems,
-          discrepancyType: !passed && l.discrepancyType === "none" ? "failed_inspection" : l.discrepancyType,
-          // A failed line can't post to stock with zero rejected — default to rejecting the
-          // whole received quantity; the receiver can still lower it for a partial accept.
-          qtyRejected: !passed && Number(l.qtyRejected) <= 0 ? l.qtyReceived : l.qtyRejected,
-        };
-      }),
-    );
-  };
-
-  const setManualQualityPassed = (id: string, passed: boolean) => {
     setLines((prev) =>
       prev.map((l) =>
         l.purchaseOrderLineId === id
-          ? {
-              ...l,
-              manualQualityPassed: passed,
-              qtyRejected: !passed && Number(l.qtyRejected) <= 0 ? l.qtyReceived : l.qtyRejected,
-            }
+          ? { ...l, checkedChecklistItems: { ...l.checkedChecklistItems, [item]: !l.checkedChecklistItems[item] } }
           : l,
       ),
     );
   };
 
+  // Unticking "passed" rejects the whole received quantity (it can be lowered for a partial accept);
+  // ticking it again takes that back, unless the receiver has typed a quantity of their own.
+  const setManualQualityPassed = (id: string, passed: boolean) => {
+    setLines((prev) =>
+      prev.map((l) => {
+        if (l.purchaseOrderLineId !== id) return l;
+        if (passed) return { ...l, manualQualityPassed: true, qtyRejected: l.autoRejected ? "0" : l.qtyRejected, autoRejected: false };
+        const reject = !(Number(l.qtyRejected) > 0);
+        return { ...l, manualQualityPassed: false, qtyRejected: reject ? l.qtyReceived : l.qtyRejected, autoRejected: reject };
+      }),
+    );
+  };
+
   const submit = async () => {
     if (!order) return;
+    const unfinished = lines.find((l) => Number(l.qtyReceived) > 0 && lineChecksToFinish(l));
+    if (unfinished) {
+      toastError("Finish the quality check", `${unfinished.label.trim()}: tick every check it passes, or enter how many you are rejecting.`);
+      return;
+    }
     setSubmitting(true);
     try {
       const payloadLines = lines
@@ -329,7 +335,13 @@ function ReceiveDialog({
                     <p className="text-sm font-medium text-slate-900">
                       {l.label} <span className="font-normal text-slate-600">({l.remaining} {l.unitOfMeasure} outstanding)</span>
                     </p>
-                    {passed ? <HmsPill tone="green">Quality passed</HmsPill> : <HmsPill tone="red">Quality failed</HmsPill>}
+                    {passed ? (
+                      <HmsPill tone="green">Quality passed</HmsPill>
+                    ) : lineChecksToFinish(l) ? (
+                      <HmsPill tone="amber">Checks to finish</HmsPill>
+                    ) : (
+                      <HmsPill tone="red">Quality failed</HmsPill>
+                    )}
                   </div>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     <HmsField id={`receive-qty-${lid}`} label="Received">
@@ -353,7 +365,7 @@ function ReceiveDialog({
                         inputMode="decimal"
                         className={`${hmsInput} tabular-nums`}
                         value={l.qtyRejected}
-                        onChange={(e) => updateLine(lid, { qtyRejected: e.target.value })}
+                        onChange={(e) => updateLine(lid, { qtyRejected: e.target.value, autoRejected: false })}
                       />
                     </HmsField>
                     <HmsField id={`receive-cost-${lid}`} label="Unit cost">
@@ -386,7 +398,7 @@ function ReceiveDialog({
 
                   {l.checklistItems.length > 0 ? (
                     <fieldset className="space-y-2 rounded-xl bg-teal-50 p-3">
-                      <legend className="float-left mb-1 w-full text-sm font-medium text-slate-800">Quality inspection checklist</legend>
+                      <legend className="float-left mb-1 w-full text-sm font-medium text-slate-800 [&+*]:clear-both">Quality inspection checklist</legend>
                       {l.checklistItems.map((item) => (
                         <label key={item} className="flex items-center gap-2 text-sm text-slate-800">
                           <input
@@ -398,6 +410,7 @@ function ReceiveDialog({
                           {item}
                         </label>
                       ))}
+                      <p className="text-sm text-slate-600">If a check fails, leave it unticked and enter how many you are rejecting.</p>
                     </fieldset>
                   ) : (
                     <label className="flex items-center gap-2 text-sm text-slate-800">

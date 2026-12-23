@@ -5,6 +5,7 @@ import { isOutletKey } from "@/lib/hms/outlet-keys";
  * ("My alerts" works per group, not per type). A type not listed here falls into "other".
  */
 export const ALERT_GROUPS = [
+  { key: "approvals", label: "Approvals and reports", hint: "For the general manager: spending to approve, refunds, cancelled charges and department reports" },
   { key: "front_desk", label: "Front desk", hint: "Arrivals, check-outs, bookings and room moves" },
   { key: "housekeeping", label: "Housekeeping and rooms", hint: "Room status, cleans, tasks given to you, inspections and room blocks" },
   { key: "kitchen", label: "Kitchen tickets", hint: "New orders sent to the kitchen" },
@@ -78,6 +79,22 @@ const TYPE_GROUP: Record<string, AlertGroup> = {
   commission_due: "money",
   customer_invoice_payment_recorded: "money",
   vendor_bill_payment_recorded: "money",
+  // The decision, sent to the person who asked, filed where their department sees it.
+  spend_decided_money: "money",
+  spend_decided_maintenance: "maintenance",
+  spend_decided_front_desk: "front_desk",
+  spend_decided_hr: "other",
+
+  // For the general manager only (see groupsForRole).
+  spend_approval_needed: "approvals",
+  refund_given: "approvals",
+  big_discount_given: "approvals",
+  charge_voided: "approvals",
+  tips_paid_out: "approvals",
+  stock_bought_direct: "approvals",
+  department_report_sent: "approvals",
+  department_reports_in: "approvals",
+
   cashier_variance_flagged: "money",
   cashier_shift_left_open: "money",
   staff_shift_auto_closed: "other",
@@ -93,12 +110,12 @@ const TYPE_GROUP: Record<string, AlertGroup> = {
 
   outlet_low_stock: "outlets",
 
-  po_approval_needed: "purchasing",
+  po_approval_needed: "approvals",
   po_approved: "purchasing",
   po_rejected: "purchasing",
   goods_received_discrepancy: "purchasing",
   budget_threshold_reached: "purchasing",
-  vendor_bill_approval_needed: "purchasing",
+  vendor_bill_approval_needed: "approvals",
   vendor_bill_approved: "purchasing",
   vendor_bill_rejected: "purchasing",
 
@@ -121,6 +138,7 @@ export function alertGroupForType(type: string): AlertGroup {
 }
 
 const GROUP_PAGE: Record<AlertGroup, string> = {
+  approvals: "approvals",
   front_desk: "frontdesk",
   housekeeping: "housekeeping",
   kitchen: "kitchen",
@@ -136,6 +154,12 @@ const GROUP_PAGE: Record<AlertGroup, string> = {
 
 /** Alert types that open a page of their own instead of their group's main screen. */
 const TYPE_PAGE: Record<string, string> = {
+  spend_decided_money: "approvals",
+  spend_decided_maintenance: "approvals",
+  spend_decided_front_desk: "approvals",
+  spend_decided_hr: "hr/payroll",
+  department_report_sent: "approvals?tab=reports",
+  department_reports_in: "approvals?tab=reports",
   cashier_variance_flagged: "cashier/shifts",
   cashier_shift_left_open: "cashier/shifts",
   staff_shift_auto_closed: "shifts",
@@ -183,6 +207,7 @@ export function alertPath(slug: string, type: string, entityId?: string | null) 
  * Kept here as plain strings so this file stays free of the apps module.
  */
 const GROUP_APP: Record<AlertGroup, string> = {
+  approvals: "manager",
   front_desk: "reception",
   guest_services: "reception",
   housekeeping: "housekeeping",
@@ -202,7 +227,8 @@ export function alertAppId(type: string): string {
 
 /**
  * Which alert groups each department role sees. A role not listed (and the owner, admins with
- * full access) sees every group, so a new role is never left blind.
+ * full access) sees every group, so a new role is never left blind. "approvals" is only ever for the
+ * owner and the general manager.
  */
 const ROLE_GROUPS: Record<string, AlertGroup[]> = {
   "Front Desk": ["front_desk", "guest_services", "housekeeping"],
@@ -223,15 +249,20 @@ const ROLE_GROUPS: Record<string, AlertGroup[]> = {
  */
 const OUTLET_GROUPS: AlertGroup[] = ["outlets"];
 
+/** Every group but the manager's own: what a department with no list of its own sees. */
+const ALL_BUT_APPROVALS: AlertGroup[] = ALERT_GROUPS.map((g) => g.key).filter((k) => k !== "approvals");
+/** Sees everything, or everything but the manager's own alerts. */
+const seesAllGroups = (groups: AlertGroup[] | null) => groups === null || groups === ALL_BUT_APPROVALS;
+
 export function groupsForRole(membershipRole: string | null, departmentRoles: readonly string[]): AlertGroup[] | null {
   if (membershipRole === "owner") return null;
   if (membershipRole === "admin" && (departmentRoles.length === 0 || departmentRoles[0] === "Admin / GM" || departmentRoles[0] === "Owner")) return null;
-  if (departmentRoles.length === 0) return null;
+  if (departmentRoles.length === 0) return ALL_BUT_APPROVALS;
   const union = new Set<AlertGroup>();
   for (const d of departmentRoles) {
     // A point of sale sees only its own group. Without this it would be "not listed" and see every group.
     const groups = isOutletKey(d) ? OUTLET_GROUPS : ROLE_GROUPS[d];
-    if (!groups) return null;
+    if (!groups) return ALL_BUT_APPROVALS;
     for (const g of groups) union.add(g);
   }
   return [...union];
@@ -249,13 +280,13 @@ export function roleSeesGroup(membershipRole: string | null, departmentRoles: re
  */
 export function seesOutletAlert(membershipRole: string | null, departmentRoles: readonly string[], alertDepartment: string | null): boolean {
   if (!isOutletKey(alertDepartment)) return true;
-  if (groupsForRole(membershipRole, departmentRoles) === null) return true;
+  if (seesAllGroups(groupsForRole(membershipRole, departmentRoles))) return true;
   return departmentRoles.includes(alertDepartment);
 }
 
 /** A Postgrest `.or()` filter for the same rule, or null when the person sees every outlet's alerts. */
 export function outletAlertFilter(membershipRole: string | null, departmentRoles: readonly string[]): string | null {
-  if (groupsForRole(membershipRole, departmentRoles) === null) return null;
+  if (seesAllGroups(groupsForRole(membershipRole, departmentRoles))) return null;
   const held = departmentRoles.filter((d) => isOutletKey(d));
   const parts = ["department.is.null", "department.not.like.outlet:*"];
   if (held.length) parts.push(`department.in.(${held.map((k) => `"${k}"`).join(",")})`);
@@ -264,6 +295,8 @@ export function outletAlertFilter(membershipRole: string | null, departmentRoles
 
 /** A Postgrest `.or()` filter that keeps only the groups a role sees, or null when it sees all. */
 export function roleGroupFilter(groups: AlertGroup[] | null): string | null {
+  // Alerts from before categories existed have none; whoever sees every group still sees those.
+  if (groups === ALL_BUT_APPROVALS) return "category.is.null,category.neq.approvals";
   return groups ? `category.in.(${groups.join(",")})` : null;
 }
 

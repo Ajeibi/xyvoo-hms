@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { tellManager } from "@/lib/hms/manager/notices";
 import { fetchFolioLines } from "@/lib/hms/folio";
 import { recordFolioRefund, REFUND_METHODS } from "@/lib/hms/folio-refunds";
 import { recordAudit } from "@/lib/hms/audit";
@@ -45,6 +46,7 @@ export async function POST(req: Request) {
     });
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
     await recordAudit(auth.service, { tenantId: auth.tenant.id, action: "folio_refund_recorded", entityType: "folio_transaction", entityId: result.lineId, after: { amount: body.amount, method: body.method, shiftId: shift.id, reason: body.reason, posReference: body.posReference ?? null, approvedBy: a.approver?.name ?? null } });
+    await tellManager(auth, { type: "refund_given", what: "Refund given", amount: body.amount, currency: ctx.currency, reason: body.reason, approvedBy: a.approver?.name, entityType: "reservation", entityId: body.reservationId });
     const folio = await loadCashierFolio(auth.service, auth.tenant.id, body.reservationId);
     return NextResponse.json({ ok: true, folio });
   } catch (e) {

@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { HotelRoomTypeSetup } from "@/lib/hms/room-pricing";
-import { addDays, dayOf, nightCountsForType } from "@/lib/hms/reservation-availability";
+import { addDays, dayOf, nightCountsForType, roomHeldUntil } from "@/lib/hms/reservation-availability";
 import type { NightCount } from "@/lib/hms/reservation-availability-shared";
 
 
@@ -16,6 +16,8 @@ export type CalendarBooking = {
   status: "confirmed" | "checked_in" | "checked_out";
   arrivalDay: string;
   departureDay: string;
+  /** Later than departureDay when the guest is still in the house past it: the room is held through tonight. */
+  heldUntilDay: string;
   nights: number;
   roomUnitId: string | null;
   roomTypeCode: string;
@@ -58,7 +60,7 @@ export async function loadReservationCalendar(
       .eq("tenant_id", params.tenantId)
       .in("status", ["confirmed", "checked_in", "checked_out"])
       .lt("arrival_at", `${endDay}T23:59:59Z`)
-      .gt("departure_at", `${addDays(params.startDay, -1)}T00:00:00Z`)
+      .or(`departure_at.gt."${addDays(params.startDay, -1)}T00:00:00Z",status.eq.checked_in`)
       .order("arrival_at")
       .limit(1500),
     db
@@ -93,6 +95,7 @@ export async function loadReservationCalendar(
         status: r.status as CalendarBooking["status"],
         arrivalDay,
         departureDay,
+        heldUntilDay: roomHeldUntil(r.status as string, departureDay, params.today),
         nights: Number(r.nights) || 1,
         roomUnitId: (r.room_unit_id as string | null) ?? null,
         roomTypeCode: r.room_type_code as string,
@@ -103,7 +106,7 @@ export async function loadReservationCalendar(
       };
     })
     // Only bookings that really touch the window (the query is a little wider).
-    .filter((b) => b.arrivalDay < endDay && b.departureDay >= params.startDay);
+    .filter((b) => b.arrivalDay < endDay && b.heldUntilDay >= params.startDay);
 
   const blocks: CalendarBlock[] = (blockRows ?? [])
     .map((b) => ({ roomUnitId: b.room_unit_id as string, startDay: dayOf(b.start_at as string), endDay: b.end_at ? dayOf(b.end_at as string) : null, reason: (b.reason as string) || "Blocked" }))

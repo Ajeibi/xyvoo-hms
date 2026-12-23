@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { tellManager } from "@/lib/hms/manager/notices";
 import { isFailure, requireApproval, requireCashier } from "@/lib/hms/cashier/auth";
 import { getReceipt, listReceipts, logPrint, voidReceipt } from "@/lib/hms/cashier/receipts";
 import { isIsoDate } from "@/lib/hms/reports/dates";
@@ -58,6 +59,7 @@ export async function POST(req: Request) {
       if (!a.ok) return a.response;
       const r = await voidReceipt(auth, body.id, body.reason, a.approver);
       if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status });
+      await tellManager(auth, { type: "charge_voided", what: `Receipt ${receipt.receiptNo} cancelled`, amount: receipt.amount, reason: body.reason, approvedBy: a.approver?.name });
       return NextResponse.json({ ok: true, receipt: r.receipt });
     }
 

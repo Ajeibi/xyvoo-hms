@@ -14,6 +14,7 @@ export const DEFAULT_CHOICE: GroupChoice = { in_app: true, email: false, whatsap
 /** Groups that start differently: what is given to you personally also comes as a push (only to a phone you set up). */
 const GROUP_DEFAULTS: Partial<Record<AlertGroup, GroupChoice>> = {
   assigned: { in_app: true, email: false, whatsapp: false, push: true },
+  approvals: { in_app: true, email: false, whatsapp: false, push: true },
 };
 
 export function defaultChoices(): AlertChoices {
@@ -81,9 +82,11 @@ export async function saveAlertChoices(
       .from(userId ? "notification_preferences" : "notification_defaults")
       .upsert(rows, { onConflict: userId ? "tenant_id,user_id,category" : "tenant_id,category" });
   let { error } = await save(toRows(ALERT_GROUPS));
+  // Until migration 20270126100000 has run the table refuses the approvals group.
+  if (error?.code === "23514") ({ error } = await save(toRows(ALERT_GROUPS.filter((g) => g.key !== "approvals"))));
   // Until migration 20261231200000 has run, the table refuses the points-of-sale and "Assigned to me" groups,
   // and before 20261223100000 kitchen and maintenance too: save the rest.
-  const later = ["outlets", "assigned"];
+  const later = ["approvals", "outlets", "assigned"];
   if (error?.code === "23514") ({ error } = await save(toRows(ALERT_GROUPS.filter((g) => !later.includes(g.key)))));
   if (error?.code === "23514") ({ error } = await save(toRows(ALERT_GROUPS.filter((g) => ![...later, "kitchen", "maintenance"].includes(g.key)))));
   return error ? { ok: false, error: error.message } : { ok: true };

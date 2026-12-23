@@ -129,6 +129,8 @@ export function FrontDeskCheckoutDialog({
   const [overrideBalance, setOverrideBalance] = useState(false);
   const [cashFloatActive, setCashFloatActive] = useState<boolean | null>(null);
   const [confirmOverrideOpen, setConfirmOverrideOpen] = useState(false);
+  /** What the server says is still owed, when an owner or admin may let the guest leave anyway. */
+  const [owedToConfirm, setOwedToConfirm] = useState<number | null>(null);
   const [extraNights, setExtraNights] = useState<ExtraNightsInfo | null>(null);
   const [stay, setStay] = useState<StaySummary | null>(null);
   const [guestEmail, setGuestEmail] = useState<string | null>(null);
@@ -346,11 +348,12 @@ export function FrontDeskCheckoutDialog({
     return true;
   };
 
-  const completeCheckout = async (confirm?: ConfirmFields) => {
+  /** `leaveOwing`: the amount an owner or admin has just agreed to leave unpaid. Any payment was recorded on the first try. */
+  const completeCheckout = async (confirm?: ConfirmFields, leaveOwing?: number) => {
     setSubmitting(true);
     setError(null);
     try {
-      if (Number(manualPayAmount) > 0) {
+      if (leaveOwing == null && Number(manualPayAmount) > 0) {
         const paid = await postManualPayment(confirm);
         if (!paid) return;
       }
@@ -363,11 +366,19 @@ export function FrontDeskCheckoutDialog({
         payload: {
           reservationId,
           roomCode: roomCode || undefined,
-          overrideBalance,
+          overrideBalance: overrideBalance || leaveOwing != null,
           // What the bill showed on this device: offline, anything still owed stays on the bill after check-out.
-          localBalance: Math.round(remainingAfterPayment * 100) / 100,
+          localBalance: Math.round((leaveOwing ?? remainingAfterPayment) * 100) / 100,
         },
       });
+      if (r.kind === "refused" && r.code === "balance_due" && r.data?.canConfirm === true) {
+        await loadFolio(reservationId);
+        // Reloading fills in the full balance as a payment. Left empty here, so going back and pressing
+        // Complete again can never record money nobody took.
+        setManualPayAmount("");
+        setOwedToConfirm(Number(r.data.balance) || 0);
+        return;
+      }
       if (r.kind === "refused") {
         setError(r.message || "Checkout failed.");
         toastError("Checkout failed", r.message || "Checkout failed.");
@@ -838,6 +849,24 @@ export function FrontDeskCheckoutDialog({
           <AlertDialogAction onClick={() => void completeCheckout()}>
             Check out anyway
           </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+
+    <AlertDialog open={owedToConfirm != null} onOpenChange={(o) => (o ? undefined : setOwedToConfirm(null))}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <span aria-hidden className="mb-1 flex h-10 w-10 items-center justify-center rounded-xl bg-rose-50 text-rose-600">
+            <CircleAlert className="h-5 w-5" />
+          </span>
+          <AlertDialogTitle className="font-heading">This guest still owes {formatPricingAmount(owedToConfirm ?? 0, currency)}</AlertDialogTitle>
+          <AlertDialogDescription>
+            {`${guestName || "This guest"}${roomCode ? ` (Room ${roomCode})` : ""} hasn't paid the whole bill. If you check them out now, the amount stays unpaid on their bill.`}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Go back to the bill</AlertDialogCancel>
+          <AlertDialogAction onClick={() => void completeCheckout(undefined, owedToConfirm ?? 0)}>Check out anyway</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

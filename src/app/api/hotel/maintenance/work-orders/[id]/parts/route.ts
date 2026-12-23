@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { holdForManager } from "@/lib/hms/manager/spend";
 import { authMaintenance, fail, isFailure, requireOrderWork } from "@/lib/hms/maintenance-api";
 import { addBoughtPart, issuePart, returnPart } from "@/lib/hms/maintenance-parts";
 
@@ -33,6 +34,22 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (isFailure(a)) return a;
     const refused = await requireOrderWork(a, id);
     if (refused) return refused;
+    if (body.bought === true) {
+      const { data: order } = await a.auth.service.schema("hotel").from("maintenance_work_orders").select("wo_number, title, status").eq("tenant_id", a.auth.tenant.id).eq("id", id).maybeSingle();
+      if (order?.status === "cancelled") return fail("This order was cancelled.");
+      const held = await holdForManager(a.auth, {
+        kind: "maintenance_purchase",
+        title: `${body.qty} × ${body.description}`,
+        amount: Math.round(body.qty * body.unitCost * 100) / 100,
+        detail: [
+          { label: "For", value: order ? `${order.wo_number}: ${order.title}` : "A work order" },
+          { label: "Supplier", value: body.supplierName?.trim() || "Not given" },
+          { label: "How it is paid", value: body.paidFrom === "cash" ? "Cash" : "Owed to the supplier" },
+        ],
+        payload: { workOrderId: id, input: { description: body.description, qty: body.qty, unitCost: body.unitCost, supplierName: body.supplierName ?? null, paidFrom: body.paidFrom } },
+      });
+      if (held) return held.ok ? NextResponse.json({ ok: true, held: true, message: held.message }) : NextResponse.json({ error: held.error }, { status: 409 });
+    }
     const r =
       body.bought === true
         ? await addBoughtPart(

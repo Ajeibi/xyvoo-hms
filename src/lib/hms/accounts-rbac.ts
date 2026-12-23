@@ -1,4 +1,4 @@
-import { isAdminLikeRole } from "@/lib/hms/department-access";
+import { hasFullHotelAccess, isAdminLikeRole } from "@/lib/hms/department-access";
 
 export type AccountsRoleCapabilities = {
   /** Any recognized Accounts-department caller (or admin-like). */
@@ -59,7 +59,7 @@ export function getAccountsCapabilities(params: {
     canReverseJournalEntry: access,
     canViewReports: access,
     canCreateVendorBill: access,
-    canApproveVendorBill: admin,
+    canApproveVendorBill: hasFullHotelAccess(params.membershipRole, params.departmentRoles[0] ?? null),
     canRecordPayment: access,
     canManageArCustomers: access,
     canCreateCustomerInvoice: access,

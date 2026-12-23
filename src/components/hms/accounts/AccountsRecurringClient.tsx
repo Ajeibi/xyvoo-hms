@@ -54,7 +54,7 @@ export function AccountsRecurringClient({
       const res = await fetch("/api/hotel/accounts/recurring", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slug, ...body }) });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) { toastError("Could not save", data.error ?? "Try again."); return false; }
-      toastSuccess(done(data));
+      toastSuccess(data.held ? data.message : done(data));
       router.refresh();
       return true;
     } finally {

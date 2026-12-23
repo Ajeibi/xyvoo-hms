@@ -15,19 +15,22 @@ export function ProcurementSettingsClient({
   slug,
   categories,
   thresholds,
+  managerLimits,
   checklists,
   itemTypes,
 }: {
   slug: string;
   categories: VendorCategoryRow[];
   thresholds: ApprovalThresholdRow[];
+  /** The general manager's own limits have replaced these bands. */
+  managerLimits: boolean;
   checklists: QualityChecklistWithItemType[];
   itemTypes: InventoryItemTypeRow[];
 }) {
   return (
     <div className="space-y-6">
       <VendorCategoriesSection slug={slug} categories={categories} />
-      <ApprovalThresholdsSection slug={slug} thresholds={thresholds} />
+      {managerLimits ? null : <ApprovalThresholdsSection slug={slug} thresholds={thresholds} />}
       <QualityChecklistsSection slug={slug} checklists={checklists} itemTypes={itemTypes} />
     </div>
   );

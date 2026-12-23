@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { writeAuditLog, emitNotification } from "@/lib/hms/front-desk-ops";
 import { resolveRequiredApproverRole } from "@/lib/hms/procurement-orders";
+import { actorIsManager, loadManagerSettings } from "@/lib/hms/manager/spend";
 import type { ApproverRole } from "@/lib/hms/procurement-types";
 import { postJournalEntry, reverseJournalEntry } from "@/lib/hms/journal-entries";
 
@@ -141,6 +142,19 @@ export async function listVendorBills(
   return rows;
 }
 
+/** Whether a bill, with the others on the same purchase order, stays within what was approved on that order. */
+async function onApprovedOrder(service: SupabaseClient, tenantId: string, purchaseOrderId: string | null | undefined, total: number): Promise<boolean> {
+  if (!purchaseOrderId || !(await loadManagerSettings(service, tenantId)).ready) return false;
+  const h = service.schema("hotel");
+  const [{ data: order }, { data: bills, error }] = await Promise.all([
+    h.from("purchase_orders").select("total, status").eq("tenant_id", tenantId).eq("id", purchaseOrderId).maybeSingle(),
+    h.from("vendor_bills").select("total, status").eq("tenant_id", tenantId).eq("purchase_order_id", purchaseOrderId),
+  ]);
+  if (error || !order || !["approved", "ordered", "partially_received", "received", "closed"].includes(order.status as string)) return false;
+  const billed = (bills ?? []).filter((b) => b.status !== "rejected" && b.status !== "cancelled").reduce((s, b) => s + (Number(b.total) || 0), 0);
+  return billed + total <= (Number(order.total) || 0) + 0.01;
+}
+
 /** The required-approver check + auto-approve/pending decision mirrors
  * `createPurchaseOrder` in procurement-orders.ts exactly, sharing the same
  * department+amount threshold configuration rather than a second copy of it. */
@@ -188,7 +202,9 @@ export async function createVendorBill(
   const total = Math.round((subtotal + tax) * 100) / 100;
   if (total <= 0) return { ok: false, error: "Bill total must be greater than zero." };
 
-  const requiredApproverRole = await resolveRequiredApproverRole(service, params.tenantId, params.department, total);
+  // The manager's own bill, or goods on an order they already approved, isn't asked for again (paying it still is).
+  const settled = actorIsManager(service, params.createdBy) || (await onApprovedOrder(service, params.tenantId, params.purchaseOrderId, total));
+  const requiredApproverRole = settled ? "auto" : await resolveRequiredApproverRole(service, params.tenantId, params.department, total * (params.fxRate || 1), "vendor_bill");
   const status: VendorBillStatus = requiredApproverRole === "auto" ? "approved" : "pending_approval";
 
   const { data: inserted, error } = await service

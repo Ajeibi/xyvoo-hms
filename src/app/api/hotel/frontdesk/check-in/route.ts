@@ -5,6 +5,8 @@ import { findExistingGuest } from "@/lib/hms/guest-match";
 import { z } from "zod";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
+import { mapRoomReadiness } from "@/lib/hms/arrivals-room";
+import { countingToday, dayOf, roomHeldUntil } from "@/lib/hms/reservation-availability-shared";
 import { postWalkInFolioBundle } from "@/lib/hms/folio";
 import { issueStayPinSafely } from "@/lib/hms/room-orders/access";
 import { setGuestTag } from "@/lib/hms/guest-management";
@@ -14,6 +16,7 @@ import { assertBookingOptionAllowed } from "@/lib/hms/booking-options";
 import { postingDate } from "@/lib/hms/business-date";
 import { isAdminLikeRole } from "@/lib/hms/department-access";
 import { requireHotelApiSection } from "@/lib/hms/hotel-api-auth";
+import { tellManager } from "@/lib/hms/manager/notices";
 import { verifyManagerPin } from "@/lib/hms/folio";
 import { readHotelMembership } from "@/lib/hms/membership-role";
 import { fetchCheckInStaffOptions } from "@/lib/hms/check-in-staff-options";
@@ -278,6 +281,8 @@ export async function POST(req: Request) {
     }
 
     let roomUnitId: string | null = null;
+    /** Set when the desk chose to check in although the room wasn't clean. */
+    let roomNotReady: "dirty" | "cleaning" | null = null;
     let roomTypeCode = parsed.roomTypeCode;
 
     if (parsed.roomCode?.trim()) {
@@ -307,6 +312,37 @@ export async function POST(req: Request) {
 
       if (blocking) {
         return NextResponse.json({ error: "Room is already occupied." }, { status: 400 });
+      }
+
+      // Not clean yet: the desk is asked before a guest is sent up. Nothing has been saved at this point.
+      if (parsed.checkInNow) {
+        const { data: task } = await service
+          .schema("hotel")
+          .from("housekeeping_tasks")
+          .select("status")
+          .eq("tenant_id", tenant.id)
+          .eq("room_unit_id", unit.id)
+          .neq("status", "ready")
+          .limit(1)
+          .maybeSingle();
+        const readiness = mapRoomReadiness(unit.status as string, task?.status as string | undefined);
+        if (readiness === "dirty" || readiness === "cleaning") {
+          if (!parsed.confirmDirtyRoom) {
+            return NextResponse.json(
+              {
+                error:
+                  readiness === "cleaning"
+                    ? `Room ${parsed.roomCode.trim()} is still being cleaned.`
+                    : task?.status === "cleaned"
+                      ? `Room ${parsed.roomCode.trim()} has been cleaned but not inspected yet.`
+                      : `Room ${parsed.roomCode.trim()} hasn't been cleaned yet.`,
+                code: "room_not_ready",
+              },
+              { status: 409 },
+            );
+          }
+          roomNotReady = readiness;
+        }
       }
 
       if (unit.room_type_code !== parsed.roomTypeCode) {
@@ -656,16 +692,22 @@ export async function POST(req: Request) {
           const { data: busy } = await service
             .schema("hotel")
             .from("reservations")
-            .select("id,confirmation_code")
+            .select("id,confirmation_code,status,departure_at")
             .eq("tenant_id", tenant.id)
             .eq("room_unit_id", reqUnit.id)
             .in("status", ["confirmed", "checked_in"])
             .lt("arrival_at", departureAt)
-            .gt("departure_at", arrivalAt)
+            .or(`departure_at.gt."${arrivalAt}",status.eq.checked_in`)
             .neq("id", parsed.reservationId ?? "00000000-0000-0000-0000-000000000000")
-            .limit(1);
-          if (busy && busy.length > 0) {
-            warnings.push(`Requested room ${requestedCode} is already taken for some of these nights (booking ${busy[0]!.confirmation_code}).`);
+            .limit(20);
+          // A guest in the house past their departure day still holds the room tonight.
+          const holder = (busy ?? []).find((b) => {
+            const leaves = dayOf(b.departure_at as string);
+            const until = roomHeldUntil(b.status as string, leaves, countingToday());
+            return until !== leaves ? until > dayOf(arrivalAt) : Date.parse(b.departure_at as string) > Date.parse(arrivalAt);
+          });
+          if (holder) {
+            warnings.push(`Requested room ${requestedCode} is already taken for some of these nights (booking ${holder.confirmation_code}).`);
           }
         }
       }
@@ -895,7 +937,7 @@ export async function POST(req: Request) {
         action: "check_in",
         entityType: "room_unit",
         entityId: roomUnitId,
-        after: { room_code: parsed.roomCode, status: "occupied" },
+        after: { room_code: parsed.roomCode, status: "occupied", ...(roomNotReady ? { room_not_ready: roomNotReady, confirmed_by_desk: true } : {}) },
       });
     }
 
@@ -920,6 +962,7 @@ export async function POST(req: Request) {
         entityId: reservation.id,
         after: { via: newDiscountApproval.via, percent: newDiscountApproval.percent, scope: newDiscountApproval.scope, approvedBy: newDiscountApproval.approverId, enteredBy: user.id, code: discountPackageCode },
       }).catch(() => undefined);
+      await tellManager(auth, { type: "big_discount_given", what: "Room discount", amount: pricingModel.roomDiscountAmount, currency: pricing.currency, reason: `${newDiscountApproval.percent}% off ${reservation.confirmation_code}`, entityType: "reservation", entityId: reservation.id }).catch(() => undefined);
     }
 
     if (parsed.checkInNow) {

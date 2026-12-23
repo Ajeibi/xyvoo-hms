@@ -190,7 +190,7 @@ export function ProcurementOrderFormClient({
     }`;
 
   return (
-    <div className="max-w-3xl space-y-6">
+    <div className="space-y-6">
       <div role="group" aria-label="How to raise this order" className="flex flex-wrap gap-2">
         <button type="button" aria-pressed={mode === "requisition"} onClick={() => setMode("requisition")} className={modeChip(mode === "requisition")}>
           From requisitions

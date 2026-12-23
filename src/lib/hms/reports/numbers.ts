@@ -1,4 +1,5 @@
 import { isBookedStayLine, stayLinePart } from "@/lib/hms/folio";
+import { isExtraNightLine } from "@/lib/hms/folio-extra-nights";
 import { addDays, eachDate, stayDate } from "@/lib/hms/reports/dates";
 
 /*
@@ -6,9 +7,14 @@ import { addDays, eachDate, stayDate } from "@/lib/hms/reports/dates";
  *
  * - Rooms sold on a night: stays that hold the room that night. In-house and checked-out stays count
  *   for any night they covered; a confirmed stay counts for tonight and later (earlier, it never came).
+ *   A stay that arrives and leaves on the same day was still charged for the room, so it counts as one night.
+ *   A guest still in the house past their departure day counts for every night up to tonight.
  * - Room revenue: the stay's room charge (after any booking discount, before tax) shared evenly over
  *   its nights. The folio posts the whole stay at check-in, so posting dates would pile a week of room
  *   revenue onto one day; this puts each night's revenue on the night it belongs to.
+ *   Extra nights past the departure day are charged on the bill as they happen, so their room charge counts
+ *   on the day it was posted, never as a share of the booked charge. Check-out adds them to the stay's room
+ *   charge, so from then on they are shared over the nights and their bill lines are left out.
  * - ADR = room revenue / rooms sold. RevPAR = room revenue / rooms available. Occupancy = sold / available.
  * - Rooms available: every room in the inventory, less rooms out of order now for tonight and later nights
  *   (the dates a room was out of order are not kept, so past nights keep every room).
@@ -35,6 +41,8 @@ export type FolioRevenueLine = {
   metadata?: Record<string, unknown> | null;
   reference?: string | null;
   description?: string | null;
+  /** The stay it was posted on. */
+  reservation_id?: string | null;
 };
 
 export type WalkInFbOrder = { subtotal: number | string; closed_at: string | null };
@@ -43,9 +51,9 @@ export type DayFigures = {
   date: string;
   roomsAvailable: number;
   roomsSold: number;
-  /** Room rate revenue: nights sold at the booked rate. Drives ADR and RevPAR. */
+  /** Room rate revenue: nights sold at the booked rate, plus extra nights charged that day. Drives ADR and RevPAR. */
   roomRateRevenue: number;
-  /** Rooms-department lines posted that day apart from the booked stay (extra nights, fees, credits). */
+  /** Rooms-department lines posted that day apart from nights sold (fees, credits). */
   roomsAdjustments: number;
   fbRevenue: number;
   otherRevenue: number;
@@ -82,10 +90,11 @@ function num(v: number | string | null | undefined): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-/** Nights a stay covers as dates: the arrival date up to, not including, the departure date. */
+/** Nights a stay covers as dates: the arrival date up to, not including, the departure date. A same-day stay is one night. */
 export function stayNightDates(stay: Pick<StayRow, "arrival_at" | "departure_at">): string[] {
   const from = stayDate(stay.arrival_at);
   const to = stayDate(stay.departure_at);
+  if (from === to) return [from];
   const out: string[] = [];
   for (let d = from; d < to && out.length < 400; d = addDays(d, 1)) out.push(d);
   return out;
@@ -112,11 +121,17 @@ export function nightsSold(stays: StayRow[], dates: string[], today: string): Ma
       row.sold += 1;
       row.revenue += perNight;
     }
+    // Still in the house past the departure day: the room is held through tonight.
+    const leaves = stayDate(stay.departure_at);
+    if (stay.status !== "checked_in" || leaves >= today) continue;
+    for (const date of dates) {
+      if (date >= leaves && date <= today && !nights.includes(date)) out.get(date)!.sold += 1;
+    }
   }
   return out;
 }
 
-type Split = { rooms: number; fb: number; other: number; unclassified: number };
+type Split = { rooms: number; extraNights: number; fb: number; other: number; unclassified: number };
 
 /** Adds a folio line to one day's other-department figures. Booked-stay lines and government taxes are left out. */
 function addFolioLine(line: FolioRevenueLine, into: Split): void {
@@ -144,7 +159,9 @@ function addFolioLine(line: FolioRevenueLine, into: Split): void {
       into.other += sign * amount;
       return;
     }
-    into.rooms += sign * amount;
+    // The room itself for a night past departure is a night sold, so it belongs in the average rate.
+    if (part === "room" && isExtraNightLine(asRow)) into.extraNights += sign * amount;
+    else into.rooms += sign * amount;
   } else if (line.department === "food_beverage") into.fb += sign * amount;
   else if (line.department) into.other += sign * amount;
   else into.unclassified += sign * amount;
@@ -158,7 +175,7 @@ export function postedRevenueByDate(folio: FolioRevenueLine[], walkIn: WalkInFbO
   const at = (d: string) => {
     let s = out.get(d);
     if (!s) {
-      s = { rooms: 0, fb: 0, other: 0, unclassified: 0 };
+      s = { rooms: 0, extraNights: 0, fb: 0, other: 0, unclassified: 0 };
       out.set(d, s);
     }
     return s;
@@ -188,15 +205,19 @@ export function buildDaySeries(params: {
   dateOf: DayBucketer;
 }): DayFigures[] {
   const sold = nightsSold(params.stays, params.dates, params.today);
-  const posted = postedRevenueByDate(params.folio, params.walkIn, params.dateOf);
+  const left = new Set(params.stays.filter((s) => s.status === "checked_out").map((s) => s.id));
+  const folio = params.folio.filter(
+    (l) => !(l.department === "rooms" && l.reservation_id && left.has(l.reservation_id) && l.reference?.endsWith(":room") && isExtraNightLine({ reference: l.reference })),
+  );
+  const posted = postedRevenueByDate(folio, params.walkIn, params.dateOf);
   return params.dates.map((date) => {
     const s = sold.get(date) ?? { sold: 0, revenue: 0 };
-    const p = posted.get(date) ?? { rooms: 0, fb: 0, other: 0, unclassified: 0 };
+    const p = posted.get(date) ?? { rooms: 0, extraNights: 0, fb: 0, other: 0, unclassified: 0 };
     return {
       date,
       roomsAvailable: roomsAvailableOn(date, params.today, params.roomCount, params.outOfOrder),
       roomsSold: s.sold,
-      roomRateRevenue: round2(s.revenue),
+      roomRateRevenue: round2(s.revenue + p.extraNights),
       roomsAdjustments: round2(p.rooms),
       fbRevenue: round2(p.fb),
       otherRevenue: round2(p.other),

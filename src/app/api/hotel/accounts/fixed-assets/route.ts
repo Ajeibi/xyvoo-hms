@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { holdForManager } from "@/lib/hms/manager/spend";
 import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { getAccountsCapabilities } from "@/lib/hms/accounts-rbac";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
@@ -66,6 +67,23 @@ export async function POST(req: Request) {
     const base = { tenantId: auth.tenant.id, actorUserId: auth.user.id };
 
     if (body.action === "create") {
+      // Registering something the hotel already owns spends nothing.
+      if (body.paidFromAccountId && body.salvageValue < body.cost) {
+        const { slug: _slug, action: _action, ...asset } = body;
+        const { data: account } = await auth.service.schema("hotel").from("chart_of_accounts").select("name").eq("tenant_id", auth.tenant.id).eq("id", body.paidFromAccountId).maybeSingle();
+        const held = await holdForManager(auth, {
+          kind: "asset_purchase",
+          title: `Buy ${body.name}`,
+          amount: body.cost,
+          detail: [
+            { label: "Type", value: body.category },
+            { label: "Paid from", value: (account?.name as string | undefined) ?? "An account" },
+            { label: "Date", value: body.acquisitionDate },
+          ],
+          payload: asset,
+        });
+        if (held) return held.ok ? NextResponse.json({ ok: true, held: true, message: held.message }) : NextResponse.json({ error: held.error }, { status: 409 });
+      }
       const result = await createFixedAsset(auth.service, { ...base, ...body });
       if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
       await writeAuditLog({

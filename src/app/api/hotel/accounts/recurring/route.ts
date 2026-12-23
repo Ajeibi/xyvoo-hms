@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { holdForManager } from "@/lib/hms/manager/spend";
+import { cashOut } from "@/lib/hms/manager/cash-out";
 import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { getAccountsCapabilities } from "@/lib/hms/accounts-rbac";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
 import { isMonthStart } from "@/lib/hms/accounting-periods";
-import { createRecurring, listRecurring, runDueRecurring } from "@/lib/hms/recurring-entries";
+import { checkJournalPayload, createRecurring, listRecurring, runDueRecurring } from "@/lib/hms/recurring-entries";
 
 const MonthSchema = z.string().refine(isMonthStart, "Pick a month.");
 const Line = z.object({
@@ -71,6 +73,22 @@ export async function POST(req: Request) {
     const base = { tenantId: auth.tenant.id, actorUserId: auth.user.id };
     const audit = (action: string, entityId: string | null, after: Record<string, unknown>) =>
       writeAuditLog({ tenantId: auth.tenant.id, actorUserId: auth.user.id, action, entityType: "recurring_template", entityId, after });
+
+    // A repeating payment is approved once, when it is set up. A repeating bill is approved each time it comes in.
+    if (body.action === "create_journal") {
+      const payload = { memo: body.memo, lines: body.lines.map((l) => ({ ...l, department: l.department ?? null, description: l.description ?? null })) };
+      const { amount, detail } = await cashOut(auth.service, auth.tenant.id, body.lines);
+      if (amount > 0 && !checkJournalPayload(payload)) {
+        const held = await holdForManager(auth, {
+          kind: "recurring_payment",
+          title: `${body.name}, every month`,
+          amount,
+          detail: [...detail, { label: "Day of the month", value: String(body.dayOfMonth) }, { label: "From", value: body.startMonth.slice(0, 7) }, { label: "Until", value: body.endMonth?.slice(0, 7) ?? "Stopped by someone" }],
+          payload: { kind: "journal", name: body.name, dayOfMonth: body.dayOfMonth, startMonth: body.startMonth, endMonth: body.endMonth ?? null, payload },
+        });
+        if (held) return held.ok ? NextResponse.json({ ok: true, held: true, message: held.message }) : NextResponse.json({ error: held.error }, { status: 409 });
+      }
+    }
 
     if (body.action === "create_journal" || body.action === "create_bill") {
       const result =

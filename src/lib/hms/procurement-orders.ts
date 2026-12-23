@@ -1,6 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { resolveInventoryItemDisplay } from "@/lib/hms/inventory-stock";
-import { isAdminLikeRole } from "@/lib/hms/department-access";
+import { hasFullHotelAccess } from "@/lib/hms/department-access";
+import { overLimit } from "@/lib/hms/manager/rules";
+import { actorIsManager, loadManagerSettings, type ManagerSettings } from "@/lib/hms/manager/spend";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
 import { notifyPoApprovalNeeded, notifyPoApproved, notifyPoRejected } from "@/lib/hms/notification-rules";
 import { checkAndNotifyBudgetThreshold } from "@/lib/hms/procurement-budgets";
@@ -164,8 +166,15 @@ export async function resolveRequiredApproverRole(
   supabase: SupabaseClient,
   tenantId: string,
   department: string,
+  /** In the hotel's own currency. */
   total: number,
+  kind: "purchase_order" | "vendor_bill" = "purchase_order",
+  known?: ManagerSettings,
 ): Promise<ApproverRole> {
+  // The general manager's own limits decide; the older department tiers only count until those exist.
+  const manager = known ?? (await loadManagerSettings(supabase, tenantId));
+  if (manager.ready) return overLimit(kind, total, manager.limits) ? "gm" : "auto";
+
   const thresholds = await listApprovalThresholds(supabase, tenantId);
   const inRange = (t: ApprovalThresholdRow) => total >= t.min_amount && (t.max_amount === null || total <= t.max_amount);
 
@@ -311,13 +320,14 @@ async function attachVendorAndLines(
     linesByPo.set(mapped.po_id, list);
   }
 
+  const manager = await loadManagerSettings(supabase, tenantId);
   const withLines = await Promise.all(
     orders.map(async (o) => ({
       ...o,
       vendor_name: vendorNameById.get(o.vendor_id) ?? "Unknown vendor",
       outlet_name: o.outlet_id ? outletNameById.get(o.outlet_id) ?? "Point of sale" : null,
       lines: linesByPo.get(o.id) ?? [],
-      requiredApproverRole: await resolveRequiredApproverRole(supabase, tenantId, o.department, o.total),
+      requiredApproverRole: await resolveRequiredApproverRole(supabase, tenantId, o.department, o.total * (o.fx_rate || 1), "purchase_order", manager),
     })),
   );
   return withLines;
@@ -389,7 +399,8 @@ export async function createPurchaseOrder(
   const tax = round2(params.tax ?? 0);
   const total = round2(subtotal + tax);
 
-  const requiredApproverRole = await resolveRequiredApproverRole(supabase, params.tenantId, params.department, total);
+  // The general manager's own order needs nobody else's approval.
+  const requiredApproverRole = actorIsManager(supabase, params.createdBy) ? "auto" : await resolveRequiredApproverRole(supabase, params.tenantId, params.department, total * (params.fxRate || 1));
   const status: PurchaseOrderStatus = requiredApproverRole === "auto" ? "approved" : "pending_approval";
 
   const { data: order, error } = await supabase
@@ -478,8 +489,8 @@ export async function approvePurchaseOrder(
   approvedBy: string,
   approver: { membershipRole: string; departmentRole?: string | null },
 ) {
-  if (!isAdminLikeRole(approver.membershipRole)) {
-    return { error: "Only an owner or admin can approve a purchase order." };
+  if (!hasFullHotelAccess(approver.membershipRole, approver.departmentRole ?? null)) {
+    return { error: "Only the general manager or the owner can approve a purchase order." };
   }
 
   const { data: existing } = await supabase

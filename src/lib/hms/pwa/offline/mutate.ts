@@ -6,7 +6,8 @@ import { PIN_FIELDS, type PinVault } from "@/lib/hms/pwa/offline/offline-pins";
  * server with its own reference (clientRef), the device id and the version of the record it was based on,
  * so a send that gets cut off and is repeated can never be applied twice. With no connection, a timeout,
  * a sign-out, a locked screen or a server hiccup, it is saved in the outbox (with how it should show on
- * screen) and sent later. Plain logic: the browser bits come in through `deps`, so it can be tested in Node.
+ * screen) and sent later. A save that is only slow is not a lost connection: after a few seconds the screen
+ * says it is still saving, and the save is given much longer before it goes to the outbox. Plain logic: the browser bits come in through `deps`, so it can be tested in Node.
  */
 
 export type MutateSpec = {
@@ -48,11 +49,16 @@ export type MutateDeps = {
   enqueue?: (input: Omit<EnqueueInput, "userId" | "slug" | "dept">) => Promise<unknown>;
   /** Called after the server took a write (so the screen on show is saved again for offline use). */
   onSaved?: () => void;
+  /** The save is taking long but may still land. Returns what to run when it ends; `gaveUp` when no answer came in time. */
+  onSlow?: () => (gaveUp: boolean) => void;
   /** Offline PINs (OF-8): checks a PIN on the device, and stamps actions of whoever took the keys offline. */
   pins?: Pick<PinVault, "approve" | "actingClaim"> | null;
 };
 
-export const MUTATE_TIMEOUT_MS = 8000;
+/** After this long the screen says "Still saving". */
+export const MUTATE_SLOW_MS = 8000;
+/** After this long it goes to the outbox. Kept well under the server's two-minute claim, so a resend can't run beside it. */
+export const MUTATE_TIMEOUT_MS = 45_000;
 
 const NO_STORE = "There is no connection and this browser window can't save it for later. Try again when you are back online.";
 const MUST_BE_ONLINE = "This needs a connection. Try again when you are back online.";
@@ -108,6 +114,8 @@ export async function hmsMutate(spec: MutateSpec, deps: MutateDeps): Promise<Mut
 
   const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
   const timer = ctrl ? setTimeout(() => ctrl.abort(), spec.timeoutMs ?? MUTATE_TIMEOUT_MS) : null;
+  let endSlow: ((gaveUp: boolean) => void) | null = null;
+  const slowTimer = deps.onSlow ? setTimeout(() => (endSlow = deps.onSlow?.() ?? null), MUTATE_SLOW_MS) : null;
   let res: Response;
   try {
     res = await deps.fetch(spec.endpoint, {
@@ -124,6 +132,8 @@ export async function hmsMutate(spec: MutateSpec, deps: MutateDeps): Promise<Mut
     return queue(MUST_BE_ONLINE);
   } finally {
     if (timer) clearTimeout(timer);
+    if (slowTimer) clearTimeout(slowTimer);
+    (endSlow as ((gaveUp: boolean) => void) | null)?.(ctrl?.signal.aborted ?? false);
   }
 
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;

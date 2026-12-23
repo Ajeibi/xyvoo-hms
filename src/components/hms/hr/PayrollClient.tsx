@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import type { PayrollStanding } from "@/lib/hms/manager/payroll";
 import { Banknote, Download, FileSpreadsheet, Mail, Printer } from "lucide-react";
 import { HmsAlert, HmsCard, HmsEmptyState, HmsField, HmsPill, HmsWarning, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { callHr } from "@/components/hms/hr/hr-ui";
@@ -13,6 +14,14 @@ import type { PayslipSend } from "@/lib/hms/hr/hr-payslip-email";
 const STATUS_TONE = { draft: "amber", approved: "blue", paid: "green", void: "slate" } as const;
 const STATUS_LABEL = { draft: "Draft", approved: "Approved", paid: "Paid", void: "Void" } as const;
 
+const STANDING_TEXT: Record<PayrollStanding["state"], string> = {
+  ask: "The general manager approves the totals before this can be posted. They don't see what each person earns.",
+  waiting: "Sent. If you change this pay run now, it will need their approval again.",
+  approved: "Approved by the general manager. You can post it.",
+  changed: "The general manager approved it, but it has changed since. Send it again.",
+  refused: "The general manager refused it.",
+};
+
 function useSend(slug: string) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -22,13 +31,13 @@ function useSend(slug: string) {
     setBusy(true);
     setError("");
     setMessage("");
-    const r = await callHr<{ id?: string; warning?: string | null }>("/api/hotel/hr/payroll", "POST", { slug, ...body });
+    const r = await callHr<{ id?: string; warning?: string | null; held?: boolean; message?: string }>("/api/hotel/hr/payroll", "POST", { slug, ...body });
     setBusy(false);
     if (r.error) {
       setError(r.error);
       return null;
     }
-    setMessage(r.data?.warning ? `${done} ${r.data.warning}` : done);
+    setMessage(r.data?.held ? (r.data.message ?? "Sent to the general manager.") : r.data?.warning ? `${done} ${r.data.warning}` : done);
     router.refresh();
     return r.data ?? {};
   }
@@ -115,7 +124,7 @@ function YearEndCard({ slug, runs }: { slug: string; runs: PayRun[] }) {
   );
 }
 
-export function PayRunClient({ slug, run, slips, today, sends = {} }: { slug: string; run: PayRun; slips: Payslip[]; today: string; sends?: Record<string, PayslipSend> }) {
+export function PayRunClient({ slug, run, slips, today, sends = {}, standing = null }: { slug: string; run: PayRun; slips: Payslip[]; today: string; sends?: Record<string, PayslipSend>; standing?: PayrollStanding | null }) {
   const { busy, error, message, send } = useSend(slug);
   const [paidOn, setPaidOn] = useState(today);
   const [voidReason, setVoidReason] = useState("");
@@ -163,9 +172,10 @@ export function PayRunClient({ slug, run, slips, today, sends = {} }: { slug: st
             <button type="button" className={hmsButton.secondary} disabled={busy} onClick={() => void send({ action: "recalculate", id: run.id }, "Worked out again.")}>
               Work it out again
             </button>
-            <button type="button" className={hmsButton.primary} disabled={busy || !t?.people} onClick={() => void send({ action: "approve", id: run.id }, "Approved. Payslips are frozen and the payroll is in the books.")}>
-              Approve and post to the books
+            <button type="button" className={hmsButton.primary} disabled={busy || !t?.people || standing?.state === "waiting"} onClick={() => void send({ action: "approve", id: run.id }, "Approved. Payslips are frozen and the payroll is in the books.")}>
+              {!standing ? "Approve and post to the books" : standing.state === "approved" ? "Post to the books" : standing.state === "waiting" ? "Waiting for the general manager" : "Send to the general manager"}
             </button>
+            {standing ? <p className="w-full text-sm text-slate-600">{STANDING_TEXT[standing.state]}{standing.note ? ` Their note: ${standing.note}` : ""}</p> : null}
           </>
         ) : null}
         {run.status === "approved" ? (

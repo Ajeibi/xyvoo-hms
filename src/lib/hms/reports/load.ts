@@ -38,7 +38,7 @@ export async function getRoomInventory(service: SupabaseClient, tenantId: string
   return { total: all.count ?? 0, outOfOrder: ooo.count ?? 0 };
 }
 
-/** Stays that touch any night between two dates. */
+/** Stays that touch any night between two dates. Guests in the house are always read: one past departure still holds the room. */
 export async function loadStays(service: SupabaseClient, tenantId: string, from: string, to: string): Promise<StayRow[]> {
   return fetchAll<StayRow>((a, b) =>
     service
@@ -48,7 +48,7 @@ export async function loadStays(service: SupabaseClient, tenantId: string, from:
       .eq("tenant_id", tenantId)
       .in("status", ["confirmed", "checked_in", "checked_out"])
       .lt("arrival_at", `${addDays(to, 1)}T00:00:00Z`)
-      .gt("departure_at", `${from}T00:00:00Z`)
+      .or(`departure_at.gt."${from}T00:00:00Z",status.eq.checked_in`)
       .order("id", { ascending: true })
       .range(a, b),
   );
@@ -59,7 +59,7 @@ export async function loadFolioRevenue(service: SupabaseClient, tenantId: string
     service
       .schema("hotel")
       .from("folio_transactions")
-      .select("kind,amount,department,method,created_at,metadata,reference,description")
+      .select("reservation_id,kind,amount,department,method,created_at,metadata,reference,description")
       .eq("tenant_id", tenantId)
       .is("voided_at", null)
       .in("kind", ["charge", "discount"])

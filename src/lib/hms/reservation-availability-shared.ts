@@ -33,6 +33,20 @@ export function dayOf(iso: string): string {
   return iso.slice(0, 10);
 }
 
+/** Today as the room counts in the database see it (UTC). */
+export function countingToday(now = new Date()): string {
+  return now.toISOString().slice(0, 10);
+}
+
+/**
+ * The day a booking gives its room back. A guest still in the house after their departure day keeps
+ * the room through tonight. One due out today doesn't: same-day turnover is normal.
+ * hotel.room_type_night_counts applies the same rule.
+ */
+export function roomHeldUntil(status: string, departureDay: string, today: string): string {
+  return status === "checked_in" && departureDay < today ? addDays(today, 1) : departureDay;
+}
+
 /** The time part, as HH:MM. */
 export function timeOf(iso: string): string {
   return iso.slice(11, 16);

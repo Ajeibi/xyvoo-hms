@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
-import { getAccountsCapabilities } from "@/lib/hms/accounts-rbac";
+import { isManager } from "@/lib/hms/manager/spend";
 import { approveVendorBill } from "@/lib/hms/vendor-bills";
 
 const BodySchema = z.object({ slug: z.string().min(1) });
@@ -13,8 +13,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const auth = await requireHotelApiMember(body.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
-    const caps = getAccountsCapabilities({ membershipRole: auth.role, departmentRoles: auth.departmentRoles });
-    if (!caps.canApproveVendorBill) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
+    if (!isManager(auth)) return NextResponse.json({ error: "Only the general manager or the owner can do this." }, { status: 403 });
 
     const { data: apAccount } = await auth.service
       .schema("hotel")

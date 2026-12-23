@@ -315,12 +315,14 @@ export async function openOrEscalateHousekeepingTask(
     dueBy?: string | null;
     notes?: string | null;
     assignedNote?: string | null;
+    /** The guest has just left: a clean that was under way starts again too. */
+    guestLeft?: boolean;
   },
 ): Promise<{ id: string; created: boolean }> {
   const { data: existing } = await service
     .schema("hotel")
     .from("housekeeping_tasks")
-    .select("id,priority_level")
+    .select("id,status,priority_level")
     .eq("tenant_id", params.tenantId)
     .eq("room_unit_id", params.roomUnitId)
     .neq("status", "ready")
@@ -328,6 +330,14 @@ export async function openOrEscalateHousekeepingTask(
 
   if (existing) {
     const patch: Record<string, unknown> = {};
+    // The room needs cleaning again after an earlier clean that was never signed off: that work no longer
+    // counts, so the task goes back to the start instead of still reading "cleaned".
+    const finished = existing.status === "cleaned" || existing.status === "inspected";
+    if (finished || (params.guestLeft && existing.status !== "dirty")) {
+      // The time allowed for a clean counts from created_at, so a restarted task counts from now, not from the old clean.
+      Object.assign(patch, { status: "dirty", started_at: null, completed_at: null, inspected_at: null, inspected_by: null, inspection_result: null, due_by: null, created_at: new Date().toISOString() });
+    }
+    if (finished || params.guestLeft) patch.task_type = params.taskType;
     // A request can raise a task's priority, never lower it (a normal clean must not undo a VIP flag).
     const currentWeight = PRIORITY_WEIGHT[(existing.priority_level as HousekeepingPriorityLevel) ?? "normal"] ?? PRIORITY_WEIGHT.normal;
     if (params.priorityLevel && PRIORITY_WEIGHT[params.priorityLevel] < currentWeight) patch.priority_level = params.priorityLevel;
@@ -336,7 +346,8 @@ export async function openOrEscalateHousekeepingTask(
     if (params.reservationId !== undefined) patch.reservation_id = params.reservationId;
     if (params.assignedNote !== undefined) patch.assigned_note = params.assignedNote;
     if (Object.keys(patch).length > 0) {
-      await service.schema("hotel").from("housekeeping_tasks").update(patch).eq("id", existing.id);
+      const { error } = await service.schema("hotel").from("housekeeping_tasks").update(patch).eq("id", existing.id);
+      if (error) throw new Error(error.message);
     }
     return { id: existing.id as string, created: false };
   }

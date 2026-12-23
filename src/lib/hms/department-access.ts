@@ -598,6 +598,12 @@ function adminNavItems(slug: string): HmsNavItem[] {
       tourTarget: "sidebar-dashboard",
     },
     {
+      key: "approvals",
+      icon: "clipboardCheck",
+      label: "Approvals",
+      path: `/hms/${slug}/approvals`,
+    },
+    {
       key: "reports",
       icon: "revenue",
       label: "Reports",

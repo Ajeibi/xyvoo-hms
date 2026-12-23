@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { tellManager } from "@/lib/hms/manager/notices";
 import { compOrderItem, voidOrderItem } from "@/lib/hms/fb-orders";
 import { checkReason, compNeeds, FB_REASON_MAX, voidNeeds } from "@/lib/hms/fb-void-rules";
 import { verifyManagerPin } from "@/lib/hms/folio";
@@ -79,6 +80,9 @@ export async function POST(
         kitchen_had_started: needs.needsManager && action === "void",
       },
     });
+    if (needs.needsManager) {
+      await tellManager(auth, { type: "charge_voided", what: `${item.name_snapshot} ${action === "void" ? "cancelled" : "given free"}`, amount: Number(item.price_snapshot) * (Number(item.quantity) || 1), reason: reason.reason, entityType: "fb_order", entityId: item.order_id as string });
+    }
     return NextResponse.json({ ok: true, item: result.item });
   } catch (e) {
     if (e instanceof z.ZodError) {

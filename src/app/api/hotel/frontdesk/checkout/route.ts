@@ -58,7 +58,7 @@ export async function POST(req: Request) {
     const auth = await requireHotelApiSection(body.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
-    const refusal: { balance?: number } = {};
+    const refusal: { balance?: number; canConfirm?: boolean } = {};
     const out = await runOfflineAction({
       service: auth.service,
       tenantId: auth.tenant.id,
@@ -71,6 +71,8 @@ export async function POST(req: Request) {
     });
     // The checkout dialog shows the amount due beside the refusal.
     if ((out.body.code === "balance_due" || out.body.code === "payment_rejected") && refusal.balance != null) out.body.balance = refusal.balance;
+    // An owner or admin may let the guest leave owing, once they have seen the amount and said yes.
+    if (out.body.code === "balance_due" && refusal.canConfirm) out.body.canConfirm = true;
     return NextResponse.json(out.body, { status: out.status });
   } catch (e) {
     if (e instanceof z.ZodError) {
@@ -88,7 +90,7 @@ async function checkOut(
   body: z.infer<typeof CheckoutSchema>,
   auth: Auth,
   ctx: { tookOffline: boolean; offlineAt: Date | null },
-  refusal: { balance?: number },
+  refusal: { balance?: number; canConfirm?: boolean },
 ): Promise<OfflineOutcome> {
   {
     let query = auth.service
@@ -227,10 +229,10 @@ async function checkOut(
       dueNow > 0.01 &&
       !ctx.tookOffline &&
       !settings.allowCheckoutWithBalance &&
-      !body.overrideBalance &&
-      !isAdminLikeRole(auth.role)
+      !body.overrideBalance
     ) {
       refusal.balance = dueNow;
+      refusal.canConfirm = isAdminLikeRole(auth.role);
       return { refused: "Outstanding folio balance must be settled before checkout.", code: "balance_due", status: 409 };
     }
 
@@ -332,6 +334,7 @@ async function checkOut(
         roomUnitId: reservation.room_unit_id,
         taskType: "checkout_clean",
         reservationId: reservation.id,
+        guestLeft: true,
       });
 
       try {

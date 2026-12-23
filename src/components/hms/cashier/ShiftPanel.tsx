@@ -103,7 +103,8 @@ export function ShiftPanel({
     close();
     setAmount("");
     setReason("");
-    setNotice(`${KIND_LABEL[kind]} recorded.`);
+    const answer = res.data as { held?: boolean; message?: string } | null | undefined;
+    setNotice(answer?.held ? `${answer.message ?? "Sent to the general manager."} Don't hand over the cash yet.` : `${KIND_LABEL[kind]} recorded.`);
     router.refresh();
   }
 

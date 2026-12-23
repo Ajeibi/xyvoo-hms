@@ -320,7 +320,8 @@ export function ReservationCalendarClient({ slug, data, currency }: { slug: stri
   /* ---------- drawing ---------- */
   const barFor = (b: CalendarBooking, opts: { ghost?: { arr: number; dep: number } } = {}) => {
     const arr = opts.ghost ? opts.ghost.arr : idx(b.arrivalDay);
-    const dep = opts.ghost ? opts.ghost.dep : idx(b.departureDay);
+    const dep = opts.ghost ? opts.ghost.dep : idx(b.heldUntilDay);
+    const pastDeparture = b.heldUntilDay !== b.departureDay;
     const left = Math.max(0, (arr + 0.5) * DAY_W);
     const right = Math.min(N * DAY_W, (dep + 0.5) * DAY_W);
     if (right <= 0 || left >= N * DAY_W || right <= left) return null;
@@ -350,8 +351,8 @@ export function ReservationCalendarClient({ slug, data, currency }: { slug: stri
           disabled={Boolean(opts.ghost)}
           className={`flex h-full min-w-0 flex-1 items-center gap-1 px-1.5 text-left ${editable ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} ${focusRing}`}
           style={{ touchAction: "pan-x pan-y" }}
-          aria-label={`${b.guestName}, ${b.code}, ${formatDayShort(b.arrivalDay)} to ${formatDayShort(b.departureDay)}. Open to change`}
-          title={`${b.guestName} · ${b.code}${b.groupName ? ` · ${b.groupName}` : ""}${b.allotmentName ? ` · ${b.allotmentName}` : ""}`}
+          aria-label={`${b.guestName}, ${b.code}, ${formatDayShort(b.arrivalDay)} to ${formatDayShort(b.departureDay)}${pastDeparture ? ", past departure and still in the room" : ""}. Open to change`}
+          title={`${b.guestName} · ${b.code}${b.groupName ? ` · ${b.groupName}` : ""}${b.allotmentName ? ` · ${b.allotmentName}` : ""}${pastDeparture ? ` · was due out ${formatDayShort(b.departureDay)}, still in the room` : ""}`}
           onPointerDown={(e) => startDrag(e, b, "move")}
           onPointerMove={moveDrag}
           onPointerUp={endDrag}
@@ -366,7 +367,7 @@ export function ReservationCalendarClient({ slug, data, currency }: { slug: stri
           <span className="truncate">{b.guestName}</span>
           {b.partySize > 1 ? <span className="shrink-0 opacity-70">×{b.partySize}</span> : null}
         </button>
-        {(editable || b.status === "checked_in") && !clippedEnd && !opts.ghost ? (
+        {(editable || b.status === "checked_in") && !pastDeparture && !clippedEnd && !opts.ghost ? (
           <span
             aria-hidden
             className="h-full w-2 shrink-0 cursor-ew-resize rounded-r-md bg-black/10 hover:bg-black/25"

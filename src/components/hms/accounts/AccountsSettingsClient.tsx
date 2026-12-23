@@ -14,10 +14,13 @@ const APPROVER_LABELS: Record<ApproverRole, string> = { auto: "Auto-approve", gm
 export function AccountsSettingsClient({
   slug,
   thresholds,
+  managerLimits,
   canAccessAllDepartments,
 }: {
   slug: string;
   thresholds: ApprovalThresholdRow[];
+  /** The general manager's own limits have replaced these bands. */
+  managerLimits: boolean;
   canAccessAllDepartments: boolean;
 }) {
   const router = useRouter();
@@ -76,6 +79,11 @@ export function AccountsSettingsClient({
 
       <AccountsSubNav slug={slug} canAccessAllDepartments={canAccessAllDepartments} />
 
+      {managerLimits ? (
+        <HmsCard id="accounts-manager-limits" title="Who approves bills" icon={ShieldCheck} meaning="money">
+          <p className="text-sm text-slate-700">The general manager approves supplier bills and purchase orders, and sets how much can go through without asking, under Approvals, Limits.</p>
+        </HmsCard>
+      ) : (
       <HmsCard
         id="accounts-approval-thresholds"
         title="Approval thresholds"
@@ -157,6 +165,7 @@ export function AccountsSettingsClient({
           </button>
         </div>
       </HmsCard>
+      )}
     </HmsPage>
   );
 }

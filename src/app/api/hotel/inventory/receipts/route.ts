@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { tellManager } from "@/lib/hms/manager/notices";
 import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { createReceipt, listReceipts } from "@/lib/hms/inventory-receipts";
 
@@ -64,6 +65,8 @@ export async function POST(req: Request) {
     });
     if (error || !receipt) return NextResponse.json({ error: error ?? "Could not create receipt." }, { status: 400 });
 
+    const value = body.lines.reduce((s, l) => s + l.qtyReceived * l.unitCost, 0);
+    if (value > 0) await tellManager(auth, { type: "stock_bought_direct", what: "Stock received without a purchase order", amount: value, reason: body.supplierName ? `From ${body.supplierName}` : body.notes });
     return NextResponse.json({ receipt });
   } catch (e) {
     if (e instanceof z.ZodError) {

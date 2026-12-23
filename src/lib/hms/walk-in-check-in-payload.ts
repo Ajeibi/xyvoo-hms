@@ -54,6 +54,8 @@ export const walkInCheckInPayloadSchema = z
     /** When set, this submission completes check-in for an already-booked reservation (update) instead
      * of creating a brand-new one. */
     reservationId: z.string().uuid().optional(),
+    /** The desk was told the room isn't clean and chose to check the guest in anyway. */
+    confirmDirtyRoom: z.boolean().optional(),
     /** Hotel user attributed as having checked the guest in. Required only when checkInNow is true. */
     checkedInByUserId: z.string().uuid().optional(),
     title: guestTitleSchema.optional().nullable(),

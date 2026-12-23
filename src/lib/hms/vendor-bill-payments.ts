@@ -66,7 +66,7 @@ function round2(n: number): number {
 
 /** Sum of everything already paid against each bill, from every prior payment run —
  * needed so a second payment on a previously-partially-paid bill knows what's left. */
-async function getAlreadyPaidByBillId(
+export async function getAlreadyPaidByBillId(
   service: SupabaseClient,
   tenantId: string,
   billIds: string[],

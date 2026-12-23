@@ -16,6 +16,7 @@ const WORDS: Record<string, string> = {
   wip: "Front Desk",
   "needs-attention": "Needs attention",
   "cash-up": "Cash-up",
+  "department-report": "Daily report",
 };
 
 /** The singular of a list's name, for a detail page ("reservations/<id>" is a Reservation). */

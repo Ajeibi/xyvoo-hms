@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { payrollHold } from "@/lib/hms/manager/payroll";
 import { authHr, canSeeHrPrivate, fail, isFailure } from "@/lib/hms/hr/hr-api";
 import { emailPayslips } from "@/lib/hms/hr/hr-payslip-email";
 import { approvePayRun, createPayRun, markPayRunPaid, recalculatePayRun, voidPayRun } from "@/lib/hms/hr/hr-payroll";
@@ -41,6 +42,9 @@ export async function POST(req: Request) {
       return r.error ? fail(r.error) : NextResponse.json({ ok: true });
     }
     case "approve": {
+      // Always the general manager's decision, whatever the limits. They see totals only, never anyone's pay.
+      const held = await payrollHold(auth, privateDb, body.id);
+      if (held) return held.ok ? NextResponse.json({ ok: true, held: true, message: held.message }) : fail(held.error, 409);
       const r = await approvePayRun(privateDb, auth.service, tenantId, body.id, actor);
       return r.error ? fail(r.error) : NextResponse.json({ ok: true });
     }

@@ -177,7 +177,7 @@ export function KitchenSettingsClient({
   }, [categories]);
 
   return (
-    <div className="w-full max-w-5xl space-y-6 px-3 py-3 sm:px-6 sm:py-6">
+    <div className="mx-auto w-full max-w-375 space-y-6 px-3 py-3 sm:px-6 sm:py-8 lg:px-8">
       <HmsPageHeader
         eyebrow="Kitchen"
         meaning="food"
@@ -199,7 +199,6 @@ export function KitchenSettingsClient({
         description="Ticket cards turn from green to amber to red over this time. Used for any category without its own cook time below."
         icon={Timer}
         meaning="food"
-        className="max-w-2xl"
       >
         {!settings.kitchenOverdueMinutesConfigured ? (
           <p className="mb-4 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">

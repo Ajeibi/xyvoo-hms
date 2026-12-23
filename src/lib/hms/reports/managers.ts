@@ -176,9 +176,9 @@ export function managersReportDocument(report: ManagersReport): ReportDocument {
       report.outOfOrder > 0
         ? `Rooms available counts the ${report.roomCount} rooms in your inventory, less the ${report.outOfOrder} out of order now for tonight and later nights. Past nights keep every room, because the dates a room was out of order are not kept.`
         : `Rooms available counts all ${report.roomCount} rooms in your inventory. Rooms that go out of order are taken off from the night they are marked.`,
-      "Rooms sold counts stays that held the room that night (in house or checked out; a confirmed stay counts from tonight on).",
-      "ADR and RevPAR use room-rate revenue: each stay's room charge after booking discounts, before tax, shared over its nights.",
-      "Rooms revenue also includes rooms charges posted that day apart from the booked stay (extra nights, fees, credits). Food and beverage and other revenue are bill lines and walk-in outlet sales on the day they were posted.",
+      "Rooms sold counts stays that held the room that night (in house or checked out; a confirmed stay counts from tonight on). A same-day stay is one night, and a guest past their departure day counts until they check out.",
+      "ADR and RevPAR use room-rate revenue: each stay's room charge after booking discounts, before tax, shared over its nights, plus extra nights charged that day for guests past their departure day.",
+      "Rooms revenue also includes other rooms charges posted that day (fees, credits). Food and beverage and other revenue are bill lines and walk-in outlet sales on the day they were posted.",
       "Budgets come from Accounts, Budgets (revenue accounts 4000, 4100 and 4200), spread evenly over the days of each month.",
       "Last year compares the same dates a year ago, using today's room count. It only shows when the hotel was already trading then.",
     ],

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { tellManager } from "@/lib/hms/manager/notices";
 import { requireHotelApiSection } from "@/lib/hms/hotel-api-auth";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
 import { verifyManagerPin } from "@/lib/hms/folio";
@@ -64,6 +65,8 @@ export async function POST(req: Request) {
       entityId: dep.reservation_id as string,
       after: { depositId: body.depositId, amount: Number(dep.amount), method: body.method ?? null, posReference: body.posReference ?? null, reason: body.reason },
     });
+
+    if (body.action !== "keep") await tellManager(auth, { type: "refund_given", what: "Booking deposit refunded", amount: Number(dep.amount), reason: body.reason, entityType: "reservation", entityId: dep.reservation_id as string });
 
     const { data: booking } = await auth.service
       .schema("hotel")

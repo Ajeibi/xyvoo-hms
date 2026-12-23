@@ -4,6 +4,7 @@ import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { releaseHeldDeliveries, getHotelTimeZone } from "@/lib/hms/alert-delivery";
 import { sweepEscalations, sweepOverdueCheckouts, sweepSlaBreaches } from "@/lib/hms/alert-sweep";
 import { sweepAttentionEscalations } from "@/lib/hms/attention";
+import { sweepDepartmentReports } from "@/lib/hms/manager/department-reports";
 import { sendDailySummary, summaryDue, localDate } from "@/lib/hms/daily-summary";
 
 /**
@@ -19,7 +20,7 @@ export async function GET(req: Request) {
   }
   const service = createServerSupabaseClient();
   const now = new Date();
-  const totals = { hotels: 0, overdue: 0, sla: 0, escalated: 0, summaries: 0, released: 0 };
+  const totals = { hotels: 0, overdue: 0, sla: 0, escalated: 0, summaries: 0, reports: 0, released: 0 };
   try {
     const { data: tenants, error } = await service.from("tenants").select("id").eq("product", "hotel");
     if (error) throw new Error(error.message);
@@ -33,6 +34,9 @@ export async function GET(req: Request) {
         totals.escalated += await sweepEscalations(service, tenantId, now);
         // Offline changes left in "Needs attention" over 24 hours go to the managers (offline plan OF-5).
         totals.escalated += await sweepAttentionEscalations(service, tenantId, now);
+
+        // Department reports nobody sent go to the general manager, and yesterday's are brought up to date.
+        totals.reports += await sweepDepartmentReports(service, tenantId, now);
 
         // Daily summary: owners and admins who asked for it and whose hour has come.
         const { data: settings } = await service

@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { holdForManager } from "@/lib/hms/manager/spend";
+import { tellManager } from "@/lib/hms/manager/notices";
 import { cashierContext, isFailure, requireApproval, requireCashier } from "@/lib/hms/cashier/auth";
 import { addAdjustment, addShiftEvent, closeShift, getHandover, getOpenShift, getShiftById, openShift, reviewShift, shiftFigures } from "@/lib/hms/cashier/shifts";
 import type { HmsSectionKey } from "@/lib/hms/department-access";
@@ -72,6 +74,18 @@ export async function POST(req: Request) {
 
     if (raw.action === "event") {
       const body = Event.parse(raw);
+      const shift = body.kind === "paid_out" && body.reason.trim() ? await getOpenShift(auth.service, auth.tenant.id, auth.user.id) : null;
+      if (shift) {
+        const held = await holdForManager(auth, {
+          kind: "till_payout",
+          title: body.reason.trim(),
+          amount: Math.round(body.amount * 100) / 100,
+          currency: ctx.currency,
+          detail: [{ label: "Drawer", value: `${auth.actor.name}'s` }],
+          payload: { reason: body.reason.trim() },
+        });
+        if (held) return held.ok ? NextResponse.json({ ok: true, held: true, message: held.message }) : NextResponse.json({ error: held.error }, { status: 409 });
+      }
       const r = await addShiftEvent(auth, { kind: body.kind, amount: body.amount, reason: body.reason });
       if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status });
       return NextResponse.json({ ok: true, shift: r.figures });
@@ -106,6 +120,7 @@ export async function POST(req: Request) {
       if (!a.ok) return a.response;
       const r = await addAdjustment(auth, { shiftId: body.shiftId, amount: body.amount, reason: body.reason }, a.approver);
       if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status });
+      await tellManager(auth, { type: "charge_voided", what: "Closed shift corrected", amount: body.amount, currency: ctx.currency, reason: body.reason, approvedBy: a.approver?.name, entityType: "cash_float_session", entityId: body.shiftId });
       return NextResponse.json({ ok: true });
     }
 

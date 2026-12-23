@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { holdForManager } from "@/lib/hms/manager/spend";
+import { cashOut } from "@/lib/hms/manager/cash-out";
 import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { getAccountsCapabilities } from "@/lib/hms/accounts-rbac";
 import { ACCOUNTS_DEPARTMENTS, listJournalEntries, postJournalEntry } from "@/lib/hms/journal-entries";
@@ -62,6 +64,20 @@ export async function POST(req: Request) {
       handler: async (ctx) => {
         const closed = await closedPeriodRefusal(auth.service, auth.tenant.id, body.entryDate);
         if (closed) return closed;
+        const { amount, detail } = await cashOut(auth.service, auth.tenant.id, body.lines);
+        if (amount > 0) {
+          const { entryDate, memo, reference = null, lines } = body;
+          const held = await holdForManager(auth, {
+            kind: "cash_journal",
+            title: memo,
+            amount,
+            detail: [...detail, { label: "Date", value: entryDate }],
+            payload: { entryDate, memo, reference, lines },
+            // One request per action, so a second send of the same one isn't asked for twice.
+            subject: body.clientRef ?? null,
+          });
+          if (held) return held.ok ? { ok: true, entityType: "spend_request", entityId: held.id, result: { held: true, notice: held.message } } : { refused: held.error, status: 409 };
+        }
         const result = await postJournalEntry(auth.service, {
           // A stable id only for an action with a reference: a second send hits the primary key.
           ...(body.clientRef ? { id: ctx.entityId } : {}),

@@ -191,7 +191,7 @@ export function WorkOrderDetailClient({
     if (!Number.isFinite(qty) || qty <= 0) return setError("Enter how many were bought.");
     if (boughtCost.trim() === "" || !Number.isFinite(unitCost) || unitCost < 0) return setError("Enter what one cost.");
     setBusy(true);
-    const { error: err } = await callApi(`${api}/parts`, "POST", {
+    const { data, error: err } = await callApi<{ held?: boolean; message?: string }>(`${api}/parts`, "POST", {
       slug,
       bought: true,
       description: boughtDesc.trim(),
@@ -207,7 +207,7 @@ export function WorkOrderDetailClient({
     setBoughtCost("");
     setBoughtSupplier("");
     setShowBought(false);
-    setNotice(boughtPaidFrom === "cash" ? "Bought part added and the cash paid out recorded." : "Bought part added and recorded as owed to the supplier.");
+    setNotice(data?.held ? (data.message ?? "Sent to the general manager.") : boughtPaidFrom === "cash" ? "Bought part added and the cash paid out recorded." : "Bought part added and recorded as owed to the supplier.");
     router.refresh();
   }
 

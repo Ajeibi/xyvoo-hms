@@ -132,7 +132,7 @@ export function AccountsJournalClient({
         return;
       }
       if (d.error) toastError("Posted, with a note", d.error);
-      else toastSuccess(d.notice);
+      else toastSuccess(r.kind === "saved" && typeof r.data.notice === "string" ? r.data.notice : d.notice);
       setCreateOpen(false);
       resetForm();
       router.refresh();

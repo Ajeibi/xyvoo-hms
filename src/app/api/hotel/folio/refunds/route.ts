@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { tellManager } from "@/lib/hms/manager/notices";
 import { requireHotelApiSection } from "@/lib/hms/hotel-api-auth";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
 import { FOLIO_WINDOWS, fetchFolioLines, verifyManagerPin } from "@/lib/hms/folio";
@@ -59,6 +60,7 @@ export async function POST(req: Request) {
       after: { amount: body.amount, method: body.method, posReference: body.posReference ?? null, reason: body.reason, window: body.window ?? "guest" },
     });
 
+    await tellManager(auth, { type: "refund_given", what: "Refund given", amount: body.amount, reason: body.reason, entityType: "reservation", entityId: body.reservationId });
     const payload = await loadFolioPayload(auth, body.reservationId);
     return NextResponse.json({ ok: true, folio: payload?.folio, stay: payload?.stay });
   } catch (e) {

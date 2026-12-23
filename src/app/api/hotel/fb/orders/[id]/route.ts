@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { tellManager } from "@/lib/hms/manager/notices";
 import {
   addOrderItem,
   closeFbOrder,
@@ -118,6 +119,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
         before: { order_number: current.order_number, subtotal: current.subtotal },
         after: { reason: reason.reason, manager_approved: needs.needsManager },
       });
+      if (needs.needsManager) await tellManager(auth, { type: "charge_voided", what: `Order ${current.order_number} cancelled`, amount: Number(current.subtotal) || 0, reason: reason.reason, entityType: "fb_order", entityId: id });
       return NextResponse.json({ ok: true, order: result.order });
     }
 

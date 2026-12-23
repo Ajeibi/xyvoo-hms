@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { HotelRoomTypeSetup } from "@/lib/hms/room-pricing";
-import { addDays, dayOf, summariseAvailability, type NightCount, type TypeAvailability } from "@/lib/hms/reservation-availability-shared";
+import { addDays, countingToday, dayOf, roomHeldUntil, summariseAvailability, type NightCount, type TypeAvailability } from "@/lib/hms/reservation-availability-shared";
 
 export * from "@/lib/hms/reservation-availability-shared";
 
@@ -77,12 +77,13 @@ export async function findFreeRooms(
     db
       .schema("hotel")
       .from("reservations")
-      .select("id,room_unit_id,arrival_at,departure_at")
+      .select("id,room_unit_id,status,arrival_at,departure_at")
       .eq("tenant_id", params.tenantId)
       .in("room_unit_id", ids)
       .in("status", ["confirmed", "checked_in"])
       .lt("arrival_at", wideTo)
-      .gt("departure_at", wideFrom),
+      // Guests in the house are always read: one past their departure day still holds the room.
+      .or(`departure_at.gt."${wideFrom}",status.eq.checked_in`),
     db
       .schema("hotel")
       .from("room_blocks")
@@ -93,10 +94,11 @@ export async function findFreeRooms(
       .neq("block_type", "soft"),
   ]);
 
+  const today = countingToday();
   const taken = new Set<string>();
   for (const b of bookings ?? []) {
     if (params.excludeReservationId && b.id === params.excludeReservationId) continue;
-    if (dayOf(b.arrival_at as string) < params.toDay && dayOf(b.departure_at as string) > params.fromDay) taken.add(b.room_unit_id as string);
+    if (dayOf(b.arrival_at as string) < params.toDay && roomHeldUntil(b.status as string, dayOf(b.departure_at as string), today) > params.fromDay) taken.add(b.room_unit_id as string);
   }
   for (const b of blocks ?? []) {
     const start = dayOf(b.start_at as string);

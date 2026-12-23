@@ -196,7 +196,7 @@ export function HmsStatStrip({ label, children, columns = 4 }: { label: string; 
   );
 }
 
-/** The standard page frame: consistent gutters and spacing between sections. */
-export function HmsPage({ children, wide = false }: { children: React.ReactNode; wide?: boolean }) {
+/** The standard page frame: consistent gutters and spacing between sections. Full width unless a page passes wide={false}. */
+export function HmsPage({ children, wide = true }: { children: React.ReactNode; wide?: boolean }) {
   return <div className={`mx-auto w-full space-y-6 px-3 py-3 sm:px-6 sm:py-8 lg:px-8 ${wide ? "max-w-375" : "max-w-6xl"}`}>{children}</div>;
 }

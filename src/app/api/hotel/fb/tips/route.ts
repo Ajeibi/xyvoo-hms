@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { tellManager } from "@/lib/hms/manager/notices";
 import { loadTipStaff, loadTipsModel, payTips } from "@/lib/hms/fb-tips";
 import { bookTipPayouts, loadCashSession } from "@/lib/hms/fb-cashup";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
@@ -110,6 +111,7 @@ export async function POST(req: Request) {
         posting_error: booked.error,
       },
     });
+    await tellManager(auth, { type: "tips_paid_out", what: "Tips paid to staff", amount: result.total, reason: body.note });
     return NextResponse.json({ ok: true, total: result.total, postingError: booked.error });
   } catch (e) {
     if (e instanceof z.ZodError) {

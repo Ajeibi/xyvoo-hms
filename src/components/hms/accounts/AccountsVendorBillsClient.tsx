@@ -240,7 +240,7 @@ export function AccountsVendorBillsClient({
         toastError("Could not record payment", data.error ?? "Try again.");
         return;
       }
-      toastSuccess(`${selectedBills.length} bill(s) paid.`);
+      toastSuccess(data.held ? data.message : `${selectedBills.length} bill(s) paid.`);
       setPayOpen(false);
       setPaymentForm(emptyPaymentForm());
       setSelectedIds(new Set());

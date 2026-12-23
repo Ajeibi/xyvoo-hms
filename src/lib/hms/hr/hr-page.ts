@@ -10,6 +10,8 @@ export type HrPageContext = {
   privateDb: SupabaseClient;
   canSeePrivate: boolean;
   isOwner: boolean;
+  /** The owner or the general manager. */
+  isManager: boolean;
   userId: string | null;
 };
 
@@ -25,6 +27,7 @@ export async function loadHrPage(slug: string): Promise<HrPageContext | null> {
     privateDb,
     canSeePrivate,
     isOwner: access.role === "owner",
+    isManager: access.canAccessAllDepartments,
     userId: access.userId,
   };
 }

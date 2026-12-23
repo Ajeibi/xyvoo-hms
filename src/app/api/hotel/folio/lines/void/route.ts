@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { tellManager } from "@/lib/hms/manager/notices";
 import { requireHotelApiSection } from "@/lib/hms/hotel-api-auth";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
 import { verifyManagerPin } from "@/lib/hms/folio";
@@ -93,6 +94,7 @@ async function voidLine(req: Request) {
           after: { reason: body.reason, ...(nightPrefix ? { group: nightPrefix.slice(0, -1) } : {}), ...(ctx.tookOffline && ctx.offlineAt ? { takenOfflineAt: ctx.offlineAt.toISOString() } : {}) },
         });
 
+        await tellManager(auth, { type: "charge_voided", what: `"${line.description ?? "A charge"}" cancelled on a guest's bill`, amount: Math.abs(Number(line.amount) || 0), reason: body.reason, entityType: "reservation", entityId: line.reservation_id as string });
         const saved = { entityType: "folio_transaction", entityId: body.lineId, result: { reservationId: line.reservation_id } };
         if (ctx.tookOffline) {
           const { data: res } = await auth.service.schema("hotel").from("reservations").select("status,folio_number").eq("tenant_id", auth.tenant.id).eq("id", line.reservation_id as string).maybeSingle();

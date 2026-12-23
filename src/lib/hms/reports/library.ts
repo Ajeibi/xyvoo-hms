@@ -714,6 +714,7 @@ const ROOM_TYPES: ReportDef = {
       ],
       [
         "Room revenue is each stay's room charge after booking discounts, before tax, shared over its nights, the same way as the manager's report.",
+        "Nights a guest stays past their departure day count as sold. The charge for them is added here when the guest checks out.",
         "Budgets are set in Accounts, Budgets, under Room type budgets, and spread evenly over the days of each month.",
         ...(budgetsRead ? [] : ["Room type budgets could not be read, so none are shown."]),
       ],

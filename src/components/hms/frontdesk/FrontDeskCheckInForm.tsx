@@ -32,6 +32,16 @@ import {
   validateMinorGuest,
 } from "@/components/hms/frontdesk/WalkInGuestDetailFields";
 import { Button } from "@/components/ui/button";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { RoomOrderPinPanel } from "@/components/hms/frontdesk/RoomOrderPinPanel";
 import {
@@ -171,6 +181,7 @@ export function FrontDeskCheckInForm({
   const [sendToRestaurant, setSendToRestaurant] = useState(false);
   const [discountCode, setDiscountCode] = useState(initialData?.discountCode ?? "");
   const [managerPin, setManagerPin] = useState("");
+  const [roomNotReady, setRoomNotReady] = useState<{ message: string; payload: Record<string, unknown> } | null>(null);
   const [paymentDue, setPaymentDue] = useState<{ refusal: CheckInPaymentRefusal; payload: Record<string, unknown> } | null>(null);
   const [discountApprovedBy, setDiscountApprovedBy] = useState("");
   const [requestedRoom, setRequestedRoom] = useState(initialData?.requestedRoomCode ?? "");
@@ -669,6 +680,7 @@ export function FrontDeskCheckInForm({
       });
       const data = (await res.json()) as {
         error?: string;
+        code?: string;
         confirmationCode?: string;
         folioNumber?: string;
         registrationNumber?: string;
@@ -682,6 +694,10 @@ export function FrontDeskCheckInForm({
         return;
       }
       setPaymentDue(null);
+      if (res.status === 409 && data.code === "room_not_ready") {
+        setRoomNotReady({ message: data.error ?? "This room isn't clean yet.", payload });
+        return;
+      }
       if (!res.ok) {
         const msg = data.error ?? (mode === "reserve" ? "Could not create reservation." : "Check-in failed.");
         setError(msg);
@@ -1013,6 +1029,25 @@ export function FrontDeskCheckInForm({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <AlertDialog open={roomNotReady !== null} onOpenChange={(open) => (open ? undefined : setRoomNotReady(null))}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="font-heading">This room isn&apos;t ready</AlertDialogTitle>
+            <AlertDialogDescription>{roomNotReady?.message} Check the guest in anyway, or go back and choose another room.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Choose another room</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (roomNotReady) void sendCheckIn({ ...roomNotReady.payload, confirmDirtyRoom: true });
+              }}
+            >
+              Check in anyway
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <CheckInPaymentDialog
         slug={slug}

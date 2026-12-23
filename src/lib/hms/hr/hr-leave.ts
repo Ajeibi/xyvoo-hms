@@ -156,8 +156,26 @@ export async function requestLeave(
       entityId: data.id,
       department: "hr",
     });
+  } else {
+    await tellLeave(service, tenantId, { id: data.id, employee_id: employee.id, start_date: input.startDate, end_date: input.endDate, days }, "booked", actor);
   }
   return { id: data.id as string, error: null, warning };
+}
+
+/** Tells the manager (and HR) what became of a leave request. */
+async function tellLeave(service: SupabaseClient, tenantId: string, r: any, what: string, by: HrActor | null, note: string | null = null) {
+  const { data: e } = await service.schema("hotel").from("hr_employees").select("first_name, last_name").eq("tenant_id", tenantId).eq("id", r.employee_id).maybeSingle();
+  const name = e ? `${e.first_name} ${e.last_name}`.trim() : "A member of staff";
+  await sendAlert({
+    tenantId,
+    type: "hr_leave_decided",
+    title: `Leave ${what}: ${name}`,
+    body: `${r.start_date} to ${r.end_date}, ${num(r.days)} ${num(r.days) === 1 ? "day" : "days"}.${by?.name ? ` By ${by.name}.` : ""}${note ? ` Note: ${note}` : ""}`,
+    severity: "info",
+    entityType: "hr_leave_request",
+    entityId: r.id,
+    department: "hr",
+  });
 }
 
 /** Published shifts that fall inside a leave request. */
@@ -194,6 +212,7 @@ export async function decideLeave(
     }
   }
   await writeAuditLog({ tenantId, actorUserId: actor.userId, action: approve ? "hr.leave.approved" : "hr.leave.declined", entityType: "hr_leave_request", entityId: id, after: { note, releasedShifts: released } });
+  await tellLeave(service, tenantId, r, approve ? "approved" : "declined", actor, note?.trim() || null);
   return { error: null, released };
 }
 
@@ -208,6 +227,7 @@ export async function cancelLeave(service: SupabaseClient, tenantId: string, id:
   }
   await service.schema("hotel").from("hr_leave_requests").update({ status: "cancelled" }).eq("id", id);
   if (by.actor) await writeAuditLog({ tenantId, actorUserId: by.actor.userId, action: "hr.leave.cancelled", entityType: "hr_leave_request", entityId: id });
+  await tellLeave(service, tenantId, r, "cancelled", by.actor ?? null);
   return { error: null };
 }
 

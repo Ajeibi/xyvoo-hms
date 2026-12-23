@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { FOLIO_WINDOWS } from "@/lib/hms/folio";
 import { z } from "zod";
+import { tellManager } from "@/lib/hms/manager/notices";
 import { requireHotelApiSection } from "@/lib/hms/hotel-api-auth";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
 import { fetchFolioLines, getTenantFolioSettings, verifyManagerPin } from "@/lib/hms/folio";
@@ -101,6 +102,7 @@ export async function POST(req: Request) {
             ...(ctx.tookOffline && ctx.offlineAt ? { takenOfflineAt: ctx.offlineAt.toISOString() } : {}),
           },
         });
+        if (needsPin) await tellManager(auth, { type: "big_discount_given", what: "Discount over the limit", amount: plan.total, currency: pricing.currency, reason: request.reason, entityType: "reservation", entityId: body.reservationId });
         const saved = { entityType: "folio_transaction", entityId: inserted[0]!.id as string, result: { total: plan.total } };
         if (ctx.tookOffline && AFTER_CHECKOUT_STATUSES.includes(reservation.status as string)) {
           return { needsAttention: balanceAfterCheckoutMessage(`A discount of ${plan.total.toFixed(2)}`, reservation.folio_number ?? null), ...saved };

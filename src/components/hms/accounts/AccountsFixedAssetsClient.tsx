@@ -57,7 +57,7 @@ export function AccountsFixedAssetsClient({
         toastError("Could not save", data.error ?? "Try again.");
         return false;
       }
-      toastSuccess(done(data));
+      toastSuccess(data.held ? data.message : done(data));
       router.refresh();
       return true;
     } finally {
