@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { computeFolioBalance, mapFolioLineRow } from "@/lib/hms/folio";
 import { isDateInClosedPeriod } from "@/lib/hms/accounting-periods";
-import { addDaysToDate, getBusinessDate, hotelDateTime, zonedDayBounds } from "@/lib/hms/business-date";
+import { addDaysToDate, getBusinessDate, hotelDateTime, zonedDayBounds, closeDayProblem, isDayClosed } from "@/lib/hms/business-date";
 import { splitNoShows } from "@/lib/hms/night-audit-no-shows";
 import { getNightAuditSettings } from "@/lib/hms/night-audit-settings";
 import { openAttentionForAudit } from "@/lib/hms/attention";
@@ -242,21 +242,14 @@ export async function runAuditChecks(service: SupabaseClient, tenantId: string, 
   const checks: AuditCheck[] = [];
 
   // Which day may be closed.
-  let dateProblem: string | null = null;
-  if (auditDate !== info.businessDate) {
-    dateProblem =
-      auditDate > info.businessDate
-        ? `Days are closed in order. Close ${info.businessDate} first.`
-        : `${auditDate} is already closed. The business date is ${info.businessDate}. To redo a closed day, reverse its journal entry (or, if nothing was posted for it, reopen it from the history).`;
-  } else if (!info.canAudit) {
-    dateProblem = `${auditDate} hasn't finished yet at the hotel. It can be closed from tomorrow.`;
-  }
+  const closed = auditDate < info.closeDate && (await isDayClosed(service, tenantId, auditDate));
+  const dateProblem = closeDayProblem(info, auditDate, closed);
   checks.push({
     key: "business_date",
     title: "Business date",
     severity: dateProblem ? "blocker" : "ok",
     count: dateProblem ? 1 : 0,
-    detail: dateProblem ?? `${auditDate} is the business date and its day has finished.`,
+    detail: dateProblem ?? (auditDate === info.businessDate ? `${auditDate} is the business date and its day has finished.` : `${auditDate} will be the first day closed, and it has finished.`),
     items: [],
   });
 

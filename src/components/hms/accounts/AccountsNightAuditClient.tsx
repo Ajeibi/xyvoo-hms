@@ -83,7 +83,7 @@ export function AccountsNightAuditClient({
   canAccessAllDepartments: boolean;
 }) {
   const router = useRouter();
-  const [date, setDate] = useState(business.businessDate);
+  const [date, setDate] = useState(business.closeDate);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
@@ -226,6 +226,7 @@ export function AccountsNightAuditClient({
             Today at the hotel is {business.today}.{" "}
             {business.lastAudited ? `Last day closed: ${business.lastAudited}.` : "No day has been closed yet."}{" "}
             {business.daysBehind > 1 ? `The business date is ${business.daysBehind} days behind, so ${business.daysBehind} days are waiting to be closed.` : null}
+            {business.closeDate !== business.businessDate ? `The first day to close is ${business.closeDate}.` : null}
             {!business.canAudit ? " This day has not finished yet; it can be closed from tomorrow." : null}
           </p>
         </div>

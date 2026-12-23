@@ -82,6 +82,15 @@ export function pickBusinessDate({ lastAudited, startDate, today }: BusinessDate
   return afterAudit ?? startDate ?? today;
 }
 
+/**
+ * The next day to close. That is the business date, except before a hotel's first close: with no
+ * closed day and no start date the business date is always today, which never finishes, so the
+ * first day to close is yesterday.
+ */
+export function nextDayToClose(p: { businessDate: string; lastAudited: string | null; startDate: string | null; today: string }): string {
+  return !p.lastAudited && !p.startDate ? addDaysToDate(p.today, -1) : p.businessDate;
+}
+
 /** A day can be closed once it has finished at the hotel. */
 export function isAuditable(date: string, today: string): boolean {
   return date < today;
@@ -112,6 +121,15 @@ export async function getLastAuditedDate(service: SupabaseClient, tenantId: stri
   return (standing?.audit_date as string | undefined) ?? null;
 }
 
+/** True when the day has a night audit that still stands (not reversed). */
+export async function isDayClosed(service: SupabaseClient, tenantId: string, date: string): Promise<boolean> {
+  const { data: run } = await service.schema("hotel").from("night_audit_runs").select("journal_entry_id").eq("tenant_id", tenantId).eq("audit_date", date).maybeSingle();
+  if (!run) return false;
+  if (!run.journal_entry_id) return true;
+  const { data: entry } = await service.schema("hotel").from("journal_entries").select("reversed_by").eq("tenant_id", tenantId).eq("id", run.journal_entry_id as string).maybeSingle();
+  return !entry?.reversed_by;
+}
+
 export type BusinessDateInfo = {
   businessDate: string;
   today: string;
@@ -119,9 +137,28 @@ export type BusinessDateInfo = {
   lastAudited: string | null;
   /** Whole days the business date trails the calendar. */
   daysBehind: number;
-  /** True once the business date's day has finished at the hotel, so it can be closed. */
+  /** The next day to close: the business date, or yesterday when nothing has been closed yet. */
+  closeDate: string;
+  /** True once `closeDate` has finished at the hotel, so it can be closed. */
   canAudit: boolean;
 };
+
+/** Why `auditDate` can't be closed now, or null when it can. `closed`: that day has a close that still stands. Pure. */
+export function closeDayProblem(info: BusinessDateInfo, auditDate: string, closed: boolean): string | null {
+  const { businessDate, closeDate, lastAudited, today } = info;
+  if (auditDate === closeDate && info.canAudit) return null;
+  if (auditDate === closeDate || (auditDate === today && auditDate === businessDate)) {
+    return `${auditDate} hasn't finished yet at the hotel. It can be closed from tomorrow.`;
+  }
+  if (auditDate > closeDate) return `Days are closed in order. Close ${closeDate} first.`;
+  if (closed) {
+    return `${auditDate} is already closed. The business date is ${businessDate}. To redo a closed day, reverse its journal entry (or, if nothing was posted for it, reopen it from the history).`;
+  }
+  if (!lastAudited || auditDate > lastAudited) {
+    return `${auditDate} isn't closed, but closing starts from ${closeDate}. To start earlier, an owner or admin can change "Start from" in the night audit settings.`;
+  }
+  return `${auditDate} isn't closed, but a later day is, and days are closed in order. The next day to close is ${closeDate}.`;
+}
 
 /** The date a posting made now belongs to: the hotel's business date, or its own today if that can't be read. */
 export async function postingDate(service: SupabaseClient, tenantId: string): Promise<string> {
@@ -139,13 +176,16 @@ export async function getBusinessDate(service: SupabaseClient, tenantId: string,
     service.schema("hotel").from("night_audit_settings").select("start_date").eq("tenant_id", tenantId).maybeSingle(),
   ]);
   const today = hotelLocalDate(now, timeZone);
-  const businessDate = pickBusinessDate({ lastAudited, startDate: (settings.data?.start_date as string | null) ?? null, today });
+  const startDate = (settings.data?.start_date as string | null) ?? null;
+  const businessDate = pickBusinessDate({ lastAudited, startDate, today });
+  const closeDate = nextDayToClose({ businessDate, lastAudited, startDate, today });
   return {
     businessDate,
     today,
     timeZone,
     lastAudited,
     daysBehind: Math.max(0, daysBetweenDates(businessDate, today)),
-    canAudit: isAuditable(businessDate, today),
+    closeDate,
+    canAudit: isAuditable(closeDate, today),
   };
 }

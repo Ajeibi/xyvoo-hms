@@ -98,16 +98,27 @@ export async function computeRoomReleases(
 ): Promise<RoomRelease[]> {
   const { start: windowStart } = zonedDayBounds(addDaysToDate(auditDate, -1), timeZone);
   const { end: dayEnd } = zonedDayBounds(auditDate, timeZone);
-  const { data: resData } = await service
-    .schema("hotel")
-    .from("reservations")
-    .select(RES_COLUMNS)
-    .eq("tenant_id", tenantId)
-    .in("status", ["checked_in", "checked_out"])
-    .gte("departure_at", windowStart)
-    .lt("arrival_at", dayEnd)
-    .limit(2000);
-  const stays = ((resData ?? []) as ReservationRow[]).filter((r) => isDeferredStay(r, from, timeZone) && stayStartDate(r, timeZone) <= auditDate);
+  const [{ data: due }, { data: overdue }] = await Promise.all([
+    service
+      .schema("hotel")
+      .from("reservations")
+      .select(RES_COLUMNS)
+      .eq("tenant_id", tenantId)
+      .in("status", ["checked_in", "checked_out"])
+      .gte("departure_at", windowStart)
+      .lt("arrival_at", dayEnd)
+      .limit(2000),
+    // Guests still in the room long after their departure date go on earning their extra nights.
+    service
+      .schema("hotel")
+      .from("reservations")
+      .select(RES_COLUMNS)
+      .eq("tenant_id", tenantId)
+      .eq("status", "checked_in")
+      .lt("departure_at", windowStart)
+      .limit(2000),
+  ]);
+  const stays = ([...(due ?? []), ...(overdue ?? [])] as ReservationRow[]).filter((r) => isDeferredStay(r, from, timeZone) && stayStartDate(r, timeZone) <= auditDate);
   if (stays.length === 0) return [];
 
   const booked = new Map<string, number>();

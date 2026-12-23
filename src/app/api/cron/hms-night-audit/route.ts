@@ -42,14 +42,14 @@ export async function GET(req: Request) {
         if (!owner) continue;
 
         for (let i = 0; i < MAX_DAYS_PER_RUN && info.canAudit; i += 1) {
-          const result = await closeBusinessDay(service, { tenantId, userId: owner.user_id as string, auditDate: info.businessDate, automatic: true, now });
+          const result = await closeBusinessDay(service, { tenantId, userId: owner.user_id as string, auditDate: info.closeDate, automatic: true, now });
           if (!result.ok) {
             totals.blocked += 1;
             await sendAlert({
               tenantId,
               type: "night_audit_failed",
               title: "Night audit couldn't run",
-              body: `${info.businessDate} wasn't closed automatically: ${result.error}`,
+              body: `${info.closeDate} wasn't closed automatically: ${result.error}`,
               severity: "critical",
               entityType: "night_audit",
               entityId: tenantId,
