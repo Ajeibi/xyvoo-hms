@@ -48,7 +48,7 @@ export async function POST(req: Request) {
       userId: auth.user.id,
       currency: normalizePricingSetup(auth.tenant.pricing_setup).currency,
     });
-    if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
+    if (!result.ok) return NextResponse.json({ error: result.error, code: result.code }, { status: result.code ? 409 : 400 });
 
     await writeAuditLog({
       tenantId: auth.tenant.id,
@@ -60,7 +60,7 @@ export async function POST(req: Request) {
     });
 
     const payload = await loadFolioPayload(auth, body.reservationId);
-    return NextResponse.json({ ok: true, cashFloatOpened: result.cashFloatOpened, folio: payload?.folio, stay: payload?.stay });
+    return NextResponse.json({ ok: true, folio: payload?.folio, stay: payload?.stay });
   } catch (e) {
     if (e instanceof z.ZodError) {
       return NextResponse.json({ error: e.issues[0]?.message }, { status: 400 });

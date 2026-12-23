@@ -7,6 +7,7 @@ import { alertShiftLeftOpen, alertVarianceFlagged } from "@/lib/hms/cashier/aler
 import type { CashierAuth } from "@/lib/hms/cashier/auth";
 import type { CashierSettings } from "@/lib/hms/cashier/settings";
 import { checkVariance, countTotal } from "@/lib/hms/cashier/shared";
+import { loadShiftSettings, openDeskDrawer } from "@/lib/hms/shifts/money-shift";
 
 /*
  * Shifts. A shift is the hotel's existing cash float session (one open per person), extended with paid-ins,
@@ -43,6 +44,8 @@ export type ShiftRow = {
   non_cash_ticks: { card?: boolean; transfer?: boolean } | null;
   count_breakdown: { denominations: Record<string, number>; other: number } | null;
   carried_from_session_id: string | null;
+  /** The front desk's shared drawer (when the hotel uses one), not one person's. */
+  desk_drawer: boolean;
 };
 
 const n = (v: unknown) => {
@@ -80,6 +83,7 @@ export function mapShift(row: Record<string, unknown>): ShiftRow {
     non_cash_ticks: (row.non_cash_ticks as ShiftRow["non_cash_ticks"]) ?? null,
     count_breakdown: (row.count_breakdown as ShiftRow["count_breakdown"]) ?? null,
     carried_from_session_id: (row.carried_from_session_id as string | null) ?? null,
+    desk_drawer: Boolean(row.desk_drawer),
   };
 }
 
@@ -95,17 +99,19 @@ export async function getShiftById(service: SupabaseClient, tenantId: string, id
   return data ? mapShift(data as Record<string, unknown>) : null;
 }
 
-/** The last closed shift in the hotel: what the next cashier takes over. */
-export async function getHandover(service: SupabaseClient, tenantId: string) {
-  const { data } = await service
+/**
+ * The last closed shift in the hotel: what the next cashier takes over. With `desk` (the front desk's shared
+ * drawer) it is the last closed desk drawer, so a shift change at the desk hands that float on.
+ */
+export async function getHandover(service: SupabaseClient, tenantId: string, opts: { desk?: boolean } = {}) {
+  let q = service
     .schema("hotel")
     .from("cash_float_sessions")
     .select("id,closed_at,closed_by_name,opened_by_name,closing_balance")
     .eq("tenant_id", tenantId)
-    .not("closed_at", "is", null)
-    .order("closed_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+    .not("closed_at", "is", null);
+  if (opts.desk) q = q.eq("desk_drawer", true);
+  const { data } = await q.order("closed_at", { ascending: false }).limit(1).maybeSingle();
   if (!data || data.closing_balance == null) return null;
   return {
     sessionId: data.id as string,
@@ -180,21 +186,34 @@ export async function shiftFigures(service: SupabaseClient, shift: ShiftRow): Pr
 
 export type OpenShiftResult = { ok: true; shift: ShiftRow } | { ok: false; error: string; status: number };
 
-export async function openShift(auth: CashierAuth, input: { openingBalance: number; carriedFromSessionId?: string | null }): Promise<OpenShiftResult> {
+/**
+ * Opens the caller's money shift. `place: "desk"` with the hotel's "shared drawer at the desk" on opens the desk's
+ * one drawer: refused while someone else has it open (they count and close it first, then it is handed over).
+ */
+export async function openShift(auth: CashierAuth, input: { openingBalance: number; carriedFromSessionId?: string | null; place?: "desk" | "cashier" }): Promise<OpenShiftResult> {
   if (await getOpenShift(auth.service, auth.tenant.id, auth.user.id)) return { ok: false, status: 409, error: "You already have a shift open. Close it before you open another." };
   const opening = round2(input.openingBalance);
   if (!(opening >= 0)) return { ok: false, status: 400, error: "The opening float can't be negative." };
+  let deskDrawer = false;
+  if (input.place === "desk" && (await loadShiftSettings(auth.service, auth.tenant.id)).sharedDeskDrawer) {
+    const holder = await openDeskDrawer(auth.service, auth.tenant.id);
+    if (holder) {
+      const who = (holder.opened_by_name as string | null) ?? "Someone";
+      return { ok: false, status: 409, error: `${who} has the desk drawer open. Payments you take go into it. To take the drawer over, ${who} counts it and ends their shift first.` };
+    }
+    deskDrawer = true;
+  }
   const { data, error } = await auth.service
     .schema("hotel")
     .from("cash_float_sessions")
-    .insert({ tenant_id: auth.tenant.id, opened_by: auth.user.id, opening_balance: opening, carried_from_session_id: input.carriedFromSessionId ?? null })
+    .insert({ tenant_id: auth.tenant.id, opened_by: auth.user.id, opening_balance: opening, carried_from_session_id: input.carriedFromSessionId ?? null, ...(deskDrawer ? { desk_drawer: true } : {}) })
     .select("*")
     .single();
   if (error || !data) {
-    if (error?.code === "23505") return { ok: false, status: 409, error: "You already have a shift open." };
+    if (error?.code === "23505") return { ok: false, status: 409, error: deskDrawer ? "Someone else has just opened the desk drawer." : "You already have a shift open." };
     return { ok: false, status: 500, error: error?.message ?? "Could not open the shift." };
   }
-  await recordAudit(auth.service, { tenantId: auth.tenant.id, action: "cashier_shift_opened", entityType: "cash_float_session", entityId: data.id as string, after: { openingBalance: opening, carriedFrom: input.carriedFromSessionId ?? null } });
+  await recordAudit(auth.service, { tenantId: auth.tenant.id, action: "cashier_shift_opened", entityType: "cash_float_session", entityId: data.id as string, after: { openingBalance: opening, carriedFrom: input.carriedFromSessionId ?? null, deskDrawer } });
   return { ok: true, shift: mapShift(data as Record<string, unknown>) };
 }
 

@@ -14,6 +14,7 @@ import {
   hmsInput,
 } from "@/components/hms/hms-ui";
 import { toastError, toastSuccess } from "@/lib/app-toast";
+import { NoShiftLink, isNoShift, toastNoShift } from "@/components/hms/shifts/no-shift";
 import { formatPricingAmount } from "@/lib/hms/room-pricing";
 import {
   GROUP_PAYMENT_METHODS,
@@ -273,7 +274,8 @@ function GroupCard({
     setBusy(false);
     if (!ok) {
       setError(json.error ?? "Could not record the payment.");
-      toastError("Payment not recorded", json.error ?? "Try again.");
+      if (isNoShift(json)) toastNoShift(slug, "Payment not recorded", json.error);
+      else toastError("Payment not recorded", json.error ?? "Try again.");
       return;
     }
     toastSuccess(`Payment spread over ${json.rooms} room${json.rooms === 1 ? "" : "s"}`);
@@ -394,6 +396,7 @@ function GroupCard({
         ) : null}
 
         {error ? <HmsAlert message={error} /> : null}
+        {error && /haven't opened your shift/i.test(error) ? <NoShiftLink slug={slug} className="text-sm" /> : null}
       </div>
     </HmsCard>
   );

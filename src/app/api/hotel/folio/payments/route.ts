@@ -49,7 +49,6 @@ export async function POST(req: Request) {
     const reservation = await loadReservation(auth, body.reservationId);
     if (!reservation) return NextResponse.json({ error: "Reservation not found." }, { status: 404 });
 
-    let cashFloatAutoOpened = false;
     const out = await runOfflineAction({
       service: auth.service,
       tenantId: auth.tenant.id,
@@ -96,6 +95,9 @@ export async function POST(req: Request) {
             splitLeg: body.splitLeg,
             clientRef: body.clientRef,
             shiftId: shift?.id ?? null,
+            // Live: the person's own shift (or the desk's shared drawer) must be open. From the device's queue it is recorded anyway.
+            requireOpenShift: !(ctx.tookOffline || ctx.offlineAt !== null),
+            atDesk: true,
             metadata: {
               taken_at: takenAt.toISOString(),
               ...(ctx.tookOffline ? { taken_offline: true } : {}),
@@ -106,7 +108,6 @@ export async function POST(req: Request) {
         );
         if (!result.ok) return { refused: result.error, code: result.code, status: result.status };
         if (result.duplicate) return { duplicate: true, result: { line: result.line } };
-        cashFloatAutoOpened = result.cashFloatAutoOpened;
         if (gate.link) {
           await linkPaymentConfirmation(auth.service, {
             tenantId: auth.tenant.id,
@@ -122,6 +123,11 @@ export async function POST(req: Request) {
         }
 
         const flags: string[] = [];
+
+        // From the device's queue with no shift open then or now: the cash is on the bill but in nobody's drawer count.
+        if (body.method === "cash" && !result.shiftId) {
+          flags.push(`${body.amount.toFixed(2)} cash was taken with no shift open, so it isn't in any drawer's count. A manager should check where the cash went and add it to a shift with a paid in.`);
+        }
 
         // A receipt for money taken offline, under the number the device printed (if it checks out).
         let receipt: ReceiptRow | null = null;
@@ -181,14 +187,14 @@ export async function POST(req: Request) {
           );
         }
 
-        const saved = { entityType: "folio_transaction", entityId: result.line.id, result: { line: result.line, receipt, cashFloatAutoOpened, possibleDoubleEntry: twins.length > 0, lateSale: Boolean(shift?.closed_at) } };
+        const saved = { entityType: "folio_transaction", entityId: result.line.id, result: { line: result.line, receipt, possibleDoubleEntry: twins.length > 0, lateSale: Boolean(shift?.closed_at) } };
         return flags.length ? { needsAttention: flags.join(" "), ...saved } : { ok: true, ...saved };
       },
     });
 
     if (out.status === 200 && out.body.ok !== false) {
       const payload = await loadFolioPayload(auth, body.reservationId);
-      return NextResponse.json({ ...out.body, folio: payload?.folio, cashFloatAutoOpened: out.body.cashFloatAutoOpened ?? cashFloatAutoOpened });
+      return NextResponse.json({ ...out.body, folio: payload?.folio });
     }
     return NextResponse.json(out.body, { status: out.status });
   } catch (e) {

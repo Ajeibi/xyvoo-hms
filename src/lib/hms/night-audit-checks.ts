@@ -276,7 +276,7 @@ export async function runAuditChecks(service: SupabaseClient, tenantId: string, 
     res().select(STAY_COLUMNS).eq("tenant_id", tenantId).eq("status", "checked_in").lt("departure_at", `${dayEnd}T00:00:00Z`).order("departure_at").limit(200),
     res().select(`${STAY_COLUMNS},folio_transactions!folio_transactions_reservation_id_fkey(kind,department,voided_at)`).eq("tenant_id", tenantId).eq("status", "checked_in").lt("arrival_at", `${dayEnd}T00:00:00Z`).limit(300),
     res().select(STAY_COLUMNS).eq("tenant_id", tenantId).eq("status", "confirmed").lt("arrival_at", `${dayEnd}T00:00:00Z`).order("arrival_at", { ascending: false }).limit(200),
-    service.schema("hotel").from("cash_float_sessions").select("id,opened_at,opening_balance").eq("tenant_id", tenantId).is("closed_at", null).lt("opened_at", end),
+    service.schema("hotel").from("cash_float_sessions").select("id,opened_at,opening_balance,opened_by_name").eq("tenant_id", tenantId).is("closed_at", null).lt("opened_at", end),
     service.schema("hotel").from("fb_orders").select("id,subtotal,status").eq("tenant_id", tenantId).in("status", ["open", "sent_to_kitchen", "ready"]).lt("created_at", end),
     res().select(STAY_COLUMNS).eq("tenant_id", tenantId).eq("status", "checked_out").gte("departure_at", `${addDaysToDate(auditDate, -45)}T00:00:00Z`).limit(300),
   ]);
@@ -310,11 +310,11 @@ export async function runAuditChecks(service: SupabaseClient, tenantId: string, 
     build(
       "cash_floats",
       "Cash drawers not handed in",
-      (floats.data ?? []).map((f) => `Drawer opened ${hotelDateTime(String(f.opened_at), info.timeZone)} with ${Number(f.opening_balance).toLocaleString("en-NG")}`),
+      (floats.data ?? []).map((f) => `${(f.opened_by_name as string | null) ?? "Someone"}: drawer opened ${hotelDateTime(String(f.opened_at), info.timeZone)} with ${Number(f.opening_balance).toLocaleString("en-NG")}`),
       "warning",
-      "Count and close these drawers so the day's cash is accounted for.",
+      "Count and close these drawers so the day's cash is accounted for. Closing the day never closes a drawer: each person counts their own on My shift, or a manager counts it for them with a witness.",
       "All cash drawers are closed.",
-      "frontdesk/folio",
+      "frontdesk/shift",
     ),
   );
 

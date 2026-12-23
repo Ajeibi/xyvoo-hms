@@ -287,6 +287,7 @@ export const DEPARTMENT_ROLE_SCOPES: Record<string, DepartmentScopeDefinition> =
         label: "Folio & billing",
         path: `/hms/${slug}/frontdesk/folio`,
       },
+      { key: "fd-shift", icon: "accounts", label: "My shift", path: `/hms/${slug}/frontdesk/shift` },
       {
         key: "fd-checkout",
         icon: "doorOpen",

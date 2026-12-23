@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { History } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -68,6 +69,7 @@ export function ShiftsClient({ slug, currency, shifts, adjustments, canReview, u
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-semibold text-slate-900">{s.opened_by_name ?? "Cashier"} · {dateTime(s.opened_at)}{s.closed_at ? ` to ${dateTime(s.closed_at)}` : ""}</span>
                   <span className="flex flex-wrap items-center gap-2">
+                    {s.desk_drawer ? <HmsPill tone="slate">Desk drawer</HmsPill> : null}
                     {!s.closed_at ? <HmsPill tone="blue">Open</HmsPill> : <HmsPill tone="slate">Closed</HmsPill>}
                     {s.review_status === "flagged" ? <HmsPill tone="red">Needs review</HmsPill> : s.review_status === "reviewed" ? <HmsPill tone="green">Reviewed</HmsPill> : null}
                   </span>
@@ -84,6 +86,7 @@ export function ShiftsClient({ slug, currency, shifts, adjustments, canReview, u
                   <p key={a.id} className="text-xs text-amber-800">Adjustment {fmt(a.amount, currency)}: {a.reason} ({a.created_by_name}{a.approved_by_name ? `, approved by ${a.approved_by_name}` : ""})</p>
                 ))}
                 <div className="flex flex-wrap gap-2 pt-1">
+                  <Link href={`/hms/${slug}/shift-cash-up/${s.id}`} className={hmsButton.small}>Cash-up sheet</Link>
                   {canReview && s.review_status === "flagged" && s.opened_by !== userId ? <button type="button" className={hmsButton.small} disabled={busy} onClick={() => review(s.id)}>Mark reviewed</button> : null}
                   {s.closed_at ? <button type="button" className={hmsButton.small} onClick={() => setAdjust(s)}>Record a correction</button> : canCloseOthers && s.opened_by !== userId ? <button type="button" className={hmsButton.small} onClick={() => setClosing(s)}>Close for them</button> : null}
                 </div>

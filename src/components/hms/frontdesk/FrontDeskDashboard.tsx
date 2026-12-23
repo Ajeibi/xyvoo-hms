@@ -44,7 +44,7 @@ function capabilityHref(slug: string, key: string): string {
     "foreign-currency": `/hms/${slug}/frontdesk/folio`,
     "corporate-billing": `/hms/${slug}/frontdesk/folio`,
     "travel-agent-commission": `/hms/${slug}/frontdesk/folio`,
-    "cash-float": `/hms/${slug}/frontdesk/folio`,
+    "cash-float": `/hms/${slug}/frontdesk/shift`,
     "final-folio-review": `/hms/${slug}/frontdesk/checkout`,
     "settle-payment": `/hms/${slug}/frontdesk/checkout`,
     "void-charge": `/hms/${slug}/frontdesk/folio`,

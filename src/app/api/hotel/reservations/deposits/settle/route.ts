@@ -54,7 +54,7 @@ export async function POST(req: Request) {
       reason: body.reason,
       userId: auth.user.id,
     });
-    if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
+    if (!result.ok) return NextResponse.json({ error: result.error, code: result.code }, { status: result.code ? 409 : 400 });
 
     await writeAuditLog({
       tenantId: auth.tenant.id,

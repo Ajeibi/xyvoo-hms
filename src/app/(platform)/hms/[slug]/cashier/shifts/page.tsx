@@ -25,7 +25,7 @@ export default async function CashierShiftsPage({ params }: { params: Promise<{ 
       <>
         <HmsPageHeader eyebrow={page.roleLabel} meaning="money" title="Shifts" description="Open with a float, count the drawer to close. A closed shift is locked; fix mistakes with a logged correction." />
         <CashierSubNav slug={slug} sections={page.sections} />
-        <ShiftPanel slug={slug} currency={currency} settings={settings} shift={figures} handover={handover} suggestedFloat={handover?.amount ?? settings.defaultOpeningFloat} />
+        <ShiftPanel slug={slug} currency={currency} settings={settings} shift={figures} handover={handover} suggestedFloat={handover?.amount ?? settings.defaultOpeningFloat} cashUpHref={mine ? `/hms/${slug}/shift-cash-up/${mine.id}` : undefined} />
         <ShiftsClient slug={slug} currency={currency} shifts={shifts} adjustments={adjustments} canReview={auth.canReview} userId={auth.user.id} canCloseOthers={auth.canManage} />
       </>
     );

@@ -31,12 +31,14 @@ export function allowedSectionsFor(departmentRole: string | null, role: string, 
   return sectionsForDepartments(departmentRoles);
 }
 
-export async function requireCashier(slug: string | null, section: HmsSectionKey = "cashier"): Promise<CashierAuth | NextResponse> {
+/** `section` may be a list: any one of them lets the caller in (the shift screens serve the Cashier and the Front Desk). */
+export async function requireCashier(slug: string | null, section: HmsSectionKey | HmsSectionKey[] = "cashier"): Promise<CashierAuth | NextResponse> {
   if (!slug) return NextResponse.json({ error: "slug is required." }, { status: 400 });
   const auth = await requireHotelApiMember(slug);
   if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
   const allowed = allowedSectionsFor(auth.departmentRole, auth.role, auth.departmentRoles);
-  if (allowed !== "all" && !allowed.includes(section)) {
+  const wanted = Array.isArray(section) ? section : [section];
+  if (allowed !== "all" && !wanted.some((s) => allowed.includes(s))) {
     return NextResponse.json({ error: "Your role can't use the Cashier. Ask a manager if you need to." }, { status: 403 });
   }
   const full = allowed === "all";

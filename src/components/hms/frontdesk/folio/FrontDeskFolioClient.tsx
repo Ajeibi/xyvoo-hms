@@ -38,7 +38,8 @@ import { CreditLimitBanner, CreditLimitCard, type StayCredit } from "@/component
 import { CashOnlySwitch } from "@/components/hms/frontdesk/folio/CashOnlySwitch";
 import { WINDOW_LABEL, type WindowSummary } from "@/lib/hms/folio-windows-shared";
 import type { FolioSplitLeg } from "@/lib/hms/folio";
-import type { CardTakings } from "@/lib/hms/folio-refunds";
+import { MyDrawerTile } from "@/components/hms/shifts/MyDrawerTile";
+import { toastNoShift } from "@/components/hms/shifts/no-shift";
 import { useOffline } from "@/components/hms/pwa/offline/offline-context";
 import { useHmsMutate } from "@/components/hms/pwa/offline/useHmsMutate";
 import { useReceiptSeries } from "@/components/hms/pwa/offline/useReceiptSeries";
@@ -129,8 +130,6 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
   const [payload, setPayload] = useState<FolioPayload | null>(null);
   const [legFilter, setLegFilter] = useState<"all" | FolioSplitLeg>("all");
   const [tab, setTab] = useState<"folio" | "cash-float">("folio");
-  const [cashSession, setCashSession] = useState<Record<string, unknown> | null>(null);
-  const [cardTakings, setCardTakings] = useState<CardTakings | null>(null);
   const [loading, setLoading] = useState(false);
   const [activeList, setActiveList] = useState<SearchHit[]>([]);
   const [activeListLoading, setActiveListLoading] = useState(true);
@@ -184,15 +183,6 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
     },
     [slug, manager],
   );
-
-  const loadCashFloat = useCallback(async () => {
-    const res = await fetch(`/api/hotel/folio/cash-float?slug=${encodeURIComponent(slug)}`);
-    if (res.ok) {
-      const data = (await res.json()) as { session: Record<string, unknown> | null; card?: CardTakings | null };
-      setCashSession(data.session);
-      setCardTakings(data.card ?? null);
-    }
-  }, [slug]);
 
   const loadActiveList = useCallback(async () => {
     setActiveListLoading(true);
@@ -253,7 +243,8 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
     if (spec.endpoint === "/api/hotel/folio/payments") setPayWait(null);
     const d = describeMutate(r, done);
     if (!d.ok) {
-      toastError(failTitle, d.error);
+      if (r.kind === "refused" && r.code === "no_open_shift") toastNoShift(slug, failTitle, d.error);
+      else toastError(failTitle, d.error);
       return null;
     }
     if (d.error) toastInfo(done, d.error);
@@ -283,9 +274,8 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
         if (match) void loadFolio(match.reservationId);
       })();
     }
-    void loadCashFloat();
     void loadActiveList();
-  }, [initialId, initialCode, loadFolio, loadCashFloat, loadActiveList, slug]);
+  }, [initialId, initialCode, loadFolio, loadActiveList, slug]);
 
   const search = async () => {
     if (!query.trim()) return;
@@ -539,7 +529,7 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
         eyebrow="Front desk"
         meaning="money"
         title="Guest bills"
-        description="Find a guest's bill (folio), add charges and take payments. The cash float tracks the money in the till."
+        description="Find a guest's bill (folio), add charges and take payments. Open your shift on My shift before you take cash."
       />
 
       <HmsFilterChips
@@ -547,18 +537,20 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
         meaning="money"
         options={[
           { value: "folio", label: "Guest bills" },
-          { value: "cash-float", label: "Cash float" },
+          { value: "cash-float", label: "My drawer" },
         ]}
         value={tab}
-        onChange={(next) => {
-          setTab(next);
-          // Payments may have been taken since the page opened: show the till as it is now.
-          if (next === "cash-float") void loadCashFloat();
-        }}
+        onChange={(next) => setTab(next)}
       />
 
       {tab === "cash-float" ? (
-        <CashFloatPanel slug={slug} session={cashSession} card={cardTakings} currency={currency} onRefresh={loadCashFloat} />
+        <div className="space-y-2">
+          <MyDrawerTile slug={slug} />
+          <p className="text-sm text-slate-600">
+            Open, count and close your drawer on{" "}
+            <Link href={`/hms/${slug}/frontdesk/shift`} className="font-medium text-blue-700 underline">My shift</Link>, where you can also print the cash-up.
+          </p>
+        </div>
       ) : (
         <>
           <HmsSectionIntro
@@ -1526,120 +1518,5 @@ function CorporateBillingForm({
         </button>
       </form>
     </HmsCard>
-  );
-}
-
-function CashFloatPanel({
-  slug,
-  session,
-  card,
-  currency,
-  onRefresh,
-}: {
-  slug: string;
-  session: Record<string, unknown> | null;
-  card: CardTakings | null;
-  currency: string;
-  onRefresh: () => void;
-}) {
-  const open = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const fd = new FormData(e.currentTarget);
-    const res = await fetch("/api/hotel/folio/cash-float", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ slug, action: "open", openingBalance: Number(fd.get("openingBalance")) }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      toastError("Could not open cash float", data.error ?? "Try again.");
-      return;
-    }
-    toastSuccess("Cash float opened");
-    onRefresh();
-  };
-
-  const close = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const fd = new FormData(e.currentTarget);
-    const res = await fetch("/api/hotel/folio/cash-float", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        slug,
-        action: "close",
-        closingBalance: Number(fd.get("closingBalance")),
-        cardReported: String(fd.get("cardReported") ?? "").trim() ? Number(fd.get("cardReported")) : undefined,
-        notes: fd.get("notes") || undefined,
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      toastError("Could not close cash float", data.error ?? "Try again.");
-      return;
-    }
-    const money = (n: number) => formatPricingAmount(Math.abs(n), currency);
-    const cashNote = Math.abs(data.variance ?? 0) < 0.01 ? "The cash matches." : `The cash is ${money(data.variance)} ${data.variance > 0 ? "over" : "short"}.`;
-    const cardNote =
-      data.cardVariance == null
-        ? ""
-        : Math.abs(data.cardVariance) < 0.01
-          ? " The card machine matches."
-          : ` The card machine is ${money(data.cardVariance)} ${data.cardVariance > 0 ? "over" : "short"}.`;
-    toastSuccess("Cash float closed", `${cashNote}${cardNote}`);
-    onRefresh();
-  };
-
-  return (
-    <div className="max-w-xl">
-      <HmsCard
-        id="cash-float"
-        icon={Coins}
-        meaning="money"
-        title="Cash float"
-        description="Count the cash in the till when your shift starts and again when it ends."
-        actions={session ? <HmsPill tone="green">Open</HmsPill> : <HmsPill>Closed</HmsPill>}
-      >
-        {session ? (
-          <div className="space-y-4">
-            <p className="rounded-xl bg-emerald-50 px-4 py-3 text-sm text-slate-800">
-              Opened {new Date(session.opened_at as string).toLocaleString("en-GB")} with {String(session.opening_balance)} in the till.
-            </p>
-            <form onSubmit={close} className="space-y-4">
-              <F id="closing-balance" label="Cash counted now" hint="Count every note and coin in the till.">
-                <input id="closing-balance" name="closingBalance" type="number" step="0.01" required aria-describedby="closing-balance-hint" className={hmsInput} />
-              </F>
-              <F
-                id="card-reported"
-                label="Card machine end-of-day total"
-                optional
-                hint={
-                  card
-                    ? `From the machine's end-of-day report. The HMS recorded ${formatPricingAmount(card.total, currency)} since the float was opened: ${formatPricingAmount(card.bills, currency)} on bills, ${formatPricingAmount(card.deposits, currency)} in deposits and ${formatPricingAmount(card.restaurant, currency)} at the restaurant, less ${formatPricingAmount(card.refunds, currency)} given back.`
-                    : "From the machine's end-of-day report, to check it against the card payments recorded."
-                }
-              >
-                <input id="card-reported" name="cardReported" type="number" step="0.01" min="0" aria-describedby="card-reported-hint" className={hmsInput} />
-              </F>
-              <F id="float-notes" label="Notes" optional>
-                <input id="float-notes" name="notes" className={hmsInput} />
-              </F>
-              <button type="submit" className={`${hmsButton.primary} ${focusRing}`}>
-                Close the float
-              </button>
-            </form>
-          </div>
-        ) : (
-          <form onSubmit={open} className="space-y-4">
-            <F id="opening-balance" label="Cash in the till now" hint="Count every note and coin before you start.">
-              <input id="opening-balance" name="openingBalance" type="number" step="0.01" min="0" required aria-describedby="opening-balance-hint" className={hmsInput} />
-            </F>
-            <button type="submit" className={`${hmsButton.primary} ${focusRing}`}>
-              Open the float
-            </button>
-          </form>
-        )}
-      </HmsCard>
-    </div>
   );
 }

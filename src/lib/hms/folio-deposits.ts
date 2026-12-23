@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { postJournalEntry } from "@/lib/hms/journal-entries";
 import { postingDate } from "@/lib/hms/business-date";
-import { ensureActiveCashFloatSession } from "@/lib/hms/folio";
+import { requireMoneyShift } from "@/lib/hms/shifts/money-shift";
 import {
   DEPOSIT_METHOD_LABEL,
   depositFor,
@@ -179,8 +179,10 @@ export async function recordDeposit(
     userId: string;
     /** The card machine a card-machine deposit was taken on (already checked by the caller). */
     posTerminal?: { id: string; name: string } | null;
+    /** Taken on a device with no connection: recorded even with no shift open (it is flagged by the caller). */
+    noShiftOk?: boolean;
   },
-): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+): Promise<{ ok: true; id: string } | { ok: false; error: string; code?: "no_open_shift" }> {
   const amount = roundMoney(params.amount);
   if (!(amount > 0)) return { ok: false, error: "Enter an amount above zero." };
 
@@ -192,12 +194,12 @@ export async function recordDeposit(
     return { ok: false, error: `Add the ${CASH_ACCOUNT[params.method]} and Advance Guest Deposits (2300) accounts in Chart of accounts first.` };
   }
 
-  // Cash goes into the till, so it belongs to the open cash float (opened now if needed).
+  // Cash goes into the person's drawer, so their shift (or the desk's shared drawer) must be open.
   let cashFloatSessionId: string | null = null;
   if (params.method === "cash") {
-    const float = await ensureActiveCashFloatSession(supabase, params.tenantId, params.userId);
-    if (!float.session) return { ok: false, error: float.error ?? "Open the cash drawer first." };
-    cashFloatSessionId = (float.session as { id: string }).id;
+    const shift = await requireMoneyShift(supabase, params.tenantId, params.userId, { desk: true });
+    if (shift.ok) cashFloatSessionId = shift.session.id;
+    else if (!params.noShiftOk) return { ok: false, error: shift.error, code: shift.code };
   }
 
   const { data: row, error } = await supabase

@@ -5,6 +5,7 @@ import { Undo2 } from "lucide-react";
 import { formatPricingAmount } from "@/lib/hms/room-pricing";
 import { HmsAlert, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { toastSuccess } from "@/lib/app-toast";
+import { NoShiftLink, isNoShift } from "@/components/hms/shifts/no-shift";
 
 /**
  * Record money handed back to a guest who has overpaid: cash from the till, or a reversal on the
@@ -33,6 +34,7 @@ export function RefundForm({
   const [pin, setPin] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [noShift, setNoShift] = useState(false);
 
   if (refundable <= 0.009) return null;
 
@@ -54,13 +56,14 @@ export function RefundForm({
         }),
       });
       const data = await res.json().catch(() => ({}));
+      setNoShift(isNoShift(data));
       if (!res.ok) {
         setError(data.error ?? "The refund couldn't be recorded.");
         return;
       }
       toastSuccess(
         "Refund recorded",
-        `${formatPricingAmount(Number(amount), currency)} handed back ${method === "cash" ? "in cash from the till" : "on the card machine"}.${data.cashFloatOpened ? " The cash drawer was opened for this shift." : ""}`,
+        `${formatPricingAmount(Number(amount), currency)} handed back ${method === "cash" ? "in cash from the till" : "on the card machine"}.`,
       );
       setOpen(false);
       setAmount("");
@@ -146,6 +149,7 @@ export function RefundForm({
         </p>
       </div>
       {error ? <HmsAlert message={error} /> : null}
+      {noShift ? <NoShiftLink slug={slug} className="text-sm" /> : null}
       <div className="flex flex-wrap gap-2">
         <button type="button" className={hmsButton.primary} disabled={busy || !ready} onClick={() => void submit()}>
           {busy ? "Recording…" : `Record ${Number(amount) > 0 ? formatPricingAmount(Number(amount), currency) : ""} refund`}

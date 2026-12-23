@@ -2,6 +2,11 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { cashierContext, isFailure, requireApproval, requireCashier } from "@/lib/hms/cashier/auth";
 import { addAdjustment, addShiftEvent, closeShift, getHandover, getOpenShift, getShiftById, openShift, reviewShift, shiftFigures } from "@/lib/hms/cashier/shifts";
+import type { HmsSectionKey } from "@/lib/hms/department-access";
+import { loadShiftSettings, openDeskDrawer } from "@/lib/hms/shifts/money-shift";
+
+/** The Cashier and the Front Desk work their money shifts on the same engine and screens. */
+const SHIFT_SECTIONS: HmsSectionKey[] = ["cashier-shifts", "frontdesk"];
 
 /**
  * GET  /api/hotel/cashier/shift?slug=            the caller's shift (figures, events), the handover and the hotel's settings
@@ -10,19 +15,28 @@ import { addAdjustment, addShiftEvent, closeShift, getHandover, getOpenShift, ge
  */
 
 export async function GET(req: Request) {
-  const auth = await requireCashier(new URL(req.url).searchParams.get("slug"), "cashier-shifts");
+  const url = new URL(req.url);
+  const auth = await requireCashier(url.searchParams.get("slug"), SHIFT_SECTIONS);
   if (isFailure(auth)) return auth;
-  const [ctx, shift, handover] = await Promise.all([cashierContext(auth), getOpenShift(auth.service, auth.tenant.id, auth.user.id), getHandover(auth.service, auth.tenant.id)]);
+  const shared = url.searchParams.get("place") === "desk" && (await loadShiftSettings(auth.service, auth.tenant.id)).sharedDeskDrawer;
+  const [ctx, shift, handover, drawer] = await Promise.all([
+    cashierContext(auth),
+    getOpenShift(auth.service, auth.tenant.id, auth.user.id),
+    getHandover(auth.service, auth.tenant.id, { desk: shared }),
+    shared ? openDeskDrawer(auth.service, auth.tenant.id) : Promise.resolve(null),
+  ]);
   return NextResponse.json({
     shift: shift ? await shiftFigures(auth.service, shift) : null,
     handover,
+    sharedDeskDrawer: shared,
+    deskDrawerHolder: drawer && drawer.opened_by !== auth.user.id ? ((drawer.opened_by_name as string | null) ?? "Someone") : null,
     suggestedFloat: handover?.amount ?? ctx.settings.defaultOpeningFloat,
     settings: ctx.settings,
     currency: ctx.currency,
   });
 }
 
-const Open = z.object({ slug: z.string().min(1), action: z.literal("open"), openingBalance: z.coerce.number().min(0), carriedFromSessionId: z.string().uuid().nullish() });
+const Open = z.object({ slug: z.string().min(1), action: z.literal("open"), openingBalance: z.coerce.number().min(0), carriedFromSessionId: z.string().uuid().nullish(), place: z.enum(["desk", "cashier"]).optional() });
 const Event = z.object({ slug: z.string().min(1), action: z.literal("event"), kind: z.enum(["paid_in", "paid_out", "drop"]), amount: z.coerce.number().positive(), reason: z.string().min(1).max(200) });
 const Close = z.object({
   slug: z.string().min(1),
@@ -45,13 +59,13 @@ const Review = z.object({ slug: z.string().min(1), action: z.literal("review"), 
 export async function POST(req: Request) {
   try {
     const raw = await req.json();
-    const auth = await requireCashier(typeof raw?.slug === "string" ? raw.slug : null, "cashier-shifts");
+    const auth = await requireCashier(typeof raw?.slug === "string" ? raw.slug : null, SHIFT_SECTIONS);
     if (isFailure(auth)) return auth;
     const ctx = await cashierContext(auth);
 
     if (raw.action === "open") {
       const body = Open.parse(raw);
-      const r = await openShift(auth, { openingBalance: body.openingBalance, carriedFromSessionId: body.carriedFromSessionId });
+      const r = await openShift(auth, { openingBalance: body.openingBalance, carriedFromSessionId: body.carriedFromSessionId, place: body.place });
       if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status });
       return NextResponse.json({ ok: true, shift: await shiftFigures(auth.service, r.shift) });
     }

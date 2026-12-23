@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowDownToLine, ArrowUpFromLine, Landmark, Lock, PlayCircle } from "lucide-react";
+import Link from "next/link";
+import { ArrowDownToLine, ArrowUpFromLine, Landmark, Lock, PlayCircle, Printer } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { HmsAlert, HmsCard, HmsEmptyState, HmsPill, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { PinField, cashierApi, dateTime, fmt } from "@/components/hms/cashier/cashier-ui";
@@ -18,7 +19,34 @@ const KIND_LABEL = { paid_in: "Paid in", paid_out: "Paid out", drop: "Cash drop"
  * paid-outs and drops, then close it by counting the drawer note by note. The system compares the count with what
  * should be there; a gap beyond the hotel's tolerance needs a reason and is flagged for a manager.
  */
-export function ShiftPanel({ slug, currency, settings, shift, handover, suggestedFloat, compact = false }: { slug: string; currency: string; settings: CashierSettings; shift: ShiftFigures | null; handover: Handover; suggestedFloat: number; compact?: boolean }) {
+export function ShiftPanel({
+  slug,
+  currency,
+  settings,
+  shift,
+  handover,
+  suggestedFloat,
+  compact = false,
+  place = "cashier",
+  sharedDeskDrawer = false,
+  deskDrawerHolder = null,
+  cashUpHref,
+}: {
+  slug: string;
+  currency: string;
+  settings: CashierSettings;
+  shift: ShiftFigures | null;
+  handover: Handover;
+  suggestedFloat: number;
+  compact?: boolean;
+  /** Where the shift is worked: the front desk can share one drawer (hotel setting). */
+  place?: "desk" | "cashier";
+  sharedDeskDrawer?: boolean;
+  /** Someone else has the desk's shared drawer open. */
+  deskDrawerHolder?: string | null;
+  /** The printable cash-up page for this shift. */
+  cashUpHref?: string;
+}) {
   const router = useRouter();
   const [dialog, setDialog] = useState<null | "open" | "close" | "event">(null);
   const [error, setError] = useState("");
@@ -56,7 +84,7 @@ export function ShiftPanel({ slug, currency, settings, shift, handover, suggeste
   async function openShift() {
     setBusy(true);
     setError("");
-    const res = await cashierApi("/api/hotel/cashier/shift", "POST", { slug, action: "open", openingBalance: Number(float) || 0, carriedFromSessionId: fromHandover && handover && Number(float) === handover.amount ? handover.sessionId : null });
+    const res = await cashierApi("/api/hotel/cashier/shift", "POST", { slug, action: "open", place, openingBalance: Number(float) || 0, carriedFromSessionId: fromHandover && handover && Number(float) === handover.amount ? handover.sessionId : null });
     setBusy(false);
     if (res.error) return setError(res.error);
     close();
@@ -111,21 +139,49 @@ export function ShiftPanel({ slug, currency, settings, shift, handover, suggeste
       title="My shift"
       icon={Landmark}
       meaning="money"
-      description={shift ? `Open since ${dateTime(shift.shift.opened_at)}` : "No shift open. Payments can't be recorded until you open one."}
+      description={
+        shift
+          ? `Open since ${dateTime(shift.shift.opened_at)}${shift.shift.desk_drawer ? " · the desk's shared drawer" : ""}`
+          : deskDrawerHolder
+            ? `${deskDrawerHolder} has the desk's shared drawer open. Payments you take go into it.`
+            : "No shift open. Payments can't be recorded until you open one."
+      }
       actions={
         shift ? (
           <>
+            {cashUpHref ? (
+              <Link href={cashUpHref} className={hmsButton.secondary}><Printer className="h-4 w-4" aria-hidden /> Print cash-up</Link>
+            ) : null}
             <button type="button" className={hmsButton.secondary} onClick={() => setDialog("event")}>Paid in / out / drop</button>
             <button type="button" className={hmsButton.primary} onClick={() => setDialog("close")}><Lock className="h-4 w-4" aria-hidden /> Close shift</button>
           </>
-        ) : (
-          <button type="button" className={hmsButton.primary} onClick={() => setDialog("open")}><PlayCircle className="h-4 w-4" aria-hidden /> Open shift</button>
+        ) : deskDrawerHolder ? null : (
+          <button type="button" className={hmsButton.primary} onClick={() => {
+            // The page refreshes after a close, so start from the float just handed over, not the first load's.
+            setFromHandover(Boolean(handover));
+            setFloat(String(handover ? handover.amount : suggestedFloat || ""));
+            setDialog("open");
+          }}><PlayCircle className="h-4 w-4" aria-hidden /> Open shift</button>
         )
       }
     >
       {notice ? <p role="status" className="mb-3 text-sm text-emerald-700">{notice}</p> : null}
       {!shift ? (
-        <HmsEmptyState bare icon={PlayCircle} meaning="money" title="Your shift is closed" description={handover ? `${handover.closedByName} closed with ${fmt(handover.amount, currency)} in the drawer. That float is ready to take over.` : "Open a shift with your opening float to start taking payments."} />
+        <HmsEmptyState
+          bare
+          icon={PlayCircle}
+          meaning="money"
+          title={deskDrawerHolder ? "The desk drawer is in use" : "Your shift is closed"}
+          description={
+            deskDrawerHolder
+              ? `The hotel shares one drawer at the desk. To take it over, ${deskDrawerHolder} counts it and ends their shift, then you open yours with the float they leave.`
+              : handover
+                ? `${handover.closedByName} closed with ${fmt(handover.amount, currency)} in the drawer. That float is ready to take over.`
+                : sharedDeskDrawer
+                  ? "The hotel shares one drawer at the desk. Open it with the opening float to start taking payments."
+                  : "Open a shift with your opening float to start taking payments."
+          }
+        />
       ) : (
         <div className="space-y-4">
           <dl className={`grid gap-3 ${compact ? "grid-cols-2" : "grid-cols-2 lg:grid-cols-4"}`}>
@@ -249,7 +305,7 @@ export function ShiftPanel({ slug, currency, settings, shift, handover, suggeste
                 </div>
               </fieldset>
               <div>
-                <label htmlFor="close-notes" className="mb-1 block text-sm font-medium text-slate-800">Notes <span className="font-normal text-slate-500">(optional)</span></label>
+                <label htmlFor="close-notes" className="mb-1 block text-sm font-medium text-slate-800">Handover note <span className="font-normal text-slate-500">(optional; the next person on shift sees it)</span></label>
                 <input id="close-notes" value={notes} onChange={(e) => setNotes(e.target.value)} className={hmsInput} maxLength={500} />
               </div>
               {settings.closeNeedsSecondApprover ? <PinField id="close-pin" value={pin} onChange={setPin} label="Second approver's PIN (the hotel asks for a second person to close)" /> : null}

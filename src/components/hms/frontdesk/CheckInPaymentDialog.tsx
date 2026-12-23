@@ -14,6 +14,7 @@ import {
 } from "@/lib/hms/checkin-payment-shared";
 import type { ConfirmationStatus, FallbackMode } from "@/lib/hms/payment-confirmation-shared";
 import { PaymentConfirmationWait } from "@/components/hms/frontdesk/PaymentConfirmationWait";
+import { NoShiftLink } from "@/components/hms/shifts/no-shift";
 
 /**
  * What the check-in route sends back when the amount due before check-in isn't paid (code "payment_due"), or when
@@ -25,6 +26,7 @@ export type CheckInPaymentRefusal = {
   requiresApproval: boolean;
   reasonRequired: boolean;
   confirmation?: ConfirmationStatus;
+  code?: string;
 };
 
 /** What the dialog adds to the check-in request when the desk tries again. */
@@ -49,9 +51,10 @@ export const CHECKIN_PAYMENT_EXTRA_KEYS = [
   "fallbackPin",
 ] as const;
 
-export function isPaymentDueRefusal(data: unknown): data is CheckInPaymentRefusal & { code: "payment_due" | "awaiting_confirmation" } {
+export function isPaymentDueRefusal(data: unknown): data is CheckInPaymentRefusal & { code: "payment_due" | "awaiting_confirmation" | "no_open_shift" } {
   const code = data && typeof data === "object" ? (data as { code?: string }).code : undefined;
-  return Boolean((code === "payment_due" || code === "awaiting_confirmation") && (data as { due?: unknown }).due);
+  // "no_open_shift": cash taken at check-in with no money shift open. The dialog stays, with a link to open it.
+  return Boolean((code === "payment_due" || code === "awaiting_confirmation" || code === "no_open_shift") && (data as { due?: unknown }).due);
 }
 
 const naira = (n: number) => `₦${n.toLocaleString("en-NG", { maximumFractionDigits: 2 })}`;
@@ -179,6 +182,12 @@ export function CheckInPaymentDialog({
           {refusal.error ? (
             <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-amber-900">
               {refusal.error}
+              {refusal.code === "no_open_shift" ? (
+                <>
+                  {" "}
+                  <NoShiftLink slug={slug} />
+                </>
+              ) : null}
             </p>
           ) : null}
 

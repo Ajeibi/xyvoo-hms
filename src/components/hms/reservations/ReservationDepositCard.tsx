@@ -5,6 +5,7 @@ import { Landmark } from "lucide-react";
 import { HmsAlert, HmsCard, HmsPill, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { PosTerminalSelect } from "@/components/hms/frontdesk/PosTerminalSelect";
 import { toastSuccess } from "@/lib/app-toast";
+import { NoShiftLink, isNoShift } from "@/components/hms/shifts/no-shift";
 import { formatPricingAmount } from "@/lib/hms/room-pricing";
 import {
   DEPOSIT_METHODS,
@@ -43,6 +44,7 @@ export function ReservationDepositCard({ slug, reservationId, currency }: { slug
   const [terminalId, setTerminalId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [noShift, setNoShift] = useState(false);
   const [settling, setSettling] = useState<{ id: string; action: "refund" | "keep" } | null>(null);
   const [settleMethod, setSettleMethod] = useState<"cash" | "pos">("cash");
   const [settleSlip, setSettleSlip] = useState("");
@@ -101,6 +103,7 @@ export function ReservationDepositCard({ slug, reservationId, currency }: { slug
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setSettleError(data.error ?? "That couldn't be saved.");
+        setNoShift(isNoShift(data));
         return;
       }
       if (data.deposit) setDeposit(data.deposit);
@@ -131,6 +134,7 @@ export function ReservationDepositCard({ slug, reservationId, currency }: { slug
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(data.error ?? "The deposit couldn't be saved.");
+        setNoShift(isNoShift(data));
         return;
       }
       setDeposit(data.deposit);
@@ -239,6 +243,7 @@ export function ReservationDepositCard({ slug, reservationId, currency }: { slug
               </p>
             </div>
             {settleError ? <HmsAlert message={settleError} /> : null}
+            {settleError && noShift ? <NoShiftLink slug={slug} className="text-sm" /> : null}
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
@@ -299,6 +304,7 @@ export function ReservationDepositCard({ slug, reservationId, currency }: { slug
               <input id={`${ids}-ref`} className={hmsInput} maxLength={120} value={reference} onChange={(e) => setReference(e.target.value)} />
             </div>
             {error ? <HmsAlert message={error} /> : null}
+            {error && noShift ? <NoShiftLink slug={slug} className="text-sm" /> : null}
             <div className="flex flex-wrap gap-2">
               <button type="button" className={hmsButton.primary} disabled={busy || !(Number(amount) > 0)} onClick={() => void take()}>
                 {busy ? "Saving…" : `Take ${Number(amount) > 0 ? formatPricingAmount(Number(amount), currency) : "deposit"}`}

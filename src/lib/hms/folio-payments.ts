@@ -1,5 +1,6 @@
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
-import { FOLIO_WINDOWS, getActiveCashFloatSession, insertFolioLine, mapFolioLineRow, openCashFloatSession, type FolioLineRow } from "@/lib/hms/folio";
+import { FOLIO_WINDOWS, insertFolioLine, mapFolioLineRow, type FolioLineRow } from "@/lib/hms/folio";
+import { findMoneyShift, NO_OPEN_SHIFT_MESSAGE } from "@/lib/hms/shifts/money-shift";
 import { notifyPaymentReceived } from "@/lib/hms/notification-rules";
 import { resolvePosTerminalForPayment } from "@/lib/hms/pos-terminals";
 import { listPeriods, isDateInClosedPeriod } from "@/lib/hms/accounting-periods";
@@ -25,8 +26,13 @@ export type PostPaymentInput = {
   splitLeg?: (typeof FOLIO_WINDOWS)[number];
   /** Makes the payment idempotent: the same reference posts once, however often it is sent. */
   clientRef?: string;
-  /** The Cashier needs an open shift; the front desk's older flow opens a float on the spot. */
+  /**
+   * Refuse with no shift open. Every live payment sets it; only money taken offline (recorded later from the
+   * device's queue) goes through without one, so a sale that happened is never lost.
+   */
   requireOpenShift?: boolean;
+  /** Taken at the front desk: the desk's shared drawer counts when the hotel uses one. */
+  atDesk?: boolean;
   /** Extra facts kept on the line (tendered cash, change given, shift id, note). */
   metadata?: Record<string, unknown>;
   /** Refuse a payment dated in a closed accounting month. */
@@ -36,7 +42,7 @@ export type PostPaymentInput = {
 };
 
 export type PostPaymentResult =
-  | { ok: true; line: FolioLineRow; shiftId: string | null; cashFloatAutoOpened: boolean; duplicate: boolean }
+  | { ok: true; line: FolioLineRow; shiftId: string | null; duplicate: boolean }
   | { ok: false; error: string; status: number; code?: "no_open_shift" | "closed_period" };
 
 async function findByClientRef(auth: FolioAuth, clientRef: string): Promise<FolioLineRow | null> {
@@ -55,7 +61,7 @@ export async function postFolioPayment(auth: FolioAuth, input: PostPaymentInput,
   if (input.clientRef) {
     const prior = await findByClientRef(auth, input.clientRef);
     if (prior) {
-      return { ok: true, line: prior, shiftId: prior.cash_float_session_id ?? ((prior.metadata.shift_id as string | undefined) ?? null), cashFloatAutoOpened: false, duplicate: true };
+      return { ok: true, line: prior, shiftId: prior.cash_float_session_id ?? ((prior.metadata.shift_id as string | undefined) ?? null), duplicate: true };
     }
   }
 
@@ -74,24 +80,10 @@ export async function postFolioPayment(auth: FolioAuth, input: PostPaymentInput,
   if (!terminal.ok) return { ok: false, error: terminal.error, status: 400 };
 
   // The shift this money belongs to. Cash is counted in the float; other methods only carry the shift id.
-  let session: Record<string, unknown> | null = input.shiftId ? { id: input.shiftId } : await getActiveCashFloatSession(auth.service, auth.tenant.id);
-  let cashFloatAutoOpened = false;
+  // Nothing is opened on the spot: the person's own shift (or the desk's shared drawer) has to be open.
+  const session: { id: string } | null = input.shiftId ? { id: input.shiftId } : await findMoneyShift(auth.service, auth.tenant.id, auth.user.id, { desk: input.atDesk });
   if (!session && input.requireOpenShift) {
-    return { ok: false, status: 409, code: "no_open_shift", error: "Open your shift before you record a payment." };
-  }
-  if (!session && input.method === "cash") {
-    const opened = await openCashFloatSession(auth.service, { tenantId: auth.tenant.id, openedBy: auth.user.id, openingBalance: 0 });
-    if (!opened.session) return { ok: false, error: opened.error ?? "Could not open cash float session.", status: 500 };
-    session = opened.session;
-    cashFloatAutoOpened = true;
-    await writeAuditLog({
-      tenantId: auth.tenant.id,
-      actorUserId: auth.user.id,
-      action: "cash_float_opened",
-      entityType: "cash_float_session",
-      entityId: session.id as string,
-      after: { openingBalance: 0, autoOpened: true },
-    });
+    return { ok: false, status: 409, code: "no_open_shift", error: NO_OPEN_SHIFT_MESSAGE };
   }
   const shiftId = (session?.id as string | undefined) ?? null;
 
@@ -114,7 +106,7 @@ export async function postFolioPayment(auth: FolioAuth, input: PostPaymentInput,
     // Two requests with one reference racing: the database's unique index lets one through, the other gets that line back.
     if (input.clientRef && /duplicate|unique|23505/i.test(error ?? "")) {
       const prior = await findByClientRef(auth, input.clientRef);
-      if (prior) return { ok: true, line: prior, shiftId, cashFloatAutoOpened: false, duplicate: true };
+      if (prior) return { ok: true, line: prior, shiftId, duplicate: true };
     }
     return { ok: false, error: error ?? "Could not post payment.", status: 500 };
   }
@@ -134,5 +126,5 @@ export async function postFolioPayment(auth: FolioAuth, input: PostPaymentInput,
     folioNumber: folioNumber ?? "",
     entityId: line.id,
   });
-  return { ok: true, line, shiftId, cashFloatAutoOpened, duplicate: false };
+  return { ok: true, line, shiftId, duplicate: false };
 }

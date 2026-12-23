@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { requireMoneyShift } from "@/lib/hms/shifts/money-shift";
 import { verifyPersonalApproval, logFailedApproval } from "@/lib/hms/approvals";
 import { setApprover, takeOfflineApproval } from "@/lib/hms/attribution";
 import { recordAudit } from "@/lib/hms/audit";
@@ -37,7 +38,7 @@ export type PaymentRefusal = {
   ok: false;
   status: number;
   /** awaiting_confirmation: the money waits for accounting (CP-9); `confirmation` says where it stands. */
-  code: "payment_due" | "awaiting_confirmation";
+  code: "payment_due" | "awaiting_confirmation" | "no_open_shift";
   error: string;
   due: CheckInAmountDue;
   requiresApproval: boolean;
@@ -121,6 +122,11 @@ export async function decideCheckInPayment(args: DecideArgs): Promise<PaymentDec
     const t = await resolvePosTerminalForPayment(service, tenantId, args.payment.method, args.payment.posTerminalId ?? null);
     if (!t.ok) return refuse(t.error, false);
     terminal = t.terminal;
+    // Cash goes into the person's drawer: their shift (or the desk's shared drawer) must be open first.
+    if (args.payment.method === "cash" && !args.tookOffline) {
+      const shift = await requireMoneyShift(service, tenantId, args.userId, { desk: true });
+      if (!shift.ok) return { ...refuse(shift.error, false), status: 409, code: "no_open_shift" };
+    }
   }
 
   let overriddenBy: Approver | null = null;
@@ -247,6 +253,7 @@ export async function recordCheckInPayment(
       reference: ref ? `${CHECKIN_PAYMENT_REFERENCE}: ${ref}` : CHECKIN_PAYMENT_REFERENCE,
       userId,
       posTerminal: d.terminal,
+      noShiftOk: d.tookOffline,
     });
     const linkConfirmation = async (depositId: string | null) => {
       if (!d.confirmLink || !d.confirmContext || !d.payment) return;

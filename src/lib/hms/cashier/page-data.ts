@@ -14,7 +14,7 @@ export type CashierPageData = {
 };
 
 /** Null when the person can't use this part of the Cashier (HMSLayout has already redirected them; this guards the data). */
-export async function loadCashierPage(slug: string, section: HmsSectionKey): Promise<CashierPageData | null> {
+export async function loadCashierPage(slug: string, section: HmsSectionKey | HmsSectionKey[]): Promise<CashierPageData | null> {
   const auth = await requireCashier(slug, section);
   if (isFailure(auth)) return null;
   const [ctx, access] = await Promise.all([cashierContext(auth), getHmsAccessContext(slug)]);

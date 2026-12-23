@@ -427,8 +427,8 @@ export const FRONT_DESK_PAGE_BLOCKS: FrontDeskPageBlock[] = [
       },
       {
         key: "cash-float",
-        title: "Cash float",
-        subtitle: "Open / close / reconcile",
+        title: "My shift",
+        subtitle: "Open, count and close my drawer",
         accent: "financial",
       },
     ],

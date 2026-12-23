@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { toastNoShift } from "@/components/hms/shifts/no-shift";
 import { useRouter } from "next/navigation";
 import type { FolioLineRow } from "@/lib/hms/folio";
 import type { FbOrderWithItems } from "@/lib/hms/fb-types";
@@ -240,9 +241,9 @@ export function FrontDeskCheckoutDialog({
 
   useEffect(() => {
     if (!open || step !== "settle") return;
-    fetch(`/api/hotel/folio/cash-float?slug=${encodeURIComponent(slug)}`)
-      .then((r) => r.json())
-      .then((d) => setCashFloatActive(Boolean(d.session)))
+    fetch(`/api/hotel/cashier/shift?slug=${encodeURIComponent(slug)}&place=desk`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setCashFloatActive(d ? Boolean(d.shift || d.deskDrawerHolder) : null))
       .catch(() => setCashFloatActive(null));
   }, [open, step, slug, balance]);
 
@@ -319,7 +320,10 @@ export function FrontDeskCheckoutDialog({
         setWaitError(confirm && !/waiting for accounting/i.test(r.message ?? "") ? r.message || null : null);
         return false;
       }
-      toastError("Payment failed", r.message || "Try again.");
+      if (r.code === "no_open_shift") {
+        setCashFloatActive(false);
+        toastNoShift(slug, "Payment not recorded", r.message);
+      } else toastError("Payment failed", r.message || "Try again.");
       return false;
     }
     setWaiting(null);
@@ -336,11 +340,6 @@ export function FrontDeskCheckoutDialog({
         toastSuccess("Payment kept on this device", "It is sent when the connection is back. Not synced yet.");
       }
       return true;
-    }
-    const data = (r.data ?? {}) as { cashFloatAutoOpened?: boolean };
-    if (data.cashFloatAutoOpened) {
-      setCashFloatActive(true);
-      toastSuccess("Cash float opened", "Drawer session started for this shift.");
     }
     toastSuccess("Payment recorded");
     await loadFolio(reservationId);
@@ -714,9 +713,14 @@ export function FrontDeskCheckoutDialog({
                     </select>
                     {manualMethod === "cash" ? (
                       <p id="checkout-pay-method-hint" className="mt-1 text-xs text-slate-600">
-                        {cashFloatActive
-                          ? "The cash drawer is open for this shift."
-                          : "The cash drawer isn't open yet. It opens automatically when you record this payment."}
+                        {cashFloatActive === false ? (
+                          <>
+                            Your shift isn&apos;t open, so cash can&apos;t be recorded yet.{" "}
+                            <a href={`/hms/${slug}/frontdesk/shift`} target="_blank" rel="noreferrer" className="font-medium text-blue-700 underline">Open my shift</a> (opens in a new tab), then record the payment.
+                          </>
+                        ) : (
+                          "The cash goes into your drawer for this shift."
+                        )}
                       </p>
                     ) : manualMethod === "pos" ? (
                       <p id="checkout-pay-method-hint" className="mt-1 text-xs text-slate-600">

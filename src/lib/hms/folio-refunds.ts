@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { computeLegBalance, ensureActiveCashFloatSession, type FolioLineRow, type FolioSplitLeg } from "@/lib/hms/folio";
+import { computeLegBalance, type FolioLineRow, type FolioSplitLeg } from "@/lib/hms/folio";
+import { requireMoneyShift } from "@/lib/hms/shifts/money-shift";
 import { postJournalEntry } from "@/lib/hms/journal-entries";
 import { postingDate } from "@/lib/hms/business-date";
 import { formatPricingAmount } from "@/lib/hms/room-pricing";
@@ -62,18 +63,17 @@ export function checkRefund(lines: FolioLineRow[], req: RefundRequest, currency 
 export async function recordFolioRefund(
   supabase: SupabaseClient,
   params: { tenantId: string; reservationId: string; lines: FolioLineRow[]; request: RefundRequest; userId: string; currency: string },
-): Promise<{ ok: true; lineId: string; cashFloatOpened: boolean } | { ok: false; error: string }> {
+): Promise<{ ok: true; lineId: string } | { ok: false; error: string; code?: "no_open_shift" }> {
   const check = checkRefund(params.lines, params.request, params.currency);
   if (!check.ok) return check;
   const { request } = params;
 
+  // Cash comes out of the person's drawer, so their shift (or the desk's shared drawer) must be open.
   let cashFloatSessionId: string | null = null;
-  let cashFloatOpened = false;
   if (request.method === "cash") {
-    const float = await ensureActiveCashFloatSession(supabase, params.tenantId, params.userId);
-    if (!float.session) return { ok: false, error: float.error ?? "Open the cash drawer first." };
-    cashFloatSessionId = (float.session as { id: string }).id;
-    cashFloatOpened = float.created;
+    const shift = await requireMoneyShift(supabase, params.tenantId, params.userId, { desk: true });
+    if (!shift.ok) return { ok: false, error: shift.error, code: shift.code };
+    cashFloatSessionId = shift.session.id;
   }
 
   const how = request.method === "pos" ? `card machine, slip ${request.posReference!.trim()}` : "cash";
@@ -100,7 +100,7 @@ export async function recordFolioRefund(
     .select("id")
     .single();
   if (error || !data) return { ok: false, error: error?.message ?? "The refund couldn't be recorded." };
-  return { ok: true, lineId: data.id as string, cashFloatOpened };
+  return { ok: true, lineId: data.id as string };
 }
 
 export type DepositSettleAction = "refund" | "keep";
@@ -129,7 +129,7 @@ export async function settleDeposit(
     reason: string;
     userId: string;
   },
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<{ ok: true } | { ok: false; error: string; code?: "no_open_shift" }> {
   if (!params.reason.trim()) return { ok: false, error: params.action === "keep" ? "Say why the deposit is kept." : "Say why the deposit is refunded." };
   if (params.action === "refund" && !params.method) return { ok: false, error: "Choose how the money is given back." };
   if (params.action === "refund" && params.method === "pos" && !params.posReference?.trim()) {
@@ -164,9 +164,9 @@ export async function settleDeposit(
 
   let cashFloatSessionId: string | null = null;
   if (params.action === "refund" && params.method === "cash") {
-    const float = await ensureActiveCashFloatSession(supabase, params.tenantId, params.userId);
-    if (!float.session) return { ok: false, error: float.error ?? "Open the cash drawer first." };
-    cashFloatSessionId = (float.session as { id: string }).id;
+    const shift = await requireMoneyShift(supabase, params.tenantId, params.userId, { desk: true });
+    if (!shift.ok) return { ok: false, error: shift.error, code: shift.code };
+    cashFloatSessionId = shift.session.id;
   }
 
   // Claim the deposit first, so two people can't settle it at once.

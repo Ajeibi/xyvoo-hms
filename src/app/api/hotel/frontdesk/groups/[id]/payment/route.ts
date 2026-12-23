@@ -4,7 +4,8 @@ import { requireHotelApiSection } from "@/lib/hms/hotel-api-auth";
 import type { HmsSectionKey } from "@/lib/hms/department-access";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
 import { getArrivalsCapabilities } from "@/lib/hms/arrivals-rbac";
-import { getActiveCashFloatSession, insertFolioLine, openCashFloatSession } from "@/lib/hms/folio";
+import { insertFolioLine } from "@/lib/hms/folio";
+import { requireMoneyShift } from "@/lib/hms/shifts/money-shift";
 import { allocateGroupPayment, GROUP_PAYMENT_METHODS, loadGroups } from "@/lib/hms/frontdesk-groups";
 import { normalizePricingSetup } from "@/lib/hms/room-pricing";
 
@@ -48,13 +49,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 
     let cashFloatSessionId: string | undefined;
     if (body.method === "cash") {
-      let session = await getActiveCashFloatSession(auth.service, auth.tenant.id);
-      if (!session) {
-        const opened = await openCashFloatSession(auth.service, { tenantId: auth.tenant.id, openedBy: auth.user.id, openingBalance: 0 });
-        if (!opened.session) return NextResponse.json({ error: opened.error ?? "Could not open the cash drawer." }, { status: 500 });
-        session = opened.session;
-      }
-      cashFloatSessionId = session.id as string;
+      // Cash goes into the person's drawer: their shift (or the desk's shared drawer) must be open.
+      const shift = await requireMoneyShift(auth.service, auth.tenant.id, auth.user.id, { desk: true });
+      if (!shift.ok) return NextResponse.json({ error: shift.error, code: shift.code }, { status: shift.status });
+      cashFloatSessionId = shift.session.id;
     }
 
     const currency = normalizePricingSetup(auth.tenant.pricing_setup).currency;
