@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { findFixedAssetItem, postStockMovement, resolveInventoryItemDisplay } from "@/lib/hms/inventory-stock";
+import { chunks, fetchAll } from "@/lib/hms/guest-metrics";
 import { getAccountIdByCode } from "@/lib/hms/chart-of-accounts";
 import { normalizeAccountsDepartment, postJournalEntry } from "@/lib/hms/journal-entries";
 import type {
@@ -76,23 +77,87 @@ async function attachLinesAndLocation(
   }));
 }
 
-export async function listRequisitions(
+export const REQUISITION_PAGE_SIZE = 50;
+
+export type RequisitionPage = {
+  requisitions: InventoryRequisitionWithLines[];
+  /** How many match the status and search, not only the ones sent. */
+  total: number;
+  /** Every request in the hotel by status, whatever is being searched. */
+  counts: Record<"all" | InventoryRequisitionStatus, number>;
+};
+
+type RequisitionIndexRow = Pick<InventoryRequisitionRow, "id" | "status" | "requisition_number" | "requesting_department" | "from_location_id">;
+
+/**
+ * One page of requests, newest first, with true counts. A light list of every request answers the counts and the
+ * search; only the page being shown gets its items loaded.
+ */
+export async function listRequisitionPage(
   supabase: SupabaseClient,
   tenantId: string,
-  opts?: { status?: InventoryRequisitionStatus[]; limit?: number },
-) {
-  let q = supabase
-    .schema("hotel")
-    .from("inventory_requisitions")
-    .select("*")
-    .eq("tenant_id", tenantId)
-    .order("created_at", { ascending: false })
-    .limit(opts?.limit ?? 100);
-  if (opts?.status?.length) q = q.in("status", opts.status);
+  opts: { status?: InventoryRequisitionStatus[]; search?: string; offset?: number; limit?: number } = {},
+): Promise<RequisitionPage> {
+  const term = opts.search?.trim().toLowerCase() ?? "";
+  const [index, matching] = await Promise.all([
+    fetchAll<RequisitionIndexRow>((from, to) =>
+      supabase
+        .schema("hotel")
+        .from("inventory_requisitions")
+        .select("id,status,requisition_number,requesting_department,from_location_id")
+        .eq("tenant_id", tenantId)
+        .order("created_at", { ascending: false })
+        .order("id")
+        .range(from, to),
+    ),
+    term ? findByStoreOrItem(supabase, tenantId, term) : null,
+  ]);
 
-  const { data } = await q;
-  const requisitions = (data ?? []).map((r) => mapRequisition(r as Record<string, unknown>));
-  return attachLinesAndLocation(supabase, tenantId, requisitions);
+  const counts: RequisitionPage["counts"] = { all: index.length, pending: 0, approved: 0, partially_issued: 0, issued: 0, rejected: 0, cancelled: 0 };
+  for (const r of index) counts[r.status]++;
+
+  const found = index.filter(
+    (r) =>
+      (!opts.status?.length || opts.status.includes(r.status)) &&
+      (!matching ||
+        r.requisition_number.toLowerCase().includes(term) ||
+        r.requesting_department.toLowerCase().includes(term) ||
+        matching.locationIds.has(r.from_location_id) ||
+        matching.requisitionIds.has(r.id)),
+  );
+  const offset = opts.offset ?? 0;
+  const ids = found.slice(offset, offset + (opts.limit ?? REQUISITION_PAGE_SIZE)).map((r) => r.id);
+
+  const pages = await Promise.all(
+    chunks(ids).map(async (part) => {
+      const { data } = await supabase.schema("hotel").from("inventory_requisitions").select("*").eq("tenant_id", tenantId).in("id", part);
+      return attachLinesAndLocation(supabase, tenantId, (data ?? []).map((r) => mapRequisition(r as Record<string, unknown>)));
+    }),
+  );
+  const byId = new Map(pages.flat().map((r) => [r.id, r]));
+  return { requisitions: ids.map((id) => byId.get(id)).filter((r): r is InventoryRequisitionWithLines => Boolean(r)), total: found.length, counts };
+}
+
+/** Requests that match a search through their store's name or an item on them. */
+async function findByStoreOrItem(supabase: SupabaseClient, tenantId: string, term: string) {
+  const [{ data: locations }, items] = await Promise.all([
+    supabase.schema("hotel").from("inventory_locations").select("id,name").eq("tenant_id", tenantId),
+    fetchAll<{ id: string; name: string; sku: string | null }>((from, to) =>
+      supabase.schema("hotel").from("inventory_items").select("id,name,sku").eq("tenant_id", tenantId).order("id").range(from, to),
+    ),
+  ]);
+  const itemIds = items.filter((i) => i.name.toLowerCase().includes(term) || (i.sku ?? "").toLowerCase().includes(term)).map((i) => i.id);
+  const lines = await Promise.all(
+    chunks(itemIds).map((part) =>
+      fetchAll<{ requisition_id: string }>((from, to) =>
+        supabase.schema("hotel").from("inventory_requisition_lines").select("requisition_id").eq("tenant_id", tenantId).in("item_id", part).order("id").range(from, to),
+      ),
+    ),
+  );
+  return {
+    locationIds: new Set((locations ?? []).filter((l) => (l.name as string).toLowerCase().includes(term)).map((l) => l.id as string)),
+    requisitionIds: new Set(lines.flat().map((l) => l.requisition_id)),
+  };
 }
 
 export async function getRequisitionById(supabase: SupabaseClient, tenantId: string, requisitionId: string) {
@@ -231,6 +296,7 @@ export async function issueRequisition(
   }
 
   let issuedValue = 0;
+  let bookingError: string | null = null;
   for (const issue of lineIssues) {
     if (issue.qtyIssued <= 0) continue;
     const line = requisition.lines.find((l) => l.id === issue.lineId);
@@ -265,7 +331,7 @@ export async function issueRequisition(
   // partial PO receiving works. `reference: requisitionId` still ties every entry back to it.
   if (cogsAccounts && issuedValue > 0) {
     const rounded = Math.round(issuedValue * 100) / 100;
-    await postJournalEntry(supabase, {
+    const posted = await postJournalEntry(supabase, {
       tenantId,
       entryDate: new Date().toISOString().slice(0, 10),
       memo: `Inventory issued — ${requisition.requisition_number}`,
@@ -286,6 +352,7 @@ export async function issueRequisition(
         },
       ],
     });
+    if (!posted.ok) bookingError = posted.error;
   }
 
   const refreshed = await getRequisitionById(supabase, tenantId, requisitionId);
@@ -303,6 +370,7 @@ export async function issueRequisition(
     .eq("id", requisitionId)
     .eq("tenant_id", tenantId);
 
+  if (bookingError) return { error: `The stock was issued, but its cost isn't in the accounts: ${bookingError}` };
   return { error: null };
 }
 

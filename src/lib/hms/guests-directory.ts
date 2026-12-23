@@ -1,6 +1,6 @@
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { guestHasVipTag } from "@/lib/hms/front-desk-board";
-import { loadGuestMetrics } from "@/lib/hms/guest-metrics";
+import { fetchAll, foldGuestMetrics, loadBilled, loadStays, type StayInput } from "@/lib/hms/guest-metrics";
 import { getLoyaltySettings, getLoyaltyTotals } from "@/lib/hms/guest-loyalty";
 import { tierFor } from "@/lib/hms/guest-loyalty-shared";
 import { loadSegmentPool, rulesForKey } from "@/lib/hms/guest-segments";
@@ -12,7 +12,7 @@ function displayName(g: { title?: string | null; first_name: string; last_name: 
   return title ? `${title} ${name}` : name;
 }
 
-const OPEN_REQUEST_STATUSES = new Set(["pending", "assigned", "in_progress", "waiting", "escalated"]);
+const OPEN_REQUEST_STATUSES = ["pending", "assigned", "in_progress", "waiting", "escalated"];
 
 export type GuestDirectoryRow = {
   id: string;
@@ -62,7 +62,7 @@ const NO_MATCH = "00000000-0000-0000-0000-000000000000";
  */
 export async function getGuestsDirectory(
   tenantId: string,
-  opts?: { search?: string; vipOnly?: boolean; segment?: string | null; page?: number; pageSize?: number },
+  opts?: { search?: string; vipOnly?: boolean; segment?: string | null; page?: number; pageSize?: number; /** False when only the names are needed: skips the whole-hotel tiles. */ summary?: boolean },
 ): Promise<GuestDirectoryPayload> {
   const supabase = createServerSupabaseClient();
   const page = Math.max(1, opts?.page ?? 1);
@@ -103,76 +103,54 @@ export async function getGuestsDirectory(
     return query.order("last_name").range(from, to);
   };
 
-  let res = await run(EXTRA_COLUMNS);
-  // The profile and consent columns may not be added to the database yet: carry on with the old ones.
-  if (res.error) res = await run(BASE_COLUMNS);
+  const loadRows = async () => {
+    const res = await run(EXTRA_COLUMNS);
+    // The profile and consent columns may not be added to the database yet: carry on with the old ones.
+    return res.error ? run(BASE_COLUMNS) : res;
+  };
+
+  // Everything that doesn't wait on something else loads at once: each trip to the database costs the same whatever it fetches.
+  const [res, hotel, loyalty] = await Promise.all([
+    loadRows(),
+    opts?.summary === false ? null : loadHotelTotals(supabase, tenantId),
+    getLoyaltySettings(supabase, tenantId),
+  ]);
   const guestRows = (res.data ?? []) as unknown as Record<string, unknown>[];
   const total = segmentIds && !escaped && !opts?.vipOnly ? segmentIds.length : (res.count ?? 0);
-
-  const summary = await getGuestsDirectorySummary(tenantId);
+  const summary = hotel ? summarise(hotel) : EMPTY_SUMMARY;
 
   if (guestRows.length === 0) {
     return { rows: [], summary, total };
   }
 
   const guestIds = guestRows.map((g) => g.id as string);
-
+  const onPage = new Set(guestIds);
+  // The tiles already read every stay, so the page's own stays are picked out of those.
+  const stays = hotel ? hotel.stays.filter((s) => s.guests.some((g) => onPage.has(g.guestId))) : await loadStays(supabase, tenantId, guestIds);
+  const billedIds = stays.filter((s) => s.status === "checked_in" || s.status === "checked_out").map((s) => s.id);
   const companyIds = [...new Set(guestRows.map((g) => g.company_id as string | null | undefined).filter((x): x is string => Boolean(x)))];
-  const companyName = new Map<string, string>();
-  if (companyIds.length > 0) {
-    const { data } = await supabase.schema("hotel").from("ar_customers").select("id,name").eq("tenant_id", tenantId).in("id", companyIds);
-    for (const c of data ?? []) companyName.set(c.id as string, c.name as string);
-  }
-  const [metrics, loyalty] = await Promise.all([loadGuestMetrics(supabase, tenantId, guestIds), getLoyaltySettings(supabase, tenantId)]);
-  const loyaltyTotals = loyalty.enabled ? await getLoyaltyTotals(supabase, tenantId, guestIds) : new Map<string, { balance: number; lifetime: number }>();
 
-  const { data: links } = await supabase.schema("hotel").from("reservation_guests").select("guest_id,reservation_id").in("guest_id", guestIds);
-
-  const reservationIdsByGuest = new Map<string, string[]>();
-  const guestIdsByReservation = new Map<string, string[]>();
-  for (const l of links ?? []) {
-    const guestId = l.guest_id as string;
-    const resId = l.reservation_id as string;
-    const list = reservationIdsByGuest.get(guestId) ?? [];
-    list.push(resId);
-    reservationIdsByGuest.set(guestId, list);
-    const gList = guestIdsByReservation.get(resId) ?? [];
-    gList.push(guestId);
-    guestIdsByReservation.set(resId, gList);
-  }
-
-  const allReservationIds = [...guestIdsByReservation.keys()];
-
-  const [{ data: reservations }, { data: requests }] = await Promise.all([
-    allReservationIds.length > 0
-      ? supabase.schema("hotel").from("reservations").select("id,departure_at,status,vip_flag").in("id", allReservationIds)
-      : Promise.resolve({ data: [] as { id: string; departure_at: string; status: string; vip_flag: boolean }[] }),
-    allReservationIds.length > 0
-      ? supabase.schema("hotel").from("guest_requests").select("reservation_id,status").in("reservation_id", allReservationIds)
-      : Promise.resolve({ data: [] as { reservation_id: string; status: string }[] }),
+  const [billed, companies, openRequests, loyaltyTotals] = await Promise.all([
+    loadBilled(supabase, tenantId, billedIds),
+    companyIds.length > 0
+      ? supabase.schema("hotel").from("ar_customers").select("id,name").eq("tenant_id", tenantId).in("id", companyIds)
+      : Promise.resolve({ data: [] as { id: string; name: string }[] }),
+    hotel ? hotel.openRequests : loadOpenRequests(supabase, tenantId, stays.map((s) => s.id)),
+    loyalty.enabled ? getLoyaltyTotals(supabase, tenantId, guestIds) : new Map<string, { balance: number; lifetime: number }>(),
   ]);
-
-  const reservationById = new Map(
-    (reservations ?? []).map((r) => [r.id as string, r as { departure_at: string; status: string; vip_flag: boolean }]),
-  );
-
-  const openRequestCountByReservation = new Map<string, number>();
-  for (const r of (requests ?? []) as { reservation_id: string; status: string }[]) {
-    if (!OPEN_REQUEST_STATUSES.has(r.status)) continue;
-    openRequestCountByReservation.set(r.reservation_id, (openRequestCountByReservation.get(r.reservation_id) ?? 0) + 1);
-  }
+  const metrics = foldGuestMetrics(stays, billed);
+  const companyName = new Map((companies.data ?? []).map((c) => [c.id as string, c.name as string]));
 
   let rows: GuestDirectoryRow[] = guestRows.map((g) => {
     const tags = Array.isArray(g.tags) ? (g.tags as unknown[]).filter((t): t is string => typeof t === "string") : [];
-    const resIds = reservationIdsByGuest.get(g.id as string) ?? [];
-    const stays = resIds.map((id) => reservationById.get(id)).filter((r): r is NonNullable<typeof r> => Boolean(r));
+    const own = stays.filter((s) => s.guests.some((x) => x.guestId === g.id));
 
-    const visitCount = stays.filter((s) => s.status === "checked_in" || s.status === "checked_out").length;
-    const isVip = guestHasVipTag({ tags }) || stays.some((s) => s.vip_flag);
-    const openRequestCount = resIds.reduce((sum, id) => sum + (openRequestCountByReservation.get(id) ?? 0), 0);
-    const lastStayAt = stays.reduce<string | null>((latest, s) => {
-      if (!s.departure_at) return latest;
-      if (!latest || new Date(s.departure_at).getTime() > new Date(latest).getTime()) return s.departure_at;
+    const visitCount = own.filter((s) => s.status === "checked_in" || s.status === "checked_out").length;
+    const isVip = guestHasVipTag({ tags }) || own.some((s) => s.vipFlag);
+    const openRequestCount = own.reduce((sum, s) => sum + (openRequests.get(s.id) ?? 0), 0);
+    const lastStayAt = own.reduce<string | null>((latest, s) => {
+      if (!s.departureAt) return latest;
+      if (!latest || new Date(s.departureAt).getTime() > new Date(latest).getTime()) return s.departureAt;
       return latest;
     }, null);
     const t = loyaltyTotals.get(g.id as string);
@@ -200,62 +178,51 @@ export async function getGuestsDirectory(
   return { rows, summary, total };
 }
 
-/**
- * The summary tiles are a tenant-wide aggregate, not scoped to whatever page is currently
- * displayed — this necessarily still scans every guest's reservations/requests once, same cost
- * the original combined function paid on every request regardless of page. Kept as its own
- * lightweight pass (no per-guest display formatting) rather than trying to make an aggregate
- * count "paginated", which isn't a meaningful idea.
- */
-export async function getGuestsDirectorySummary(tenantId: string): Promise<GuestDirectorySummary> {
-  const supabase = createServerSupabaseClient();
-  const { data: guests } = await supabase.schema("hotel").from("guests").select("id,tags").eq("tenant_id", tenantId);
-  const guestRows = guests ?? [];
-  if (guestRows.length === 0) return { totalGuests: 0, vipGuests: 0, withOpenRequests: 0, repeatGuests: 0 };
+const EMPTY_SUMMARY: GuestDirectorySummary = { totalGuests: 0, vipGuests: 0, withOpenRequests: 0, repeatGuests: 0 };
 
-  const guestIds = guestRows.map((g) => g.id as string);
-  const { data: links } = await supabase
-    .schema("hotel")
-    .from("reservation_guests")
-    .select("guest_id,reservation_id")
-    .in("guest_id", guestIds);
+type HotelTotals = { guests: { id: string; tags: unknown }[]; stays: StayInput[]; openRequests: Map<string, number> };
 
-  const reservationIdsByGuest = new Map<string, string[]>();
-  for (const l of links ?? []) {
-    const guestId = l.guest_id as string;
-    const list = reservationIdsByGuest.get(guestId) ?? [];
-    list.push(l.reservation_id as string);
-    reservationIdsByGuest.set(guestId, list);
-  }
-  const allReservationIds = [...new Set((links ?? []).map((l) => l.reservation_id as string))];
+/** Open requests per stay: for the whole hotel, or only the stays named. */
+async function loadOpenRequests(supabase: ReturnType<typeof createServerSupabaseClient>, tenantId: string, reservationIds?: string[]): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  if (reservationIds && reservationIds.length === 0) return out;
+  const rows = await fetchAll<{ reservation_id: string | null }>((from, to) => {
+    let q = supabase.schema("hotel").from("guest_requests").select("reservation_id").eq("tenant_id", tenantId).in("status", OPEN_REQUEST_STATUSES);
+    if (reservationIds) q = q.in("reservation_id", reservationIds);
+    return q.order("id").range(from, to);
+  });
+  for (const r of rows) if (r.reservation_id) out.set(r.reservation_id, (out.get(r.reservation_id) ?? 0) + 1);
+  return out;
+}
 
-  const [{ data: reservations }, { data: requests }] = await Promise.all([
-    allReservationIds.length > 0
-      ? supabase.schema("hotel").from("reservations").select("id,status,vip_flag").in("id", allReservationIds)
-      : Promise.resolve({ data: [] as { id: string; status: string; vip_flag: boolean }[] }),
-    allReservationIds.length > 0
-      ? supabase.schema("hotel").from("guest_requests").select("reservation_id,status").in("reservation_id", allReservationIds)
-      : Promise.resolve({ data: [] as { reservation_id: string; status: string }[] }),
+/** What the tiles count over: every guest, stay and open request, read side by side and in pages so a big hotel isn't cut short. */
+async function loadHotelTotals(supabase: ReturnType<typeof createServerSupabaseClient>, tenantId: string): Promise<HotelTotals> {
+  const [guests, stays, openRequests] = await Promise.all([
+    fetchAll<{ id: string; tags: unknown }>((from, to) =>
+      supabase.schema("hotel").from("guests").select("id,tags").eq("tenant_id", tenantId).order("id").range(from, to),
+    ),
+    loadStays(supabase, tenantId),
+    loadOpenRequests(supabase, tenantId),
   ]);
+  return { guests, stays, openRequests };
+}
 
-  const reservationById = new Map((reservations ?? []).map((r) => [r.id as string, r as { status: string; vip_flag: boolean }]));
-  const openRequestReservationIds = new Set(
-    ((requests ?? []) as { reservation_id: string; status: string }[])
-      .filter((r) => OPEN_REQUEST_STATUSES.has(r.status))
-      .map((r) => r.reservation_id),
-  );
-
-  let vipGuests = 0;
-  let withOpenRequests = 0;
-  let repeatGuests = 0;
-  for (const g of guestRows) {
-    const tags = Array.isArray(g.tags) ? g.tags.filter((t): t is string => typeof t === "string") : [];
-    const resIds = reservationIdsByGuest.get(g.id as string) ?? [];
-    const stays = resIds.map((id) => reservationById.get(id)).filter((r): r is NonNullable<typeof r> => Boolean(r));
-    if (guestHasVipTag({ tags }) || stays.some((s) => s.vip_flag)) vipGuests++;
-    if (resIds.some((id) => openRequestReservationIds.has(id))) withOpenRequests++;
-    if (stays.filter((s) => s.status === "checked_in" || s.status === "checked_out").length > 1) repeatGuests++;
+function summarise({ guests, stays, openRequests }: HotelTotals): GuestDirectorySummary {
+  const staysByGuest = new Map<string, StayInput[]>();
+  for (const s of stays) {
+    for (const g of s.guests) {
+      const list = staysByGuest.get(g.guestId);
+      if (list) list.push(s);
+      else staysByGuest.set(g.guestId, [s]);
+    }
   }
-
-  return { totalGuests: guestRows.length, vipGuests, withOpenRequests, repeatGuests };
+  const summary = { ...EMPTY_SUMMARY, totalGuests: guests.length };
+  for (const g of guests) {
+    const tags = Array.isArray(g.tags) ? g.tags.filter((t): t is string => typeof t === "string") : [];
+    const own = staysByGuest.get(g.id) ?? [];
+    if (guestHasVipTag({ tags }) || own.some((s) => s.vipFlag)) summary.vipGuests++;
+    if (own.some((s) => openRequests.has(s.id))) summary.withOpenRequests++;
+    if (own.filter((s) => s.status === "checked_in" || s.status === "checked_out").length > 1) summary.repeatGuests++;
+  }
+  return summary;
 }

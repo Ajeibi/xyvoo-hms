@@ -22,19 +22,20 @@ export default async function GuestsPage({
   const { slug } = await params;
   const { segment } = await searchParams;
   const tenant = await getHotelTenantBySlug(slug);
-  const ctx = tenant ? await loadGuestPageContext(slug) : null;
   const activeSegment = typeof segment === "string" && segment.length <= 80 ? segment : null;
 
-  const payload = tenant
-    ? await getGuestsDirectory(tenant.id, { page: 1, pageSize: 10, segment: activeSegment })
-    : { rows: [], summary: { totalGuests: 0, vipGuests: 0, withOpenRequests: 0, repeatGuests: 0 }, total: 0 };
-
-  const saved = tenant ? await listSavedSegments(createServerSupabaseClient(), tenant.id) : [];
+  const [ctx, payload, saved, companies] = await Promise.all([
+    tenant ? loadGuestPageContext(slug) : null,
+    tenant
+      ? getGuestsDirectory(tenant.id, { page: 1, pageSize: 10, segment: activeSegment })
+      : { rows: [], summary: { totalGuests: 0, vipGuests: 0, withOpenRequests: 0, repeatGuests: 0 }, total: 0 },
+    tenant ? listSavedSegments(createServerSupabaseClient(), tenant.id) : [],
+    tenant ? listCompanyOptions(tenant.id) : [],
+  ]);
   const segmentOptions = [
     ...BUILT_IN_SEGMENTS.map((s) => ({ key: s.key, label: s.label })),
     ...saved.map((s) => ({ key: `saved:${s.id}`, label: s.name })),
   ];
-  const companies = tenant ? await listCompanyOptions(tenant.id) : [];
 
   return (
     <HMSLayout slug={slug} requiredSection="guests">

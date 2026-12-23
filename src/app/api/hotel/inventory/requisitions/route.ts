@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
-import { createRequisition, listRequisitions } from "@/lib/hms/inventory-requisitions";
+import { createRequisition, listRequisitionPage } from "@/lib/hms/inventory-requisitions";
 import { isAdminLikeRole } from "@/lib/hms/department-access";
 import type { InventoryRequisitionStatus } from "@/lib/hms/inventory-types";
 
@@ -17,6 +17,8 @@ const STATUS_VALUES = [
 const QuerySchema = z.object({
   slug: z.string().min(1),
   status: z.string().optional(),
+  q: z.string().max(100).optional(),
+  offset: z.coerce.number().int().min(0).optional(),
   limit: z.coerce.number().int().positive().max(500).optional(),
 });
 
@@ -26,6 +28,8 @@ export async function GET(req: Request) {
     const query = QuerySchema.parse({
       slug: url.searchParams.get("slug"),
       status: url.searchParams.get("status") ?? undefined,
+      q: url.searchParams.get("q") ?? undefined,
+      offset: url.searchParams.get("offset") ?? undefined,
       limit: url.searchParams.get("limit") ?? undefined,
     });
 
@@ -39,11 +43,13 @@ export async function GET(req: Request) {
         (STATUS_VALUES as readonly string[]).includes(s),
       );
 
-    const requisitions = await listRequisitions(auth.service, auth.tenant.id, {
+    const page = await listRequisitionPage(auth.service, auth.tenant.id, {
       status: status?.length ? status : undefined,
+      search: query.q,
+      offset: query.offset,
       limit: query.limit,
     });
-    return NextResponse.json({ requisitions });
+    return NextResponse.json(page);
   } catch (e) {
     if (e instanceof z.ZodError) {
       return NextResponse.json({ error: e.issues[0]?.message }, { status: 400 });

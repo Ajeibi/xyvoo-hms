@@ -5,21 +5,25 @@ import { HmsPage, HmsPageHeader } from "@/components/hms/hms-ui";
 import { getHotelTenantBySlug } from "@/lib/hms/data";
 import { getHmsAccessContext } from "@/lib/hms/access";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { listRequisitions } from "@/lib/hms/inventory-requisitions";
+import { listRequisitionPage, type RequisitionPage } from "@/lib/hms/inventory-requisitions";
 import { listLocations, listItems } from "@/lib/hms/inventory-items";
 
 export default async function InventoryRequisitionsPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   const [tenant, access] = await Promise.all([getHotelTenantBySlug(slug), getHmsAccessContext(slug)]);
 
-  let requisitions: Awaited<ReturnType<typeof listRequisitions>> = [];
+  let first: RequisitionPage = {
+    requisitions: [],
+    total: 0,
+    counts: { all: 0, pending: 0, approved: 0, partially_issued: 0, issued: 0, rejected: 0, cancelled: 0 },
+  };
   let locations: Awaited<ReturnType<typeof listLocations>> = [];
   let items: Awaited<ReturnType<typeof listItems>> = [];
 
   if (tenant) {
     const supabase = createServerSupabaseClient();
-    [requisitions, locations, items] = await Promise.all([
-      listRequisitions(supabase, tenant.id, { limit: 100 }),
+    [first, locations, items] = await Promise.all([
+      listRequisitionPage(supabase, tenant.id),
       listLocations(supabase, tenant.id),
       listItems(supabase, tenant.id, { activeOnly: true, excludeFixedAssets: true }),
     ]);
@@ -37,7 +41,7 @@ export default async function InventoryRequisitionsPage({ params }: { params: Pr
         <InventorySubNav slug={slug} canAccessAllDepartments={access.canAccessAllDepartments} />
         <InventoryRequisitionsClient
           slug={slug}
-          requisitions={requisitions}
+          first={first}
           locations={locations}
           items={items}
           canCreateItem={access.canAccessAllDepartments}

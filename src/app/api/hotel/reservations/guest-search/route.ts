@@ -9,7 +9,7 @@ export async function GET(req: Request) {
   if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
   const q = (url.searchParams.get("q") ?? "").trim();
   if (q.length < 2) return NextResponse.json({ guests: [] });
-  const payload = await getGuestsDirectory(auth.tenant.id, { search: q, page: 1, pageSize: 6 });
+  const payload = await getGuestsDirectory(auth.tenant.id, { search: q, page: 1, pageSize: 6, summary: false });
   return NextResponse.json({
     guests: payload.rows
       .filter((g) => !g.anonymised)

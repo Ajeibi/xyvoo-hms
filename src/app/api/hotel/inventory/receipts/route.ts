@@ -3,6 +3,7 @@ import { z } from "zod";
 import { tellManager } from "@/lib/hms/manager/notices";
 import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { createReceipt, listReceipts } from "@/lib/hms/inventory-receipts";
+import { STOCK_PAID_FROM_KEYS } from "@/lib/hms/stock-paid-from";
 
 const QuerySchema = z.object({
   slug: z.string().min(1),
@@ -44,6 +45,7 @@ const PostSchema = z.object({
   supplierName: z.string().max(200).optional(),
   procurementReference: z.string().max(200).optional(),
   notes: z.string().max(2000).optional(),
+  paidFrom: z.enum(STOCK_PAID_FROM_KEYS).optional(),
   lines: z.array(LineSchema).min(1),
 });
 
@@ -53,7 +55,7 @@ export async function POST(req: Request) {
     const auth = await requireHotelApiMember(body.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
-    const { receipt, error } = await createReceipt(auth.service, {
+    const { receipt, error, bookingNote } = await createReceipt(auth.service, {
       tenantId: auth.tenant.id,
       locationId: body.locationId,
       supplierId: body.supplierId,
@@ -61,13 +63,14 @@ export async function POST(req: Request) {
       procurementReference: body.procurementReference,
       receivedBy: auth.user.id,
       notes: body.notes,
+      paidFrom: body.paidFrom,
       lines: body.lines.map((l) => ({ itemId: l.itemId, qtyReceived: l.qtyReceived, unitCost: l.unitCost })),
     });
     if (error || !receipt) return NextResponse.json({ error: error ?? "Could not create receipt." }, { status: 400 });
 
     const value = body.lines.reduce((s, l) => s + l.qtyReceived * l.unitCost, 0);
     if (value > 0) await tellManager(auth, { type: "stock_bought_direct", what: "Stock received without a purchase order", amount: value, reason: body.supplierName ? `From ${body.supplierName}` : body.notes });
-    return NextResponse.json({ receipt });
+    return NextResponse.json({ receipt, bookingNote: bookingNote ?? null });
   } catch (e) {
     if (e instanceof z.ZodError) {
       return NextResponse.json({ error: e.issues[0]?.message }, { status: 400 });

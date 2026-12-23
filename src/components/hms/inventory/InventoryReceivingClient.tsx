@@ -20,6 +20,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toastError, toastSuccess } from "@/lib/app-toast";
+import { STOCK_PAID_FROM, STOCK_PAID_FROM_KEYS, type StockPaidFrom } from "@/lib/hms/stock-paid-from";
 import { InventoryItemPicker } from "@/components/hms/inventory/InventoryItemPicker";
 import { HmsCard, HmsEmptyState, HmsField, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { HmsSectionIntro } from "@/components/hms/hms-ui-client";
@@ -98,6 +99,7 @@ export function InventoryReceivingClient({
   const activeSuppliers = useMemo(() => suppliers.filter((s) => s.is_active), [suppliers]);
   const [procurementReference, setProcurementReference] = useState("");
   const [notes, setNotes] = useState("");
+  const [paidFrom, setPaidFrom] = useState<StockPaidFrom | "">("");
   const [lines, setLines] = useState<DraftLine[]>([emptyLine()]);
   const [submitting, setSubmitting] = useState(false);
   const [search, setSearch] = useState("");
@@ -174,6 +176,7 @@ export function InventoryReceivingClient({
     setSupplierName("");
     setProcurementReference("");
     setNotes("");
+    setPaidFrom("");
     setLines([emptyLine()]);
   };
 
@@ -190,7 +193,12 @@ export function InventoryReceivingClient({
   const removeLine = (key: string) =>
     setLines((prev) => (prev.length > 1 ? prev.filter((l) => l.key !== key) : prev));
 
+  // A delivery with a cost has to say how it was paid for, so the accounts match the store. A note saved offline has no costs.
+  const hasCost = lines.some((l) => l.itemId && Number(l.qtyReceived) > 0 && Number(l.unitCost) > 0);
+  const askPaid = hasCost && offlineState.online;
+
   const canSubmit =
+    (!askPaid || paidFrom !== "") &&
     locationId.trim().length > 0 &&
     lines.some((l) => l.itemId && Number(l.qtyReceived) > 0);
 
@@ -256,6 +264,7 @@ export function InventoryReceivingClient({
           supplierName: supplierName.trim() || undefined,
           procurementReference: procurementReference.trim() || undefined,
           notes: notes.trim() || undefined,
+          paidFrom: paidFrom || undefined,
           lines: payloadLines,
         }),
       });
@@ -272,7 +281,8 @@ export function InventoryReceivingClient({
           body: JSON.stringify({ slug, action: "mark_posted", receiptId: data.receipt.id }),
         }).catch(() => undefined);
       }
-      toastSuccess(`Receipt ${data.receipt?.receipt_number ?? ""} posted`, "Stock has been added to the store.");
+      if (data.bookingNote) toastError(`Receipt ${data.receipt?.receipt_number ?? ""} posted`, data.bookingNote);
+      else toastSuccess(`Receipt ${data.receipt?.receipt_number ?? ""} posted`, "Stock has been added to the store.");
       setOpen(false);
       resetForm();
       router.refresh();
@@ -519,6 +529,24 @@ export function InventoryReceivingClient({
                   onChange={(e) => setNotes(e.target.value)}
                 />
               </HmsField>
+              {askPaid ? (
+                <HmsField id="inventory-receive-paid" label="How was it paid for?" hint="This puts the delivery in the accounts, so the books match the store.">
+                  <select
+                    id="inventory-receive-paid"
+                    aria-describedby="inventory-receive-paid-hint"
+                    className={hmsInput}
+                    value={paidFrom}
+                    onChange={(e) => setPaidFrom(e.target.value as StockPaidFrom | "")}
+                  >
+                    <option value="">Choose one</option>
+                    {STOCK_PAID_FROM_KEYS.map((k) => (
+                      <option key={k} value={k}>
+                        {STOCK_PAID_FROM[k].label}
+                      </option>
+                    ))}
+                  </select>
+                </HmsField>
+              ) : null}
             </div>
 
             <div role="group" aria-labelledby="inventory-receive-lines" className="space-y-2">

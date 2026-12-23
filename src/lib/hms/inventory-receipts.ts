@@ -5,6 +5,8 @@ import {
   recalculateWeightedAverageCost,
   resolveInventoryItemDisplay,
 } from "@/lib/hms/inventory-stock";
+import { bookStockPurchase, checkStockPurchaseAccounts } from "@/lib/hms/stock-books";
+import type { StockPaidFrom } from "@/lib/hms/stock-paid-from";
 import type { InventoryReceiptRow, InventoryReceiptWithLines } from "@/lib/hms/inventory-types";
 
 function num(v: unknown): number {
@@ -99,7 +101,10 @@ export async function getReceiptById(supabase: SupabaseClient, tenantId: string,
   return full ?? null;
 }
 
-/** Creates a goods receipt and immediately posts a `receipt` movement (stock in) per line. */
+/**
+ * Creates a goods receipt and immediately posts a `receipt` movement (stock in) per line, then books the
+ * value to Inventory in the accounts against how it was paid for.
+ */
 export async function createReceipt(
   supabase: SupabaseClient,
   params: {
@@ -110,10 +115,17 @@ export async function createReceipt(
     procurementReference?: string;
     receivedBy: string;
     notes?: string;
+    /** Left out (an older page): nothing is booked, as before. */
+    paidFrom?: StockPaidFrom;
     lines: { itemId: string; qtyReceived: number; unitCost: number }[];
   },
-) {
+): Promise<{ receipt: InventoryReceiptWithLines | null; error: string | null; bookingNote?: string | null }> {
   if (!params.lines.length) return { receipt: null, error: "Add at least one item." };
+  const paidFrom = params.paidFrom ?? "booked";
+  if (params.lines.some((l) => l.unitCost > 0)) {
+    const problem = await checkStockPurchaseAccounts(supabase, params.tenantId, paidFrom);
+    if (problem) return { receipt: null, error: problem };
+  }
 
   const fixedAssetName = await findFixedAssetItem(supabase, params.tenantId, params.lines.map((l) => l.itemId));
   if (fixedAssetName) {
@@ -163,6 +175,17 @@ export async function createReceipt(
   );
   if (linesError) return { receipt: null, error: linesError.message };
 
+  let value = 0;
+  const bookValue = () =>
+    bookStockPurchase(supabase, {
+      tenantId: params.tenantId,
+      paidFrom,
+      amount: value,
+      receiptId: receipt.id as string,
+      receiptNumber: receipt.receipt_number as string,
+      supplierName,
+      createdBy: params.receivedBy,
+    });
   for (const line of params.lines) {
     // Blend this line's price into the item's weighted-average cost before the
     // movement changes qty_on_hand — the calculation needs the pre-receipt quantity.
@@ -181,9 +204,15 @@ export async function createReceipt(
       referenceId: receipt.id as string,
       performedBy: params.receivedBy,
     });
-    if (result.error) return { receipt: null, error: `${line.itemId}: ${result.error}` };
+    if (result.error) {
+      // The lines before this one are in the store, so they still go in the books.
+      await bookValue();
+      return { receipt: null, error: `${line.itemId}: ${result.error}` };
+    }
+    value += line.qtyReceived * line.unitCost;
   }
 
+  const booked = await bookValue();
   const full = await getReceiptById(supabase, params.tenantId, receipt.id as string);
-  return { receipt: full, error: null };
+  return { receipt: full, error: null, bookingNote: booked.error ? `The stock is in the store, but its cost isn't in the accounts: ${booked.error}` : null };
 }

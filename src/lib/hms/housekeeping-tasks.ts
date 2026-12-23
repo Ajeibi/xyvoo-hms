@@ -482,10 +482,23 @@ export async function inspectHousekeepingTask(
     return { ok: false, error: "You can't inspect a room you cleaned yourself. Another person has to inspect it." };
   }
 
+  const note = params.note?.trim() || null;
+  if (params.result === "fail" && !note) return { ok: false, error: "Say what needs doing again, so the attendant knows." };
+
   const now = new Date().toISOString();
+  const { data: unit } = await service
+    .schema("hotel")
+    .from("room_units")
+    .select("id,room_code,status")
+    .eq("tenant_id", params.tenantId)
+    .eq("id", task.room_unit_id)
+    .maybeSingle();
+  // A room blocked for repairs stays blocked, whatever the inspection says about the cleaning.
+  const blocked = unit?.status === "maintenance" || unit?.status === "out_of_order";
+  const alreadyDone = { ok: false as const, error: "This room was just inspected or put back to dirty. Refresh to see it." };
 
   if (params.result === "fail") {
-    await service
+    const { data: saved, error } = await service
       .schema("hotel")
       .from("housekeeping_tasks")
       .update({
@@ -494,17 +507,26 @@ export async function inspectHousekeepingTask(
         inspected_at: now,
         inspected_by: params.inspectorUserId,
         inspection_result: "fail",
-        notes: params.note ? `${task.notes ? `${task.notes}\n` : ""}Inspection failed: ${params.note}` : task.notes,
+        notes: `${task.notes ? `${task.notes}\n` : ""}Inspection failed: ${note}`,
         started_at: null,
         completed_at: null,
+        // The time allowed for the second clean counts from now, not from the first one.
+        due_by: null,
+        created_at: now,
       })
-      .eq("id", task.id);
+      .eq("id", task.id)
+      .eq("status", "cleaned")
+      .select("id");
+    if (error) return { ok: false, error: error.message };
+    if (!saved?.length) return alreadyDone;
 
-    await writeRoomStatus(service, {
-      tenantId: params.tenantId,
-      roomUnitId: task.room_unit_id,
-      status: "dirty",
-    });
+    if (!blocked) {
+      await writeRoomStatus(service, {
+        tenantId: params.tenantId,
+        roomUnitId: task.room_unit_id,
+        status: "dirty",
+      });
+    }
 
     await writeAuditLog({
       tenantId: params.tenantId,
@@ -512,28 +534,22 @@ export async function inspectHousekeepingTask(
       action: "housekeeping_inspection_failed",
       entityType: "housekeeping_task",
       entityId: task.id,
-      after: { note: params.note ?? null },
+      after: { note },
     });
 
-    const { data: failedUnit } = await service
-      .schema("hotel")
-      .from("room_units")
-      .select("room_code")
-      .eq("id", task.room_unit_id)
-      .maybeSingle();
-    if (failedUnit) {
+    if (unit) {
       await notifyInspectionFailed({
         tenantId: params.tenantId,
         entityId: task.id,
-        roomCode: failedUnit.room_code,
-        note: params.note,
+        roomCode: unit.room_code,
+        note,
       });
     }
 
     return { ok: true };
   }
 
-  await service
+  const { data: saved, error } = await service
     .schema("hotel")
     .from("housekeeping_tasks")
     .update({
@@ -542,21 +558,20 @@ export async function inspectHousekeepingTask(
       inspected_by: params.inspectorUserId,
       inspection_result: "pass",
     })
-    .eq("id", task.id);
-
-  const { data: unit } = await service
-    .schema("hotel")
-    .from("room_units")
-    .select("id,room_code")
-    .eq("id", task.room_unit_id)
-    .maybeSingle();
+    .eq("id", task.id)
+    .eq("status", "cleaned")
+    .select("id");
+  if (error) return { ok: false, error: error.message };
+  if (!saved?.length) return alreadyDone;
 
   if (unit) {
-    await writeRoomStatus(service, {
-      tenantId: params.tenantId,
-      roomUnitId: unit.id,
-      status: "ready_for_occupancy",
-    });
+    if (!blocked) {
+      await writeRoomStatus(service, {
+        tenantId: params.tenantId,
+        roomUnitId: unit.id,
+        status: "ready_for_occupancy",
+      });
+    }
 
     await writeAuditLog({
       tenantId: params.tenantId,
@@ -566,7 +581,7 @@ export async function inspectHousekeepingTask(
       entityId: task.id,
     });
 
-    await notifyRoomReady({ tenantId: params.tenantId, entityId: unit.id, roomCode: unit.room_code });
+    if (!blocked) await notifyRoomReady({ tenantId: params.tenantId, entityId: unit.id, roomCode: unit.room_code });
   }
 
   return { ok: true };

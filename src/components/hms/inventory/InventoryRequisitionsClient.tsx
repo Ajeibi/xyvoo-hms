@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ClipboardList, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -30,6 +30,7 @@ import type {
   InventoryRequisitionStatus,
   InventoryRequisitionWithLines,
 } from "@/lib/hms/inventory-types";
+import type { RequisitionPage } from "@/lib/hms/inventory-requisitions";
 
 const DEPARTMENT_OPTIONS = ["Kitchen", "Bar", "Housekeeping", "Front Desk", "Engineering", "Other"] as const;
 
@@ -63,6 +64,7 @@ const STATUS_RAIL: Record<InventoryRequisitionStatus, string> = {
 
 const focusRing = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500";
 const smallButton = "px-3 py-1.5";
+const PAGE_SIZE = 50;
 
 const STATUS_LABEL: Record<InventoryRequisitionStatus, string> = {
   pending: "Pending",
@@ -109,13 +111,14 @@ function StatusBadge({ status }: { status: InventoryRequisitionStatus }) {
 
 export function InventoryRequisitionsClient({
   slug,
-  requisitions,
+  first,
   locations,
   items: initialItems,
   canCreateItem = false,
 }: {
   slug: string;
-  requisitions: InventoryRequisitionWithLines[];
+  /** The newest requests and the counts for all of them; the rest load as they are asked for. */
+  first: RequisitionPage;
   locations: InventoryLocationRow[];
   items: InventoryItemRow[];
   canCreateItem?: boolean;
@@ -127,35 +130,61 @@ export function InventoryRequisitionsClient({
   const [issueTarget, setIssueTarget] = useState<InventoryRequisitionWithLines | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  /** Set once a filter, search or "Show more" asks for something other than the first page. */
+  const [asked, setAsked] = useState<RequisitionPage | null>(null);
+  const [loading, setLoading] = useState(false);
+  const latest = useRef(0);
 
-  const filtered = useMemo(() => {
-    const byStatus = statusFilter === "all" ? requisitions : requisitions.filter((r) => r.status === statusFilter);
-    const term = search.trim().toLowerCase();
-    if (!term) return byStatus;
-    return byStatus.filter(
-      (r) =>
-        r.requisition_number.toLowerCase().includes(term) ||
-        r.requesting_department.toLowerCase().includes(term) ||
-        r.from_location_name.toLowerCase().includes(term) ||
-        r.lines.some((l) => l.item_name.toLowerCase().includes(term) || l.item_sku.toLowerCase().includes(term)),
-    );
-  }, [requisitions, statusFilter, search]);
+  const page = asked ?? first;
+  const groupedRows = useMemo(() => groupByDate(page.requisitions), [page]);
 
-  const groupedRows = useMemo(() => groupByDate(filtered), [filtered]);
+  const load = useCallback(
+    async (status: "all" | InventoryRequisitionStatus, q: string, offset: number, limit: number) => {
+      const params = new URLSearchParams({ slug, offset: String(offset), limit: String(limit) });
+      if (status !== "all") params.set("status", status);
+      if (q.trim()) params.set("q", q.trim());
+      const mine = ++latest.current;
+      setLoading(true);
+      try {
+        const res = await fetch(`/api/hotel/inventory/requisitions?${params}`);
+        const data = await res.json().catch(() => ({}));
+        // A newer search has already been sent: its answer is the one to show.
+        if (mine !== latest.current) return;
+        if (!res.ok) {
+          toastError("Could not load requisitions", data.error ?? "Try again.");
+          return;
+        }
+        const next = data as RequisitionPage;
+        setAsked((prev) => (offset > 0 ? { ...next, requisitions: [...(prev ?? first).requisitions, ...next.requisitions] } : next));
+      } catch {
+        if (mine === latest.current) toastError("Could not load requisitions", "Check your connection and try again.");
+      } finally {
+        if (mine === latest.current) setLoading(false);
+      }
+    },
+    [slug, first],
+  );
 
-  const statusCounts = useMemo(() => {
-    const counts: Record<"all" | InventoryRequisitionStatus, number> = {
-      all: requisitions.length,
-      pending: 0,
-      approved: 0,
-      partially_issued: 0,
-      issued: 0,
-      rejected: 0,
-      cancelled: 0,
-    };
-    for (const r of requisitions) counts[r.status]++;
-    return counts;
-  }, [requisitions]);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
+
+  function chooseStatus(next: "all" | InventoryRequisitionStatus) {
+    if (timer.current) clearTimeout(timer.current);
+    setStatusFilter(next);
+    void load(next, search, 0, PAGE_SIZE);
+  }
+
+  function changeSearch(next: string) {
+    setSearch(next);
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => void load(statusFilter, next, 0, PAGE_SIZE), 300);
+  }
+
+  /** After a change: the same view again, as far down as it was opened. */
+  function reload() {
+    router.refresh();
+    if (asked) void load(statusFilter, search, 0, Math.min(500, Math.max(PAGE_SIZE, asked.requisitions.length)));
+  }
 
   const patchAction = async (id: string, action: "approve" | "reject" | "cancel", successMsg: string) => {
     setBusyId(id);
@@ -171,7 +200,7 @@ export function InventoryRequisitionsClient({
         return;
       }
       toastSuccess(successMsg);
-      router.refresh();
+      reload();
     } finally {
       setBusyId(null);
     }
@@ -217,7 +246,7 @@ export function InventoryRequisitionsClient({
               id="inventory-requisitions-search"
               type="search"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => changeSearch(e.target.value)}
               placeholder="Requisition number, department or item"
               className={hmsInput}
             />
@@ -226,13 +255,17 @@ export function InventoryRequisitionsClient({
             label="Filter by status"
             meaning="team"
             value={statusFilter}
-            onChange={setStatusFilter}
-            options={STATUS_TABS.map((tab) => ({ value: tab.key, label: tab.label, count: statusCounts[tab.key] }))}
+            onChange={chooseStatus}
+            options={STATUS_TABS.map((tab) => ({ value: tab.key, label: tab.label, count: page.counts[tab.key] }))}
           />
         </div>
 
         {groupedRows.length === 0 ? (
-          requisitions.length === 0 ? (
+          loading ? (
+            <p role="status" className="px-6 py-10 text-center text-sm text-slate-600">
+              Loading…
+            </p>
+          ) : page.counts.all === 0 ? (
             <HmsEmptyState
               bare
               art="page"
@@ -353,6 +386,21 @@ export function InventoryRequisitionsClient({
                 </div>
               </section>
             ))}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p role="status" className="text-sm text-slate-600">
+                {loading ? "Loading…" : `Showing ${page.requisitions.length} of ${page.total}`}
+              </p>
+              {page.requisitions.length < page.total ? (
+                <button
+                  type="button"
+                  className={`${hmsButton.secondary} ${focusRing}`}
+                  disabled={loading}
+                  onClick={() => void load(statusFilter, search, page.requisitions.length, PAGE_SIZE)}
+                >
+                  Show more
+                </button>
+              ) : null}
+            </div>
           </div>
         )}
       </HmsCard>
@@ -365,7 +413,7 @@ export function InventoryRequisitionsClient({
         items={items}
         canCreateItem={canCreateItem}
         onItemCreated={(item) => setItems((prev) => [...prev, item])}
-        onDone={() => router.refresh()}
+        onDone={reload}
       />
 
       <IssueRequisitionDialog
@@ -377,7 +425,7 @@ export function InventoryRequisitionsClient({
         }}
         onDone={() => {
           setIssueTarget(null);
-          router.refresh();
+          reload();
         }}
       />
     </div>

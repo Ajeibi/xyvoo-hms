@@ -31,6 +31,7 @@ import {
 import { resolveTippedPayment } from "@/lib/hms/fb-tip-rules";
 import { linkPaymentToOpenTill, openSessionIdForOutlet } from "@/lib/hms/fb-cashup";
 import { postStockMovement } from "@/lib/hms/inventory-stock";
+import { bookStockUsed } from "@/lib/hms/stock-books";
 import { stampShift } from "@/lib/hms/shifts/till-shift";
 import type {
   FbKitchenStatus,
@@ -1068,6 +1069,7 @@ async function deductIngredientsForServedItems(
     }
 
     if (locationId) {
+      let used = 0;
       for (const row of pending) {
         const ingredients = ingredientsByMenuItem.get(row.menu_item_id as string) ?? [];
         const quantity = Number(row.quantity) || 1;
@@ -1085,9 +1087,21 @@ async function deductIngredientsForServedItems(
           });
           if (result.error) {
             console.warn("[deductIngredientsForServedItems]", result.error);
+          } else {
+            used += ingredient.qty_per_serving * quantity * (Number(result.movement?.unit_cost_at_movement) || 0);
           }
         }
       }
+      // The ingredients left the store, so their cost leaves Inventory in the accounts too. Never blocks service.
+      const booked = await bookStockUsed(supabase, {
+        tenantId,
+        amount: used,
+        department: outletType === "bar" ? "Bar" : "Kitchen",
+        memo: "Ingredients used in dishes served",
+        reference: pending[0].id as string,
+        createdBy: performedBy,
+      });
+      if (booked.error) console.error("[deductIngredientsForServedItems] cost not booked:", booked.error);
     }
   }
 

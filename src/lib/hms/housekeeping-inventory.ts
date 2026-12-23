@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { postStockMovement } from "@/lib/hms/inventory-stock";
+import { bookStockUsed } from "@/lib/hms/stock-books";
 import { createRequisition } from "@/lib/hms/inventory-requisitions";
 
 /** Item categories Housekeeping cares about — linen, guest amenities, cleaning consumables. */
@@ -204,6 +205,7 @@ export async function postHousekeepingConsumption(
   }
 
   let posted = 0;
+  let used = 0;
   const errors: string[] = [];
   for (const line of params.lines) {
     if (line.qty <= 0) continue;
@@ -219,8 +221,20 @@ export async function postHousekeepingConsumption(
       reason: "Housekeeping room turnover",
     });
     if (result.error) errors.push(result.error);
-    else posted += 1;
+    else {
+      posted += 1;
+      used += Math.abs(line.qty) * (Number(result.movement?.unit_cost_at_movement) || 0);
+    }
   }
+  const booked = await bookStockUsed(service, {
+    tenantId: params.tenantId,
+    amount: used,
+    department: "Housekeeping",
+    memo: "Supplies used cleaning a room",
+    reference: params.taskId,
+    createdBy: params.performedBy,
+  });
+  if (booked.error) errors.push(`The supplies' cost isn't in the accounts: ${booked.error}`);
 
   return { posted, errors };
 }

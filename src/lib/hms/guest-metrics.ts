@@ -160,7 +160,7 @@ export function foldGuestMetrics(stays: StayInput[], billed: Map<string, StayBil
   return byGuest;
 }
 
-async function fetchAll<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>): Promise<T[]> {
+export async function fetchAll<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>): Promise<T[]> {
   const out: T[] = [];
   for (let from = 0; ; from += PAGE) {
     const { data } = await page(from, from + PAGE - 1);
@@ -171,7 +171,7 @@ async function fetchAll<T>(page: (from: number, to: number) => PromiseLike<{ dat
   return out;
 }
 
-const chunks = <T,>(items: T[], size = CHUNK) => {
+export const chunks = <T,>(items: T[], size = CHUNK) => {
   const out: T[][] = [];
   for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
   return out;

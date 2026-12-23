@@ -27,6 +27,11 @@ export function HousekeepingInspectionsClient({
   useFrontDeskRealtime(tenantId, true);
 
   const inspect = async (taskId: string, result: "pass" | "fail") => {
+    if (result === "fail" && !noteByTask[taskId]?.trim()) {
+      toastError("Add a note first", "Say what needs doing again, so the attendant knows.");
+      document.getElementById(`hk-inspect-note-${taskId}`)?.focus();
+      return;
+    }
     setBusyIds((prev) => new Set(prev).add(taskId));
     try {
       const res = await fetch(`/api/hotel/housekeeping/tasks/${taskId}/inspect`, {
