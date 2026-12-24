@@ -1,3 +1,4 @@
+import "@/lib/hms/zod-messages";
 import { NextResponse } from "next/server";
 import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { hasFullHotelAccess, type HmsSectionKey } from "@/lib/hms/department-access";

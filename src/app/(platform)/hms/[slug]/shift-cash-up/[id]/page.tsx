@@ -28,7 +28,8 @@ export default async function ShiftCashUpPage({ params }: { params: Promise<{ sl
   const shift = await getShiftById(auth.service, auth.tenant.id, id);
   if (!shift || (shift.opened_by !== auth.user.id && !auth.seesAll)) notFound();
 
-  const [figures, adjustments, cashLines, otherLines, depositsIn, depositsOut] = await Promise.all([
+  const until = shift.closed_at ?? new Date(Date.now() + 60_000).toISOString();
+  const [figures, adjustments, cashLines, otherLines, depositsIn, depositsOut, cardDepositsIn, cardDepositsOut] = await Promise.all([
     shiftFigures(auth.service, shift),
     listAdjustments(auth.service, auth.tenant.id, [shift.id]),
     auth.service.schema("hotel").from("folio_transactions").select("id,created_at,kind,method,amount,description,reference,voided_at").eq("tenant_id", auth.tenant.id).eq("cash_float_session_id", shift.id),
@@ -40,14 +41,19 @@ export default async function ShiftCashUpPage({ params }: { params: Promise<{ sl
       .eq("posted_by", shift.opened_by)
       .in("method", ["pos", "card", "transfer"])
       .gte("created_at", shift.opened_at)
-      .lt("created_at", shift.closed_at ?? new Date(Date.now() + 60_000).toISOString()),
+      .lt("created_at", until),
     // Deposits taken in cash into this drawer, and deposits paid back out of it: both count in the expected cash.
     auth.service.schema("hotel").from("reservation_deposits").select("id,received_at,amount,reference").eq("tenant_id", auth.tenant.id).eq("cash_float_session_id", shift.id),
     auth.service.schema("hotel").from("reservation_deposits").select("id,settled_at,amount,reference").eq("tenant_id", auth.tenant.id).eq("settle_cash_float_session_id", shift.id).eq("status", "refunded"),
+    // Card deposits this person took, and those they gave back: the same ones the card total counts (expectedCardInFloat).
+    auth.service.schema("hotel").from("reservation_deposits").select("id,received_at,amount,reference").eq("tenant_id", auth.tenant.id).eq("created_by", shift.opened_by).in("method", ["card", "pos"]).gte("received_at", shift.opened_at).lt("received_at", until),
+    auth.service.schema("hotel").from("reservation_deposits").select("id,settled_at,amount,settle_reference").eq("tenant_id", auth.tenant.id).eq("settled_by", shift.opened_by).eq("status", "refunded").eq("settle_method", "pos").gte("settled_at", shift.opened_at).lt("settled_at", until),
   ]);
   const depositLines = [
     ...(depositsIn.data ?? []).map((d) => ({ id: `dep-in-${d.id}`, created_at: d.received_at, kind: "payment", method: "cash", amount: d.amount, description: "Reservation deposit", reference: d.reference, voided_at: null })),
     ...(depositsOut.data ?? []).map((d) => ({ id: `dep-out-${d.id}`, created_at: d.settled_at, kind: "refund", method: "cash", amount: d.amount, description: "Reservation deposit refunded", reference: d.reference, voided_at: null })),
+    ...(cardDepositsIn.data ?? []).map((d) => ({ id: `card-in-${d.id}`, created_at: d.received_at, kind: "payment", method: "pos", amount: d.amount, description: "Reservation deposit", reference: d.reference, voided_at: null })),
+    ...(cardDepositsOut.data ?? []).map((d) => ({ id: `card-out-${d.id}`, created_at: d.settled_at, kind: "refund", method: "pos", amount: d.amount, description: "Reservation deposit refunded", reference: d.settle_reference, voided_at: null })),
   ];
   const seen = new Set<string>();
   const lines = [...(cashLines.data ?? []), ...(otherLines.data ?? []), ...depositLines]

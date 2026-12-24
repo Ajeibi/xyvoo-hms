@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { Users } from "lucide-react";
+import { AlertTriangle, Users } from "lucide-react";
 import HMSLayout from "@/components/hms/HMSLayout";
 import { HmsCard, HmsEmptyState, HmsPage, HmsPageHeader, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { getHmsAccessContext } from "@/lib/hms/access";
@@ -13,6 +13,7 @@ import { loadShiftSettings } from "@/lib/hms/shifts/money-shift";
 import { buildBoard } from "@/lib/hms/shifts/board";
 import { describeActions, loadShiftHistory, totalsByPerson } from "@/lib/hms/shifts/history";
 import { listDepartmentNotes } from "@/lib/hms/shifts/handover";
+import { openFor, openTooLong } from "@/lib/hms/shifts/open-for";
 import { ShiftSettingsForm } from "@/components/hms/shifts/ShiftSettingsForm";
 import { FrontDeskShiftNotes } from "@/components/hms/frontdesk/board/FrontDeskShiftNotes";
 
@@ -59,8 +60,15 @@ export default async function ShiftsPage({ params, searchParams }: { params: Pro
     ]);
     const visibleOpen = isAdmin ? open : open.filter((s) => visibleDepts.includes(s.department));
     const board = await buildBoard(service, tenant.id, visibleOpen, true);
+    // Duty shifts end by themselves; a drawer or till stays open until someone counts it, so those are called out.
+    const leftOpen = (p: { holds: string | null; startedAt: string }) => Boolean(p.holds) && openTooLong(p.startedAt, settings.autoCloseHours);
+    const forgotten = board.flatMap((g) => g.people).filter(leftOpen);
+    const thisYear = new Date().toLocaleDateString("en-GB", { timeZone, year: "numeric" });
     const people = totalsByPerson(history);
-    const at = (iso: string) => new Date(iso).toLocaleString("en-GB", { timeZone, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    const at = (iso: string) => {
+      const year = new Date(iso).toLocaleDateString("en-GB", { timeZone, year: "numeric" }) === thisYear ? {} : ({ year: "numeric" } as const);
+      return new Date(iso).toLocaleString("en-GB", { timeZone, weekday: "short", day: "numeric", month: "short", ...year, hour: "2-digit", minute: "2-digit" });
+    };
     const clock = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { timeZone, hour: "2-digit", minute: "2-digit" });
     const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { timeZone });
     const link = (q: Record<string, string>) => {
@@ -78,6 +86,14 @@ export default async function ShiftsPage({ params, searchParams }: { params: Pro
           title="Who's on now"
           description={visibleOpen.length ? `${visibleOpen.length} ${visibleOpen.length === 1 ? "person" : "people"} on shift. "Should hold" is for managers only: staff count their cash blind.` : undefined}
         >
+          {forgotten.length > 0 ? (
+            <div role="status" className="mb-4 flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
+              <p>
+                {forgotten.length === 1 ? "1 drawer or till has" : `${forgotten.length} drawers or tills have`} been open longer than {settings.autoCloseHours} hours. Count the cash and close {forgotten.length === 1 ? "it" : "them"}: they never close by themselves.
+              </p>
+            </div>
+          ) : null}
           {board.length === 0 ? (
             <p className="text-sm text-slate-600">Nobody is on shift right now.</p>
           ) : (
@@ -89,13 +105,16 @@ export default async function ShiftsPage({ params, searchParams }: { params: Pro
                   </h3>
                   <ul className="mt-3 space-y-2">
                     {g.people.map((p) => (
-                      <li key={p.id} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
+                      <li key={p.id} className={`rounded-lg border bg-white px-3 py-2 text-sm ${leftOpen(p) ? "border-amber-400" : "border-slate-200"}`}>
                         <div className="flex flex-wrap items-baseline justify-between gap-2">
                           <a href={link({ person: p.userId, dept: "" })} className="font-medium text-slate-900 hover:underline">
                             {p.userName ?? "Unnamed staff"}
                           </a>
-                          <span className="text-xs text-slate-600">since {at(p.startedAt)}</span>
+                          <span className="text-xs text-slate-600">
+                            since {at(p.startedAt)} ({openFor(p.startedAt)})
+                          </span>
                         </div>
+                        {leftOpen(p) ? <p className="mt-1 text-xs font-semibold text-amber-800">Left open: count and close it</p> : null}
                         {p.holds ? (
                           <p className="mt-1 text-xs text-slate-700">
                             Holds a {HOLDS[p.holds].toLowerCase()}
