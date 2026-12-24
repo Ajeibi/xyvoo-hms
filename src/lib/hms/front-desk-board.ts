@@ -1,3 +1,4 @@
+import { READY_UNIT_STATUSES } from "@/lib/hms/rooms-filter";
 import type { OccupancyTrend } from "@/components/hms/dashboard/analytics/dashboard-analytics-types";
 import type { FrontDeskAccent } from "@/lib/hms/frontdesk-capabilities";
 import { FRONT_DESK_PAGE_BLOCKS } from "@/lib/hms/frontdesk-capabilities";
@@ -720,7 +721,7 @@ const DEFAULT_ROOM_FLAGS: RoomUnitFlags = {
 };
 
 /** Unit statuses that count as a room ready for a guest (the "Rooms ready" tile and its list). */
-export const READY_UNIT_STATUSES = ["vacant_clean", "inspected", "ready_for_occupancy"];
+export { READY_UNIT_STATUSES };
 
 function kpiRegistry() {
   const block = FRONT_DESK_PAGE_BLOCKS.find(

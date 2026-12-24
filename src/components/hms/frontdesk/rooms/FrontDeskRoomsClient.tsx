@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { HmsCard, HmsField, HmsPageHeader, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { HmsSectionIntro } from "@/components/hms/hms-ui-client";
 import type { RoomsWorkbenchPayload } from "@/lib/hms/rooms-workbench";
+import { filterBoardRooms, type RoomsWorkbenchFilters } from "@/lib/hms/rooms-filter";
 import type { RoomsRoleCapabilities } from "@/lib/hms/rooms-rbac";
 import type { FrontDeskRoomBoardItem } from "@/lib/hms/front-desk-board";
 import { useFrontDeskRealtime } from "@/hooks/useFrontDeskRealtime";
@@ -95,17 +96,8 @@ export function FrontDeskRoomsClient({
 
   const refresh = useCallback(async () => {
     setLoading(true);
-    const params = new URLSearchParams({ slug });
-    if (search.trim()) params.set("q", search.trim());
-    if (floorFilter) params.set("floor", floorFilter);
-    if (roomTypeFilter) params.set("roomType", roomTypeFilter);
-    if (vipOnly) params.set("vipOnly", "true");
-    if (statusFilter === "occupied") params.set("occupied", "true");
-    else if (statusFilter === "priorityClean") params.set("priorityCleanOnly", "true");
-    else if (statusFilter === "ready") params.set("readyOnly", "true");
-    else if (statusFilter) params.set("displayStatus", statusFilter);
     try {
-      const res = await fetch(`/api/hotel/frontdesk/rooms?${params}`);
+      const res = await fetch(`/api/hotel/frontdesk/rooms?slug=${encodeURIComponent(slug)}`);
       const json = await res.json().catch(() => null);
       if (res.ok && json && !json.error) {
         setData(json);
@@ -119,8 +111,23 @@ export function FrontDeskRoomsClient({
     } finally {
       setLoading(false);
     }
-  }, [slug, search, statusFilter, floorFilter, roomTypeFilter, vipOnly]);
+  }, [slug]);
 
+  // `data` always holds every room; filters only change what is shown, so they are instant.
+  const shownBoard = useMemo(() => {
+    const filters: RoomsWorkbenchFilters = {};
+    if (search.trim()) filters.q = search;
+    if (floorFilter) filters.floor = Number(floorFilter);
+    if (roomTypeFilter) filters.roomType = roomTypeFilter;
+    if (vipOnly) filters.vipOnly = true;
+    if (statusFilter === "occupied") filters.occupied = true;
+    else if (statusFilter === "priorityClean") filters.priorityCleanOnly = true;
+    else if (statusFilter === "ready") filters.readyOnly = true;
+    else if (statusFilter) filters.displayStatus = statusFilter;
+    return Object.keys(filters).length ? filterBoardRooms(data.board, filters, data.roomTypes ?? []) : data.board;
+  }, [data, search, statusFilter, floorFilter, roomTypeFilter, vipOnly]);
+
+  // The page may open from a saved copy, so load the latest board once.
   useEffect(() => {
     const t = setTimeout(refresh, 300);
     return () => clearTimeout(t);
@@ -290,15 +297,15 @@ export function FrontDeskRoomsClient({
         </div>
       </HmsCard>
 
-      <div className="relative" aria-busy={loading}>
-        {loading ? (
-          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-white/60" aria-hidden>
-            <RefreshCw className="h-8 w-8 animate-spin text-sky-700" />
-          </div>
+      <div aria-busy={loading}>
+        {data.board.floors.length > 0 && shownBoard.floors.length === 0 ? (
+          <p role="status" className="rounded-xl bg-slate-100 px-4 py-3 text-sm text-slate-700">
+            No rooms match. Try another search or clear a filter.
+          </p>
         ) : null}
         <FrontDeskRoomBoardShell
           slug={slug}
-          data={data.board}
+          data={shownBoard}
           mode="rooms"
           selectedRoom={selectedRoom}
           onClearSelection={clearSelection}

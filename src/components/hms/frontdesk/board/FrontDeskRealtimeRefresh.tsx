@@ -5,11 +5,14 @@ import { useFrontDeskRealtime } from "@/hooks/useFrontDeskRealtime";
 export function FrontDeskRealtimeRefresh({
   tenantId,
   enabled = true,
+  refreshPage = true,
 }: {
   tenantId: string | null;
   enabled?: boolean;
+  /** Off where the screen reloads its own data, so the page isn't rebuilt a second time. */
+  refreshPage?: boolean;
 }) {
-  const { live } = useFrontDeskRealtime(tenantId, enabled, undefined, { debounceMs: 800 });
+  const { live } = useFrontDeskRealtime(tenantId, enabled, undefined, { debounceMs: 800, routerRefresh: refreshPage });
 
   if (!tenantId) return null;
 

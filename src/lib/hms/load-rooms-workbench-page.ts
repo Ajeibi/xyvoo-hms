@@ -43,6 +43,7 @@ export async function loadRoomsWorkbenchPageModel(slug: string): Promise<RoomsWo
       overdueCheckout: 0,
     },
     currency: pricing.currency,
+    roomTypes: [],
   };
 
   let capabilities = getRoomsCapabilities("Front Desk");

@@ -54,7 +54,9 @@ export function FrontDeskRoomBoardShell({
   const hasInventory = data.floors.length > 0;
   if (!hasInventory) return null;
 
-  const roomsOnFloor = data.roomsByFloor[activeFloor] ?? [];
+  // A filter can leave the chosen floor with no rooms: show the first floor that has some.
+  const shownFloor = data.floors.includes(activeFloor) ? activeFloor : data.floors[0];
+  const roomsOnFloor = data.roomsByFloor[shownFloor] ?? [];
   const allRooms = Object.values(data.roomsByFloor).flat();
 
   return (
@@ -86,7 +88,7 @@ export function FrontDeskRoomBoardShell({
                 {selectedRoom
                   ? "Selected room is highlighted on the grid below."
                   : "Click a room to select it — the cell will pulse with a blue ring."}
-                {data.tenantId ? <FrontDeskRealtimeRefresh tenantId={data.tenantId} /> : null}
+                {data.tenantId ? <FrontDeskRealtimeRefresh tenantId={data.tenantId} refreshPage={mode !== "rooms"} /> : null}
               </p>
             </div>
             {showCalendar ? (
@@ -125,7 +127,7 @@ export function FrontDeskRoomBoardShell({
 
             {viewMode === "grid" || !showCalendar ? (
               <>
-                <FrontDeskFloorTabs floors={data.floors} activeFloor={activeFloor} onChange={setActiveFloor} />
+                <FrontDeskFloorTabs floors={data.floors} activeFloor={shownFloor} onChange={setActiveFloor} />
                 <FrontDeskRoomGrid
                   rooms={roomsOnFloor}
                   selectedRoomId={selectedRoom?.id}
