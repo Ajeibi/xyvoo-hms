@@ -56,6 +56,10 @@ export async function PATCH(req: Request) {
       .limit(1)
       .maybeSingle();
 
+    if (!inHouseStay && body.status === "occupied" && unit.status !== "occupied") {
+      return NextResponse.json({ error: "Nobody is checked in to this room. Check a guest in to make it occupied." }, { status: 400 });
+    }
+
     if (inHouseStay) {
       const allowedWithGuest = new Set(["dirty", "cleaning_in_progress", "occupied", unit.status]);
       if (!allowedWithGuest.has(body.status)) {

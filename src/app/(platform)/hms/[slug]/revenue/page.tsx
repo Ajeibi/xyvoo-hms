@@ -32,7 +32,7 @@ export default async function RevenuePage({ params }: { params: Promise<{ slug: 
       <>
         <HmsStatStrip label="Next 30 days">
           <HmsStatTile label="Occupancy" meaning="rooms" icon={BedDouble} value={next30?.occupancy != null ? `${next30.occupancy}%` : "No data"} hint="Rooms booked over the next 30 days" href={`/hms/${slug}/reports`} />
-          <HmsStatTile label="Average room rate" meaning="money" icon={Wallet} value={next30?.adr != null ? formatPricingAmount(next30.adr, book.currency) : "No data"} hint="Per room night booked" />
+          <HmsStatTile label="Average room rate" meaning="money" icon={Wallet} value={next30?.adr != null ? formatPricingAmount(next30.adr, book.currency) : "No data"} hint="Per paid room night" />
           <HmsStatTile label="Revenue per available room" meaning="money" icon={TrendingUp} value={revpar != null ? formatPricingAmount(revpar, book.currency) : "No data"} hint="Booked revenue divided by every room, sold or not" />
           <HmsStatTile
             label="Price suggestions"

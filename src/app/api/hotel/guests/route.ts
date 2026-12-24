@@ -14,7 +14,7 @@ const QuerySchema = z.object({
   segment: z.string().max(80).optional(),
 });
 
-const CreateSchema = z.object({ slug: z.string().min(1), fields: guestFieldsSchema });
+const CreateSchema = z.object({ slug: z.string().min(1), fields: guestFieldsSchema, confirmed: z.boolean().optional() });
 
 /** POST /api/hotel/guests: add a guest by hand. */
 export async function POST(req: Request) {
@@ -24,8 +24,8 @@ export async function POST(req: Request) {
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
     if (!canEditGuests(auth.role)) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
 
-    const result = await createGuest(auth.service, { tenantId: auth.tenant.id, actorUserId: auth.user.id, fields: body.fields });
-    if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
+    const result = await createGuest(auth.service, { tenantId: auth.tenant.id, actorUserId: auth.user.id, fields: body.fields, confirmed: body.confirmed });
+    if (!result.ok) return NextResponse.json({ error: result.error, warnings: result.warnings }, { status: result.warnings ? 409 : 400 });
     return NextResponse.json({ ok: true, id: result.id });
   } catch (e) {
     if (e instanceof z.ZodError) return NextResponse.json({ error: e.issues[0]?.message ?? "Invalid request." }, { status: 400 });

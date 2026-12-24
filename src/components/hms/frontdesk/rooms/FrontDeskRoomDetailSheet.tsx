@@ -48,12 +48,17 @@ const ROOM_UNIT_STATUS_OPTIONS: { value: string; label: string }[] = [
   { value: "out_of_order", label: "Out of service" },
 ];
 
+function blockTypeLabel(type: string) {
+  return (type.charAt(0).toUpperCase() + type.slice(1)).replace(/_/g, " ");
+}
+
 function unitStatusSelectOptions(unitStatus: string, hasCheckedInGuest: boolean) {
   if (hasCheckedInGuest) {
     const allowed = new Set(["dirty", "cleaning_in_progress", "occupied", unitStatus]);
     return ROOM_UNIT_STATUS_OPTIONS.filter((o) => allowed.has(o.value));
   }
-  return ROOM_UNIT_STATUS_OPTIONS;
+  // "Occupied" comes from checking a guest in, so an empty room can't be set to it by hand.
+  return ROOM_UNIT_STATUS_OPTIONS.filter((o) => o.value !== "occupied" || unitStatus === "occupied");
 }
 
 function InlineCardSkeleton({ title }: { title: string }) {
@@ -619,15 +624,15 @@ export function FrontDeskRoomDetailSheet({
               {detail && detail.blocks.length > 0 ? (
                 <Card>
                   <CardHeader>
-                    <CardTitle className="text-base">Active blocks</CardTitle>
+                    <CardTitle className="text-base">Room blocks</CardTitle>
                   </CardHeader>
                   <CardContent className="space-y-2 text-sm">
                     {detail.blocks.map((b) => (
                       <div key={b.id} className="rounded-lg border border-red-100 bg-red-50/50 p-3">
                         <p className="font-medium">{b.reason}</p>
                         <p className="text-xs text-slate-600">
-                          {b.block_type} · {formatBoardDateTime(b.start_at)}
-                          {b.end_at ? ` → ${formatBoardDateTime(b.end_at)}` : ""}
+                          {blockTypeLabel(b.block_type)} · {new Date(b.start_at) > new Date() ? "starts " : ""}{formatBoardMoment(b.start_at, timeZone)}
+                          {b.end_at ? ` → ${formatBoardMoment(b.end_at, timeZone)}` : ""}
                         </p>
                       </div>
                     ))}

@@ -3,6 +3,18 @@ import { z } from "zod";
 import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { isAdminLikeRole } from "@/lib/hms/department-access";
 import { getTenantFolioSettings, updateTenantFolioSettings } from "@/lib/hms/folio";
+import { recordSettingChange, type SettingValues } from "@/lib/hms/settings-audit";
+
+type FolioSettings = Awaited<ReturnType<typeof getTenantFolioSettings>>;
+const forLog = (s: FolioSettings, pin: string): SettingValues => ({
+  "Check-out while owing": s.allowCheckoutWithBalance,
+  "Large charge limit": s.largeChargeThreshold,
+  "Discount without a manager (%)": s.discountLimitPercent,
+  "Invoice prefix": s.invoicePrefix,
+  "Tax ID": s.taxId,
+  "Most a guest can owe": s.defaultCreditLimit,
+  "Manager PIN": pin,
+});
 
 const QuerySchema = z.object({ slug: z.string().min(1) });
 const PatchSchema = z.object({
@@ -40,6 +52,7 @@ export async function PATCH(req: Request) {
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
     if (!isAdminLikeRole(auth.role)) return NextResponse.json({ error: "Only an owner or admin can change this." }, { status: 403 });
 
+    const before = await getTenantFolioSettings(auth.service, auth.tenant.id);
     const result = await updateTenantFolioSettings(auth.service, auth.tenant.id, {
       allowCheckoutWithBalance: body.allowCheckoutWithBalance,
       largeChargeThreshold: body.largeChargeThreshold,
@@ -52,6 +65,14 @@ export async function PATCH(req: Request) {
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
 
     const settings = await getTenantFolioSettings(auth.service, auth.tenant.id);
+    const pin = before.hasManagerPin ? "set" : "none";
+    await recordSettingChange(auth.service, {
+      tenantId: auth.tenant.id,
+      action: "billing_settings_changed",
+      entityType: "hotel_settings",
+      before: forLog(before, pin),
+      after: forLog(settings, body.managerPin ? "changed" : pin),
+    });
     return NextResponse.json({ ok: true, settings });
   } catch (e) {
     if (e instanceof z.ZodError) {

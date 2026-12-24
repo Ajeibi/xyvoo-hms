@@ -222,7 +222,7 @@ export async function decideSuggestion(
     const planId = data.rate_plan_id as string | null;
     if (!planId) return { ok: false, error: "The plan for this suggestion no longer exists." };
     const final = price != null && Number.isFinite(price) ? price : s.suggestedPrice;
-    if (final < 0) return { ok: false, error: "The price can't be below zero." };
+    if (!(final > 0)) return { ok: false, error: "Enter a price above zero." };
     const rule = await savePriceRule(
       db,
       ctx,

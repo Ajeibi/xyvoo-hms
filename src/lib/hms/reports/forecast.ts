@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { addDays, eachDate, formatLongDate, formatShortDate, hotelDate, weekStart, yearAgo } from "@/lib/hms/reports/dates";
 import { getFirstActivityDate, getReportTimeZone, getRoomInventory, hadActivityYearBefore, loadStays } from "@/lib/hms/reports/load";
 import type { ReportCell, ReportDocument } from "@/lib/hms/reports/model";
-import { nightsSold, percentChange, round2, roomsAvailableOn, type StayRow } from "@/lib/hms/reports/numbers";
+import { nightsSold, overstayCounts, percentChange, round2, roomsAvailableOn, type StayRow } from "@/lib/hms/reports/numbers";
 
 /*
  * Forecast and booking pace. The forecast is what is already booked (rooms on the books and the room
@@ -17,7 +17,16 @@ import { nightsSold, percentChange, round2, roomsAvailableOn, type StayRow } fro
 export const HORIZONS = [30, 60, 90] as const;
 export const PICKUP_WINDOWS = [1, 7, 14, 30] as const;
 
-export type ForecastDay = { date: string; roomsSold: number; roomsAvailable: number; occupancy: number | null; roomRevenue: number; adr: number | null };
+export type ForecastDay = {
+  date: string;
+  roomsSold: number;
+  /** Of `roomsSold`, guests past their departure day. They fill a room but have no booked price, so the average rate leaves them out. */
+  pastDeparture: number;
+  roomsAvailable: number;
+  occupancy: number | null;
+  roomRevenue: number;
+  adr: number | null;
+};
 
 export type Totals = { nights: number; revenue: number; available: number; occupancy: number | null; adr: number | null };
 
@@ -44,6 +53,7 @@ export type ForecastReport = {
 
 function totals(days: ForecastDay[]): Totals {
   const nights = days.reduce((s, d) => s + d.roomsSold, 0);
+  const priced = nights - days.reduce((s, d) => s + d.pastDeparture, 0);
   const available = days.reduce((s, d) => s + d.roomsAvailable, 0);
   const revenue = round2(days.reduce((s, d) => s + d.roomRevenue, 0));
   return {
@@ -51,7 +61,7 @@ function totals(days: ForecastDay[]): Totals {
     revenue,
     available,
     occupancy: available > 0 ? Math.round((nights / available) * 1000) / 10 : null,
-    adr: nights > 0 ? round2(revenue / nights) : null,
+    adr: priced > 0 ? round2(revenue / priced) : null,
   };
 }
 
@@ -95,16 +105,20 @@ export function buildForecast(p: {
 }): ForecastReport {
   const dates = eachDate(p.today, addDays(p.today, 89));
   const sold = nightsSold(p.stays, dates, p.today);
+  const over = overstayCounts(p.stays, dates, p.today);
   const available = roomsAvailableOn(p.today, p.today, p.roomCount, p.outOfOrder);
   const days: ForecastDay[] = dates.map((date) => {
     const s = sold.get(date)!;
+    const pastDeparture = over.get(date) ?? 0;
+    const priced = s.sold - pastDeparture;
     return {
       date,
       roomsSold: s.sold,
+      pastDeparture,
       roomsAvailable: available,
       occupancy: available > 0 ? Math.round((s.sold / available) * 1000) / 10 : null,
       roomRevenue: round2(s.revenue),
-      adr: s.sold > 0 ? round2(s.revenue / s.sold) : null,
+      adr: priced > 0 ? round2(s.revenue / priced) : null,
     };
   });
 
@@ -237,6 +251,9 @@ export function forecastDocument(r: ForecastReport): ReportDocument {
     notes: [
       `The forecast is what is already booked (confirmed and in-house stays) out of ${r.roomCount} rooms${r.days[0] && r.days[0].roomsAvailable < r.roomCount ? `, less the ${r.roomCount - r.days[0].roomsAvailable} out of order now` : ""}. Nothing is guessed on top, so it only grows as bookings come in.`,
       "Room revenue is each stay's room charge after booking discounts, before tax, shared over its nights.",
+      ...(r.days.some((d) => d.pastDeparture > 0)
+        ? ["Guests still in the house past their departure day count as rooms in use, but not in the average rate (ADR), because their extra nights have no booked price."]
+        : []),
       "Pick-up counts bookings made in each window that are still active. A booking cancelled later has no cancel date on record, so cancelled bookings are left out of pick-up and of last year's figures.",
       "Last year compares the same stay dates a year ago: what was booked at this time then, and how many nights those dates finally held.",
     ],

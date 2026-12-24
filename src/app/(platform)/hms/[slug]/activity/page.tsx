@@ -11,6 +11,7 @@ import { getDepartmentLoginsForTenant } from "@/lib/hms/department-logins";
 import { CREATABLE_DEPARTMENT_ROLES } from "@/lib/hms/role-sections";
 import { loadOutlets, outletInfos } from "@/lib/hms/outlets";
 import { departmentLabel, outletKey, type OutletInfo } from "@/lib/hms/outlet-keys";
+import { settingSummary } from "@/lib/hms/settings-audit";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { ROOM_ORDER_ABUSE_ACTIONS, ROOM_ORDER_ACTION_LABELS, roomOrderAuditDetail } from "@/lib/hms/room-orders/abuse";
 
@@ -271,6 +272,9 @@ export default async function ActivityPage({
                       <td data-label="What" className="px-4 py-2.5 text-slate-900">
                         <span className="font-medium">{label(r.action)}</span>
                         <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{entityLabel(r.entity_type)}</span>
+                        {settingSummary(r.after_state) ? (
+                          <span className="mt-0.5 block text-xs text-slate-600">{settingSummary(r.after_state)}</span>
+                        ) : null}
                         {roomOrderAuditDetail(r.action, r.after_state) ? (
                           <span className="mt-0.5 block text-xs text-slate-600">{roomOrderAuditDetail(r.action, r.after_state)}</span>
                         ) : null}

@@ -9,6 +9,7 @@ import { getGrossRevenueForUtcDay } from "@/lib/hms/dashboard-revenue-series";
 import type { DashboardFbOrderRow } from "@/lib/hms/dashboard-fb-metrics";
 import { countChildrenJson, countInHouseGuestHeadcount } from "@/lib/hms/reservation-metrics";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { processDueRoomBlocksOnLoad } from "@/lib/hms/room-block-times";
 import { getBusinessDate } from "@/lib/hms/business-date";
 import { customLabelMap, listCustomBookingOptionsSafe } from "@/lib/hms/booking-options";
 import { prettifyOptionValue } from "@/lib/hms/booking-options-shared";
@@ -955,6 +956,7 @@ export async function getFrontDeskBoardData(params: {
   if (!tenantId) return emptyBoard(currency);
 
   const supabase = createServerSupabaseClient();
+  await processDueRoomBlocksOnLoad(supabase, tenantId);
   const roomTypeNameByCode = new Map(roomTypes.map((t) => [t.id, t.name]));
   const roomTypeGridAbbrevById = new Map(roomTypes.map((t) => [t.id, roomTypeGridAbbrev(t)]));
 

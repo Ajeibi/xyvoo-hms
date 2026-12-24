@@ -16,6 +16,12 @@ export const CONTACT_CHANNELS = ["email", "phone", "whatsapp", "sms"] as const;
 export const GUEST_LANGUAGES = ["English", "French", "Arabic", "Hausa", "Yoruba", "Igbo", "Pidgin", "Portuguese", "Chinese", "Other"] as const;
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-03-27.");
+const birthDay = day.superRefine((v, ctx) => {
+  // A day of slack, so a baby born today at a hotel ahead of UTC is still accepted.
+  const latest = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  if (v > latest) ctx.addIssue({ code: "custom", message: "The date of birth can't be in the future." });
+  else if (Number(v.slice(0, 4)) < Number(latest.slice(0, 4)) - 120) ctx.addIssue({ code: "custom", message: "Check the date of birth: it is more than 120 years ago." });
+});
 const text = (max: number) => z.string().trim().max(max);
 
 export const guestFieldsSchema = z.object({
@@ -26,7 +32,7 @@ export const guestFieldsSchema = z.object({
   idType: z.enum(ID_TYPES),
   idNumber: text(60).min(1, "Enter the ID number."),
   idExpiryDate: day,
-  dateOfBirth: day,
+  dateOfBirth: birthDay,
   gender: z.enum(GENDERS).optional().nullable(),
   phone: text(40).min(5, "Enter a phone number."),
   email: z.string().trim().email("Enter a valid email address.").max(160),
@@ -98,6 +104,15 @@ export function emailKey(email: string | null | undefined) {
   const e = (email ?? "").trim().toLowerCase();
   return e.includes("@") ? e : "";
 }
+
+/** An ID number without its spaces and dashes, for comparing. Empty when it is too short to tell people apart. */
+export function idKey(id: string | null | undefined) {
+  const k = (id ?? "").replace(/[^a-z0-9]/gi, "").toLowerCase();
+  return k.length >= 5 ? k : "";
+}
+
+/** Something staff should look at before saving. They can still save. */
+export type GuestWarning = { message: string; guests: { id: string; name: string }[] };
 
 /** The columns a guest row is saved with. */
 export function guestRowFromFields(f: GuestFieldsInput) {

@@ -3,6 +3,7 @@ import { createSupabaseAuthServerClient } from "@/lib/supabase/auth-server";
 import { isActiveHotelAdmin } from "@/lib/hms/membership-role";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getHotelTenantBySlug } from "@/lib/hms/data";
+import { recordSettingChange } from "@/lib/hms/settings-audit";
 
 const BRANDING_BUCKET = "tenant-assets";
 
@@ -126,6 +127,16 @@ export async function POST(req: Request) {
   if (updateError) {
     return NextResponse.json({ error: updateError.message || "Failed to save branding." }, { status: 400 });
   }
+
+  const newLogo = logoFile instanceof File && logoFile.size > 0;
+  await recordSettingChange(service, {
+    tenantId: tenant.id,
+    actorUserId: user.id,
+    action: "hotel_name_or_logo_changed",
+    entityType: "hotel_settings",
+    before: { "Hotel name": tenant.display_name, Logo: tenant.logo_url ? "set" : "none" },
+    after: { "Hotel name": displayName, Logo: newLogo ? "new picture" : tenant.logo_url ? "set" : "none" },
+  });
 
   return NextResponse.json({ success: true, display_name: displayName, logo_url: logoUrl });
 }

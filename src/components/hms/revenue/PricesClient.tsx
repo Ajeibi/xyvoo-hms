@@ -219,7 +219,7 @@ export function PricesClient({ slug }: { slug: string }) {
               <p className="mt-1 text-xs text-slate-600">The night is the day the guest sleeps there: a Friday night is the one from Friday to Saturday.</p>
             </fieldset>
             <Labelled id={`${uid}-price`} label={`Price per night (${book.currency})`} hint="Before tax and extra-person charges.">
-              <input id={`${uid}-price`} type="number" min={0} step="any" inputMode="decimal" required className={hmsInput} value={draft.price} onChange={(e) => setDraft({ ...draft, price: e.target.value })} />
+              <input id={`${uid}-price`} type="number" min={0.01} step="any" inputMode="decimal" required className={hmsInput} value={draft.price} onChange={(e) => setDraft({ ...draft, price: e.target.value })} />
             </Labelled>
             <Labelled id={`${uid}-prio`} label="Priority" hint="0 is normal. Give an event or holiday a higher number to win over weekends and seasons.">
               <input id={`${uid}-prio`} type="number" min={0} max={100} className={hmsInput} value={draft.priority} onChange={(e) => setDraft({ ...draft, priority: e.target.value })} />

@@ -9,6 +9,7 @@ import {
   validateInventoryTypeUpdates,
 } from "@/lib/hms/room-inventory-type-caps";
 import { normalizeRoomTypes } from "@/lib/hms/room-pricing";
+import { recordSettingChange } from "@/lib/hms/settings-audit";
 
 
 async function canManageRoomPricing(tenantId: string, userId: string) {
@@ -141,6 +142,18 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: error.message || "Update failed." }, { status: 400 });
       }
     }
+
+    const typeName = (id: string | null) => roomTypes.find((t) => t.id === id)?.name ?? id;
+    const typesForLog = (typeOf: (id: string) => string | null) =>
+      Object.fromEntries([...updates.keys()].map((id) => [`Room ${byId.get(id)!.room_code}`, typeName(typeOf(id))]));
+    await recordSettingChange(service, {
+      tenantId: tenant.id,
+      actorUserId: user.id,
+      action: "room_type_of_rooms_changed",
+      entityType: "hotel_settings",
+      before: typesForLog((id) => byId.get(id)!.room_type_code),
+      after: typesForLog((id) => updates.get(id)!),
+    });
 
     const nextUnits = await listRoomUnitsForTenant(tenant.id);
     return NextResponse.json({ ok: true, updated: updates.size, units: nextUnits });

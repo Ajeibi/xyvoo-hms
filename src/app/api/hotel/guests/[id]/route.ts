@@ -4,7 +4,7 @@ import { canEditGuests, requireGuestsApi } from "@/lib/hms/guest-access";
 import { guestFieldsSchema } from "@/lib/hms/guest-fields";
 import { updateGuest } from "@/lib/hms/guest-edit";
 
-const BodySchema = z.object({ slug: z.string().min(1), fields: guestFieldsSchema });
+const BodySchema = z.object({ slug: z.string().min(1), fields: guestFieldsSchema, confirmed: z.boolean().optional() });
 
 /** PATCH /api/hotel/guests/:id: change a guest's details. */
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -20,8 +20,9 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       guestId: id,
       actorUserId: auth.user.id,
       fields: body.fields,
+      confirmed: body.confirmed,
     });
-    if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
+    if (!result.ok) return NextResponse.json({ error: result.error, warnings: result.warnings }, { status: result.warnings ? 409 : 400 });
     return NextResponse.json({ ok: true });
   } catch (e) {
     if (e instanceof z.ZodError) return NextResponse.json({ error: e.issues[0]?.message ?? "Invalid request." }, { status: 400 });

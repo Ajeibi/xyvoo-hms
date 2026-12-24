@@ -27,7 +27,7 @@ export type DuplicateSide = {
 
 export type DuplicateCandidate = DuplicatePair & { left: DuplicateSide; right: DuplicateSide };
 
-export async function listDuplicateCandidates(service: SupabaseClient, tenantId: string, limit = 60): Promise<DuplicateCandidate[]> {
+export async function listDuplicateCandidates(service: SupabaseClient, tenantId: string, limit = 60): Promise<{ candidates: DuplicateCandidate[]; total: number }> {
   const rows: Record<string, unknown>[] = [];
   for (let from = 0; ; from += PAGE) {
     const { data } = await service
@@ -46,7 +46,7 @@ export async function listDuplicateCandidates(service: SupabaseClient, tenantId:
   const { data: dis } = await service.schema("hotel").from("guest_duplicate_dismissals").select("guest_a,guest_b").eq("tenant_id", tenantId);
   for (const d of dis ?? []) dismissed.add(pairKey(d.guest_a as string, d.guest_b as string));
 
-  const pairs = findDuplicatePairs(
+  const all = findDuplicatePairs(
     real.map(
       (r): DuplicateGuest => ({
         id: r.id as string,
@@ -59,8 +59,9 @@ export async function listDuplicateCandidates(service: SupabaseClient, tenantId:
       }),
     ),
     dismissed,
-  ).slice(0, limit);
-  if (pairs.length === 0) return [];
+  );
+  const pairs = all.slice(0, limit);
+  if (pairs.length === 0) return { candidates: [], total: 0 };
 
   const ids = [...new Set(pairs.flatMap((p) => [p.a, p.b]))];
   const metrics = await loadGuestMetrics(service, tenantId, ids);
@@ -80,7 +81,7 @@ export async function listDuplicateCandidates(service: SupabaseClient, tenantId:
       createdAt: r.created_at as string,
     };
   };
-  return pairs.map((p) => ({ ...p, left: side(p.a), right: side(p.b) }));
+  return { candidates: pairs.map((p) => ({ ...p, left: side(p.a), right: side(p.b) })), total: all.length };
 }
 
 export async function mergeGuests(

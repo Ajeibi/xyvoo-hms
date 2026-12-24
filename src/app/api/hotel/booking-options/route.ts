@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { isAdminLikeRole } from "@/lib/hms/department-access";
 import { createCustomBookingOption, listCustomBookingOptionsSafe } from "@/lib/hms/booking-options";
+import { recordSettingChange } from "@/lib/hms/settings-audit";
 
 /** The hotel's own sources and segments, for the forms. Any hotel member may read them. */
 export async function GET(req: Request) {
@@ -31,6 +32,12 @@ export async function POST(req: Request) {
     if (!isAdminLikeRole(auth.role)) return NextResponse.json({ error: "Only an owner or admin can change these lists." }, { status: 403 });
     const { row, error } = await createCustomBookingOption(auth.service, { tenantId: auth.tenant.id, kind: body.kind, label: body.label });
     if (!row) return NextResponse.json({ error }, { status: 400 });
+    await recordSettingChange(auth.service, {
+      tenantId: auth.tenant.id,
+      action: "booking_option_added",
+      entityType: "booking_option",
+      name: `${body.label} (${body.kind === "source" ? "booking source" : "guest segment"})`,
+    });
     return NextResponse.json({ option: row });
   } catch (e) {
     if (e instanceof z.ZodError) return NextResponse.json({ error: e.issues[0]?.message }, { status: 400 });

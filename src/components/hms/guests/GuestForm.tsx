@@ -11,6 +11,7 @@ import {
   ID_TYPE_LABEL,
   type CompanyOption,
   type GuestEditable,
+  type GuestWarning,
 } from "@/lib/hms/guest-fields";
 
 const words = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -38,7 +39,12 @@ export function GuestForm({
   const [v, setV] = useState<GuestEditable>(initial);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const set = <K extends keyof GuestEditable>(key: K, value: GuestEditable[K]) => setV((p) => ({ ...p, [key]: value }));
+  const [warnings, setWarnings] = useState<GuestWarning[]>([]);
+  const set = <K extends keyof GuestEditable>(key: K, value: GuestEditable[K]) => {
+    setV((p) => ({ ...p, [key]: value }));
+    // The warnings were about what was typed before.
+    setWarnings([]);
+  };
   const uid = guestId ?? "new";
 
   const save = async (e: React.FormEvent) => {
@@ -50,9 +56,13 @@ export function GuestForm({
       const res = await fetch(guestId ? `/api/hotel/guests/${guestId}` : "/api/hotel/guests", {
         method: guestId ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug, fields }),
+        body: JSON.stringify({ slug, fields, confirmed: warnings.length > 0 }),
       });
       const data = await res.json().catch(() => ({}));
+      if (res.status === 409 && Array.isArray(data.warnings)) {
+        setWarnings(data.warnings as GuestWarning[]);
+        return;
+      }
       if (!res.ok) {
         setError(data.error ?? "Could not save. Try again.");
         toastError("Could not save the guest", data.error ?? "Try again.");
@@ -99,7 +109,7 @@ export function GuestForm({
         </div>
         <div className="sm:col-span-2">
           <HmsField id={`${uid}-dob`} label="Date of birth">
-            <input id={`${uid}-dob`} type="date" className={hmsInput} required value={v.dateOfBirth} onChange={(e) => set("dateOfBirth", e.target.value)} />
+            <input id={`${uid}-dob`} type="date" max={new Date().toISOString().slice(0, 10)} className={hmsInput} required value={v.dateOfBirth} onChange={(e) => set("dateOfBirth", e.target.value)} />
           </HmsField>
         </div>
         <div className="sm:col-span-2">
@@ -224,12 +234,33 @@ export function GuestForm({
         </div>
       </fieldset>
 
+      {warnings.length > 0 ? (
+        <div role="alert" className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+          <p className="font-semibold">Check this before you save</p>
+          <ul className="list-disc space-y-1 pl-5">
+            {warnings.map((w) => (
+              <li key={w.message}>
+                {w.message}
+                {w.guests.map((g, i) => (
+                  <span key={g.id}>
+                    {i === 0 ? " " : ", "}
+                    <a href={`/hms/${slug}/guests/${g.id}`} target="_blank" rel="noreferrer" className="font-semibold text-blue-700 underline">
+                      {g.name}
+                    </a>
+                  </span>
+                ))}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
       <div className="flex flex-wrap justify-end gap-2">
         <button type="button" className={hmsButton.secondary} onClick={onCancel} disabled={saving}>
           Cancel
         </button>
         <button type="submit" className={hmsButton.primary} disabled={saving}>
-          {saving ? "Saving…" : guestId ? "Save changes" : "Add guest"}
+          {saving ? "Saving…" : warnings.length > 0 ? (guestId ? "Save anyway" : "Add anyway") : guestId ? "Save changes" : "Add guest"}
         </button>
       </div>
     </form>

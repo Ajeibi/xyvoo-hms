@@ -145,7 +145,7 @@ export const PriceInput = z.object({
   dateFrom: day,
   dateTo: day,
   daysOfWeek: dow,
-  price: z.coerce.number().min(0).max(1_000_000_000),
+  price: z.coerce.number().positive("Enter a price above zero.").max(1_000_000_000),
   priority: z.coerce.number().int().min(0).max(100).default(0),
   label: z.string().trim().max(60).nullable().optional(),
 });
@@ -183,6 +183,23 @@ export async function savePriceRule(
     label: input.label?.trim() || null,
     source,
   };
+  const { data: sameDates } = await hotel
+    .from("rate_prices")
+    .select("*")
+    .eq("tenant_id", ctx.tenantId)
+    .eq("rate_plan_id", input.ratePlanId)
+    .eq("date_from", input.dateFrom)
+    .eq("date_to", input.dateTo);
+  const daysKey = (d: number[] | null) => [...(d ?? [])].sort().join(",");
+  const twin = (sameDates ?? []).map(priceFromRow).find(
+    (p) =>
+      p.id !== input.id &&
+      (p.roomTypeCode ?? null) === row.room_type_code &&
+      daysKey(p.daysOfWeek) === daysKey(row.days_of_week) &&
+      p.price === row.price &&
+      p.priority === row.priority,
+  );
+  if (twin) return fail("This price rule already exists: same plan, room type, dates, days and price.");
   const query = before
     ? hotel.from("rate_prices").update(row).eq("tenant_id", ctx.tenantId).eq("id", before.id)
     : hotel.from("rate_prices").insert({ ...row, created_by: ctx.userId });

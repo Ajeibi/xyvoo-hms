@@ -40,15 +40,30 @@ function Side({ slug, s, currency }: { slug: string; s: DuplicateSide; currency:
   );
 }
 
+/** Names a profile so the two buttons can be told apart when both guests have the same name. */
+function sideLabel(s: DuplicateSide, other: DuplicateSide): string {
+  if (s.name.toLowerCase() !== other.name.toLowerCase()) return s.name;
+  const [phone, otherPhone] = [s.phone || "", other.phone || ""];
+  if (phone !== otherPhone) return `${s.name}, ${phone || "no phone"}`;
+  const [email, otherEmail] = [(s.email || "").toLowerCase(), (other.email || "").toLowerCase()];
+  if (email !== otherEmail) return `${s.name}, ${email || "no email"}`;
+  if (s.completedStays !== other.completedStays) return `${s.name}, ${s.completedStays} ${s.completedStays === 1 ? "stay" : "stays"}`;
+  const older = s.createdAt < other.createdAt || (s.createdAt === other.createdAt && s.id < other.id);
+  return `${s.name}, ${older ? "older" : "newer"} profile`;
+}
+
 export function GuestDuplicatesClient({
   slug,
   candidates,
+  total,
   recentMerges,
   canManage,
   currency,
 }: {
   slug: string;
   candidates: DuplicateCandidate[];
+  /** All that were found; the list shows the strongest matches first and may stop short. */
+  total: number;
   recentMerges: RecentMerge[];
   canManage: boolean;
   currency: string;
@@ -59,7 +74,7 @@ export function GuestDuplicatesClient({
   const send = async (c: DuplicateCandidate, action: "merge" | "dismiss", keep: DuplicateSide, other: DuplicateSide) => {
     if (action === "merge") {
       const ok = window.confirm(
-        `Merge ${other.name} into ${keep.name}?\n\nEvery stay, bill, note, request and photo of ${other.name} moves to ${keep.name}, and the duplicate is removed. You can undo it from the list of recent merges.`,
+        `Keep ${sideLabel(keep, other)}?\n\nEvery stay, bill, note, request and photo of ${sideLabel(other, keep)} moves to the profile you keep, and the duplicate is removed. You can undo it from the list of recent merges.`,
       );
       if (!ok) return;
     }
@@ -118,7 +133,7 @@ export function GuestDuplicatesClient({
         ]}
       />
 
-      <HmsCard id="duplicates-list" icon={GitMerge} meaning="guests" title="Possible duplicates" description={`${candidates.length} found.`}>
+      <HmsCard id="duplicates-list" icon={GitMerge} meaning="guests" title="Possible duplicates" description={total > candidates.length ? `${total} found. Showing the first ${candidates.length}; more appear as you deal with these.` : `${total} found.`}>
         {candidates.length === 0 ? (
           <HmsEmptyState bare art="people" meaning="guests" title="No duplicates found" description="Nobody on your list shares an ID, email, phone number, or name and birthday." />
         ) : (
@@ -141,10 +156,10 @@ export function GuestDuplicatesClient({
                   {canManage ? (
                     <div className="flex flex-wrap gap-2">
                       <button type="button" className={hmsButton.primary} disabled={busy === key} onClick={() => send(c, "merge", c.left, c.right)}>
-                        Keep {c.left.name}
+                        Keep {sideLabel(c.left, c.right)}
                       </button>
                       <button type="button" className={hmsButton.primary} disabled={busy === key} onClick={() => send(c, "merge", c.right, c.left)}>
-                        Keep {c.right.name}
+                        Keep {sideLabel(c.right, c.left)}
                       </button>
                       <button type="button" className={hmsButton.secondary} disabled={busy === key} onClick={() => send(c, "dismiss", c.left, c.right)}>
                         They&apos;re different people

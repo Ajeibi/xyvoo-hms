@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { isAdminLikeRole } from "@/lib/hms/department-access";
 import { findUsableDiscountPackage, getCheckInDiscountThreshold, setCheckInDiscountThreshold } from "@/lib/hms/discount-packages";
+import { recordSettingChange } from "@/lib/hms/settings-audit";
 import { postingDate } from "@/lib/hms/business-date";
 import { fetchCheckInStaffOptions } from "@/lib/hms/check-in-staff-options";
 
@@ -48,8 +49,16 @@ export async function PUT(req: Request) {
     const auth = await requireHotelApiMember(body.slug);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
     if (!isAdminLikeRole(auth.role)) return NextResponse.json({ error: "Only an owner or admin can change this." }, { status: 403 });
+    const before = await getCheckInDiscountThreshold(auth.service, auth.tenant.id);
     const saved = await setCheckInDiscountThreshold(auth.service, auth.tenant.id, body.threshold);
     if (!saved.ok) return NextResponse.json({ error: saved.error }, { status: 400 });
+    await recordSettingChange(auth.service, {
+      tenantId: auth.tenant.id,
+      action: "discount_limit_changed",
+      entityType: "hotel_settings",
+      before: { "Manager needed above (%)": before },
+      after: { "Manager needed above (%)": body.threshold },
+    });
     return NextResponse.json({ ok: true });
   } catch {
     return NextResponse.json({ error: "Invalid request." }, { status: 400 });

@@ -26,7 +26,7 @@ import type { RoomSuggestion } from "@/lib/hms/rooms-ai";
 import { toastError, toastSuccess } from "@/lib/app-toast";
 import { useRoomsMutation } from "./useRoomsMutation";
 import { AssignPanel } from "./ops/AssignPanel";
-import { BlockPanel } from "./ops/BlockPanel";
+import { BlockPanel, type ListedRoomBlock } from "./ops/BlockPanel";
 import { MovePanel } from "./ops/MovePanel";
 import { ConnectingPanel } from "./ops/ConnectingPanel";
 import { PriorityCleanPanel } from "./ops/PriorityCleanPanel";
@@ -151,7 +151,7 @@ export function FrontDeskRoomOpsDialog({
   const [dueBy, setDueBy] = useState("");
   const [providerMessage, setProviderMessage] = useState<string | null>(null);
   const [confirmStepOpen, setConfirmStepOpen] = useState(false);
-  const [activeBlocks, setActiveBlocks] = useState<{ id: string; reason: string; block_type: string }[]>([]);
+  const [activeBlocks, setActiveBlocks] = useState<ListedRoomBlock[]>([]);
   const mutation = useRoomsMutation();
   const { loading, error, requiresPin, managerPin, setManagerPin, setError, run } = mutation;
 
@@ -160,6 +160,10 @@ export function FrontDeskRoomOpsDialog({
     setError(null);
     setProviderMessage(null);
     setConfirmStepOpen(false);
+    setReason("");
+    setBlockType("temporary");
+    setBlockStart("");
+    setBlockEnd("");
     if (room?.stay?.reservationId) setReservationId(room.stay.reservationId);
     if (room?.reservedStay?.reservationId) setReservationId(room.reservedStay.reservationId);
     fetch(`/api/hotel/frontdesk/rooms/connecting?slug=${encodeURIComponent(slug)}`)
@@ -218,6 +222,26 @@ export function FrontDeskRoomOpsDialog({
       ? `Will link to ${connectingMatch.roomCode}`
       : "No matching room found"
     : null;
+
+  const blockIsLater = action === "block" && Boolean(blockStart) && new Date(blockStart) > new Date();
+  const confirmText = blockIsLater
+    ? `The room stays as it is until ${new Date(blockStart).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}, then goes out of order. Bookings can't be put in it for those dates.`
+    : action === "block" && blockEnd
+      ? "The room will be marked out of order now. When the end time comes it goes back to housekeeping to be cleaned."
+      : action
+        ? CONFIRM_STEP_COPY[action]?.description
+        : null;
+
+  function askOrSubmit() {
+    if (action === "block") {
+      if (!reason.trim()) return setError("Say why the room is being blocked.");
+      const start = blockStart ? new Date(blockStart) : new Date();
+      if (blockEnd && new Date(blockEnd) <= start) return setError("The end must be after the start.");
+    }
+    setError(null);
+    if (action && CONFIRM_STEP_ACTIONS.has(action)) setConfirmStepOpen(true);
+    else void submit();
+  }
 
   async function submit() {
     if (!room && action !== "connecting") return;
@@ -447,7 +471,7 @@ export function FrontDeskRoomOpsDialog({
             </Button>
             <Button
               type="button"
-              onClick={() => (action && CONFIRM_STEP_ACTIONS.has(action) ? setConfirmStepOpen(true) : submit())}
+              onClick={askOrSubmit}
               disabled={loading}
             >
               {loading ? "Saving…" : "Confirm"}
@@ -467,7 +491,7 @@ export function FrontDeskRoomOpsDialog({
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{action ? CONFIRM_STEP_COPY[action]?.title ?? "Are you sure?" : "Are you sure?"}</AlertDialogTitle>
-          <AlertDialogDescription>{action ? CONFIRM_STEP_COPY[action]?.description : null}</AlertDialogDescription>
+          <AlertDialogDescription>{confirmText}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>

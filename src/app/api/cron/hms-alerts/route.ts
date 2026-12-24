@@ -1,6 +1,7 @@
 import "@/lib/hms/alert-delivery-register";
 import { NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { processDueRoomBlocks } from "@/lib/hms/room-block-times";
 import { releaseHeldDeliveries, getHotelTimeZone } from "@/lib/hms/alert-delivery";
 import { sweepEscalations, sweepOverdueCheckouts, sweepSlaBreaches } from "@/lib/hms/alert-sweep";
 import { sweepAttentionEscalations } from "@/lib/hms/attention";
@@ -30,6 +31,8 @@ export async function GET(req: Request) {
       totals.hotels += 1;
       try {
         totals.overdue += await sweepOverdueCheckouts(service, tenantId, now);
+        // Timed room blocks start and end even when nobody opens the rooms board.
+        await processDueRoomBlocks(service, tenantId, now);
         totals.sla += await sweepSlaBreaches(service, tenantId, now);
         totals.escalated += await sweepEscalations(service, tenantId, now);
         // Offline changes left in "Needs attention" over 24 hours go to the managers (offline plan OF-5).

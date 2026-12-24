@@ -3,6 +3,15 @@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
+export type ListedRoomBlock = { id: string; reason: string; block_type: string; start_at?: string; end_at?: string | null };
+
+function whenText(b: ListedRoomBlock) {
+  const show = (iso: string) => new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const starts = b.start_at && new Date(b.start_at) > new Date() ? `starts ${show(b.start_at)}` : null;
+  const ends = b.end_at ? `ends ${show(b.end_at)}` : null;
+  return [starts, ends].filter(Boolean).join(", ");
+}
+
 export function BlockPanel({
   blockType,
   onBlockTypeChange,
@@ -23,7 +32,7 @@ export function BlockPanel({
   onBlockStartChange: (v: string) => void;
   blockEnd: string;
   onBlockEndChange: (v: string) => void;
-  activeBlocks: { id: string; reason: string; block_type: string }[];
+  activeBlocks: ListedRoomBlock[];
   onDeactivateBlock?: (blockId: string) => void;
 }) {
   return (
@@ -56,19 +65,26 @@ export function BlockPanel({
         </label>
       ) : null}
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <Input type="datetime-local" value={blockStart} onChange={(e) => onBlockStartChange(e.target.value)} />
-        <Input type="datetime-local" value={blockEnd} onChange={(e) => onBlockEndChange(e.target.value)} />
+        <label className="space-y-1 text-xs font-medium text-slate-600">
+          <span>Starts (empty means now)</span>
+          <Input type="datetime-local" value={blockStart} onChange={(e) => onBlockStartChange(e.target.value)} />
+        </label>
+        <label className="space-y-1 text-xs font-medium text-slate-600">
+          <span>Ends (empty means until lifted)</span>
+          <Input type="datetime-local" value={blockEnd} min={blockStart || undefined} onChange={(e) => onBlockEndChange(e.target.value)} />
+        </label>
       </div>
       {activeBlocks.length > 0 ? (
         <ul className="max-h-32 space-y-1 overflow-y-auto text-xs text-slate-600">
           {activeBlocks.map((b) => (
             <li key={b.id} className="flex items-center justify-between gap-2 rounded border bg-white px-2 py-1">
               <span>
-                {b.block_type}: {b.reason}
+                {b.block_type.replace(/_/g, " ")}: {b.reason}
+                {whenText(b) ? <span className="block text-slate-500">{whenText(b)}</span> : null}
               </span>
               {onDeactivateBlock ? (
                 <Button type="button" size="sm" variant="ghost" onClick={() => onDeactivateBlock(b.id)}>
-                  End
+                  {b.start_at && new Date(b.start_at) > new Date() ? "Cancel block" : "End block"}
                 </Button>
               ) : null}
             </li>

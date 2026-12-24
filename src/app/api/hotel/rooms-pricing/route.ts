@@ -6,6 +6,7 @@ import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { applyFloorPlanToRoomUnits } from "@/lib/hms/apply-floor-plan-units";
 import { getHotelTenantBySlug, getRoomUnitCountForTenant, getTenantRoomCount, listRoomUnitsForTenant } from "@/lib/hms/data";
 import { validateCurrentInventoryAgainstCaps } from "@/lib/hms/room-inventory-type-caps";
+import { recordSettingChange, roomTypeSettings, type SettingValues } from "@/lib/hms/settings-audit";
 import {
   getFloorPlanEffectiveTarget,
   getFloorPlanRoomTotal,
@@ -19,6 +20,16 @@ import {
   normalizeRoomTypes,
 } from "@/lib/hms/room-pricing";
 
+
+const pricingForLog = (p: ReturnType<typeof normalizePricingSetup>): SettingValues => ({
+  Currency: p.currency,
+  "Tax rate (%)": p.taxRate,
+  "Service charge (%)": p.serviceChargeRate,
+  "Extra adult price": p.extraAdultRate,
+  "Extra child price": p.extraChildRate,
+  "Check-in time": p.checkInTime,
+  "Check-out time": p.checkOutTime,
+});
 
 const RoomTypeSchema = z.object({
   id: z.string().min(1),
@@ -139,6 +150,17 @@ export async function POST(req: Request) {
         { status: 400 },
       );
     }
+
+    const oldTypes = normalizeRoomTypes(tenant.room_types);
+    const names = [...roomTypes, ...oldTypes.filter((o) => !roomTypes.some((t) => t.id === o.id))];
+    await recordSettingChange(service, {
+      tenantId: tenant.id,
+      actorUserId: user.id,
+      action: "room_types_and_prices_changed",
+      entityType: "hotel_settings",
+      before: { ...pricingForLog(normalizePricingSetup(tenant.pricing_setup)), ...roomTypeSettings(oldTypes, names) },
+      after: { ...pricingForLog(pricingSetup), ...roomTypeSettings(roomTypes, names) },
+    });
 
     const applied = await applyFloorPlanToRoomUnits(service, tenant.id, floorPlan);
     if (!applied.ok) {

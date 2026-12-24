@@ -77,6 +77,7 @@ export function DiscountPackagesManager({ slug, rows, threshold }: { slug: strin
   };
 
   const remove = async (row: DiscountPackageRow) => {
+    if (!window.confirm(`Delete the discount code ${row.code} (${row.percent}% off)? This can't be undone. Stays that already used it keep their discount.`)) return;
     setBusyId(row.id);
     try {
       const res = await fetch(`/api/hotel/discount-packages/${row.id}?slug=${encodeURIComponent(slug)}`, { method: "DELETE" });

@@ -21,11 +21,13 @@ export async function getActiveBlocksForRooms(
   supabase: SupabaseClient,
   tenantId: string,
   roomUnitIds: string[],
+  /** `includeUpcoming` also returns blocks that have not started, for lists people manage them from. */
+  options?: { includeUpcoming?: boolean },
 ): Promise<Map<string, RoomBlockRow[]>> {
   const map = new Map<string, RoomBlockRow[]>();
   if (roomUnitIds.length === 0) return map;
 
-  const now = new Date().toISOString();
+  const now = new Date();
   const { data } = await supabase
     .schema("hotel")
     .from("room_blocks")
@@ -35,8 +37,8 @@ export async function getActiveBlocksForRooms(
     .in("room_unit_id", roomUnitIds);
 
   for (const row of data ?? []) {
-    if (row.end_at && row.end_at < now) continue;
-    if (row.start_at > now) continue;
+    if (row.end_at && new Date(row.end_at) < now) continue;
+    if (!options?.includeUpcoming && new Date(row.start_at) > now) continue;
     const list = map.get(row.room_unit_id) ?? [];
     list.push(row as RoomBlockRow);
     map.set(row.room_unit_id, list);

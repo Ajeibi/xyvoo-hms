@@ -16,7 +16,7 @@ export async function GET(req: Request) {
   try {
     const auth = await requireGuestsApi(new URL(req.url).searchParams.get("slug") ?? "");
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
-    return NextResponse.json({ candidates: await listDuplicateCandidates(auth.service, auth.tenant.id) });
+    return NextResponse.json(await listDuplicateCandidates(auth.service, auth.tenant.id));
   } catch {
     return NextResponse.json({ error: "Could not look for duplicates." }, { status: 500 });
   }

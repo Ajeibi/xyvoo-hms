@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
 import { getRoomsCapabilities } from "@/lib/hms/rooms-rbac";
+import { recordSettingChange } from "@/lib/hms/settings-audit";
 
 const BodySchema = z.object({
   slug: z.string().min(1),
@@ -45,6 +46,15 @@ export async function PATCH(req: Request) {
       .eq("id", auth.tenant.id);
 
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    // The key itself never goes in the log.
+    const old = ((auth.tenant as { smart_lock_setup?: unknown }).smart_lock_setup ?? {}) as { provider?: string; apiBaseUrl?: string; apiKey?: string };
+    await recordSettingChange(auth.service, {
+      tenantId: auth.tenant.id,
+      action: "smart_lock_changed",
+      entityType: "hotel_settings",
+      before: { Provider: old.provider, Address: old.apiBaseUrl, Key: old.apiKey ? "set" : "none" },
+      after: { Provider: setup.provider, Address: setup.apiBaseUrl, Key: !body.apiKey ? "none" : body.apiKey === old.apiKey ? "set" : "changed" },
+    });
     return NextResponse.json({ ok: true, setup });
   } catch (e) {
     if (e instanceof z.ZodError) {

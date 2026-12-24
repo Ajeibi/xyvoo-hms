@@ -106,9 +106,17 @@ function stayPhoneMatches(stay: FrontDeskStayInfo | null, queryDigits: string) {
   );
 }
 
+/** A room marked high, urgent or VIP that still has to be cleaned. The tile and its filter both use this. */
+export function needsPriorityClean(room: Pick<FrontDeskRoomBoardItem, "unitStatus" | "housekeeping">): boolean {
+  if (room.unitStatus !== "dirty" && room.unitStatus !== "cleaning_in_progress") return false;
+  const p = room.housekeeping?.priorityLevel;
+  return p === "high" || p === "urgent" || p === "vip";
+}
+
 export function filterBoardRooms(
   board: FrontDeskBoardData,
   filters?: RoomsWorkbenchFilters,
+  roomTypes: Pick<HotelRoomTypeSetup, "id" | "name" | "shortLabel">[] = [],
 ): FrontDeskBoardData {
   if (!filters) return board;
   let rooms = allRooms(board);
@@ -130,10 +138,7 @@ export function filterBoardRooms(
     rooms = rooms.filter((r) => READY_UNIT_STATUSES.includes(r.unitStatus));
   }
   if (filters.priorityCleanOnly) {
-    rooms = rooms.filter((r) => {
-      const p = r.housekeeping?.priorityLevel;
-      return p === "high" || p === "urgent" || p === "vip";
-    });
+    rooms = rooms.filter(needsPriorityClean);
   }
   if (filters.vipOnly) {
     rooms = rooms.filter((r) => r.stay?.isVip || r.reservedStay?.isVip);
@@ -141,12 +146,16 @@ export function filterBoardRooms(
   if (filters.q?.trim()) {
     const q = filters.q.trim().toLowerCase();
     const qDigits = digitsOnly(q);
+    // Type codes are internal ids, so the search looks at the name staff know the type by.
+    const matchingTypes = new Set(
+      roomTypes.filter((t) => t.name.toLowerCase().includes(q) || t.shortLabel?.trim().toLowerCase() === q).map((t) => t.id),
+    );
     rooms = rooms.filter((r) => {
       if (stayPhoneMatches(r.stay, qDigits) || stayPhoneMatches(r.reservedStay, qDigits)) return true;
       if (r.roomCode.toLowerCase().includes(q)) return true;
       if (r.stay?.guestName.toLowerCase().includes(q)) return true;
       if (r.reservedStay?.guestName.toLowerCase().includes(q)) return true;
-      if (r.roomTypeCode.toLowerCase().includes(q)) return true;
+      if (matchingTypes.has(r.roomTypeCode)) return true;
       return false;
     });
   }
@@ -175,7 +184,6 @@ export async function getRoomsWorkbenchData(params: {
   roomTypes: HotelRoomTypeSetup[];
   filters?: RoomsWorkbenchFilters;
 }): Promise<RoomsWorkbenchPayload> {
-  const supabase = createServerSupabaseClient();
   const board = await getFrontDeskBoardData({
     tenantId: params.tenantId,
     floorPlanRaw: params.floorPlanRaw,
@@ -183,17 +191,8 @@ export async function getRoomsWorkbenchData(params: {
     currency: params.currency,
   });
 
-  let priorityCleaning = 0;
-  const { count, error: priErr } = await supabase
-    .schema("hotel")
-    .from("housekeeping_tasks")
-    .select("id", { count: "exact", head: true })
-    .eq("tenant_id", params.tenantId)
-    .in("priority_level", ["high", "urgent", "vip"]);
-  if (!priErr) priorityCleaning = count ?? 0;
-
-  const summary = buildRoomsSummary(board, priorityCleaning);
-  const filtered = filterBoardRooms(board, params.filters);
+  const summary = buildRoomsSummary(board, allRooms(board).filter(needsPriorityClean).length);
+  const filtered = filterBoardRooms(board, params.filters, params.roomTypes);
 
   return {
     board: filtered,
@@ -250,7 +249,7 @@ export async function getRoomDetail(params: {
   if (!unit) return null;
 
   const [blockMap, linksResult, noteResult, hkResult, incidentsResult] = await Promise.all([
-    getActiveBlocksForRooms(supabase, params.tenantId, [unit.id]),
+    getActiveBlocksForRooms(supabase, params.tenantId, [unit.id], { includeUpcoming: true }),
     supabase
       .schema("hotel")
       .from("room_connecting_links")

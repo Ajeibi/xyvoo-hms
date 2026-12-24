@@ -5,6 +5,7 @@ import { ROOM_BOARD_SECTIONS } from "@/lib/hms/department-access";
 import { writeAuditLog, emitNotification } from "@/lib/hms/front-desk-ops";
 import { getRoomsCapabilities } from "@/lib/hms/rooms-rbac";
 import { setRoomStatus } from "@/lib/hms/room-status";
+import { blockStartsLater, blockTimesError, returnRoomAfterBlock } from "@/lib/hms/room-block-times";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createWorkOrder, type Actor } from "@/lib/hms/maintenance-orders";
 import { adoptBlock, detachBlockFromOrders } from "@/lib/hms/maintenance-rooms";
@@ -76,6 +77,21 @@ export async function POST(
       return NextResponse.json({ error: "Not allowed to block rooms." }, { status: 403 });
     }
 
+    const now = new Date();
+    const timesError = blockTimesError(body.startAt, body.endAt, now);
+    if (timesError) return NextResponse.json({ error: timesError }, { status: 400 });
+    // A block for later leaves the room as it is; it goes out of order when the start time comes.
+    const upcoming = Boolean(body.startAt && blockStartsLater(body.startAt, now));
+
+    const { data: unit } = await auth.service
+      .schema("hotel")
+      .from("room_units")
+      .select("room_code,status")
+      .eq("tenant_id", auth.tenant.id)
+      .eq("id", id)
+      .maybeSingle();
+    if (!unit) return NextResponse.json({ error: "Room not found." }, { status: 404 });
+
     const { data, error } = await auth.service
       .schema("hotel")
       .from("room_blocks")
@@ -84,25 +100,19 @@ export async function POST(
         room_unit_id: id,
         block_type: body.blockType,
         reason: body.reason,
-        start_at: body.startAt ?? new Date().toISOString(),
+        start_at: upcoming || (body.startAt && new Date(body.startAt) < now) ? body.startAt : now.toISOString(),
         end_at: body.endAt ?? null,
         notes: body.notes ?? null,
         created_by: auth.user.id,
         active: true,
+        updated_at: now.toISOString(),
       })
       .select("id")
       .single();
 
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
-    const { data: unit } = await auth.service
-      .schema("hotel")
-      .from("room_units")
-      .select("room_code,status")
-      .eq("id", id)
-      .maybeSingle();
-
-    if (body.blockType !== "soft") {
+    if (body.blockType !== "soft" && !upcoming) {
       await setRoomStatus(auth.service, {
         tenantId: auth.tenant.id,
         roomUnitId: id,
@@ -119,13 +129,13 @@ export async function POST(
       action: "room_blocked",
       entityType: "room_unit",
       entityId: id,
-      after: { blockId: data.id, blockType: body.blockType, reason: body.reason },
+      after: { blockId: data.id, blockType: body.blockType, reason: body.reason, ...(body.startAt ? { startAt: body.startAt } : {}), ...(body.endAt ? { endAt: body.endAt } : {}) },
     });
 
     await emitNotification({
       tenantId: auth.tenant.id,
       type: "room_blocked",
-      title: "Room blocked",
+      title: upcoming ? "Room block planned" : "Room blocked",
       body: `Room ${unit?.room_code ?? id}: ${body.reason}`,
       severity: "warning",
       entityType: "room_unit",
@@ -182,11 +192,12 @@ export async function PATCH(
     const { data: block } = await auth.service
       .schema("hotel")
       .from("room_blocks")
-      .select("block_type")
+      .select("block_type,start_at")
       .eq("tenant_id", auth.tenant.id)
       .eq("room_unit_id", id)
       .eq("id", body.blockId)
       .maybeSingle();
+    if (!block) return NextResponse.json({ error: "Block not found." }, { status: 404 });
 
     await auth.service
       .schema("hotel")
@@ -197,29 +208,10 @@ export async function PATCH(
       .eq("id", body.blockId);
 
     if (body.active === false) {
-      // The matching POST only sets room_units.status to out_of_order for a non-"soft" block
-      // (line ~60 above) — unblocking must undo exactly that, or the room stays stuck as
-      // out-of-order forever with nothing else to ever move it out of that status. It comes back
-      // as "dirty" rather than straight to available, since nobody has actually cleaned it since
-      // the block was lifted; occupied rooms are left alone (a block shouldn't have coexisted
-      // with an active stay, but this avoids clobbering real occupancy if it somehow did).
-      if (block?.block_type !== "soft") {
-        const { data: unit } = await auth.service
-          .schema("hotel")
-          .from("room_units")
-          .select("room_code,status")
-          .eq("id", id)
-          .maybeSingle();
-        if (unit && unit.status !== "occupied") {
-          await setRoomStatus(auth.service, {
-            tenantId: auth.tenant.id,
-            roomUnitId: id,
-            status: "dirty",
-            actorUserId: auth.user.id,
-            roomCode: unit.room_code,
-            previousStatus: unit.status,
-          });
-        }
+      // Undo what the block did: an out-of-order room goes to housekeeping, unless another block
+      // still holds it. A block that never started changed nothing, so nothing is undone.
+      if (block.block_type !== "soft" && new Date(block.start_at) <= new Date()) {
+        await returnRoomAfterBlock(auth.service, { tenantId: auth.tenant.id, roomUnitId: id, actorUserId: auth.user.id });
       }
 
       await writeAuditLog({

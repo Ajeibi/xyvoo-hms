@@ -127,12 +127,25 @@ export function nightsSold(stays: StayRow[], dates: string[], today: string): Ma
       row.sold += 1;
       row.revenue += perNight;
     }
-    // Still in the house past the departure day: the room is held through tonight.
-    const leaves = stayDate(stay.departure_at);
-    if (stay.status !== "checked_in" || leaves >= today) continue;
-    for (const date of dates) {
-      if (date >= leaves && date <= today && !nights.includes(date)) out.get(date)!.sold += 1;
-    }
+    for (const date of overstayNights(stay, nights, dates, today)) out.get(date)!.sold += 1;
+  }
+  return out;
+}
+
+/** Still in the house past the departure day: the room is held through tonight, with no booked charge for it. */
+function overstayNights(stay: StayRow, nights: string[], dates: string[], today: string): string[] {
+  const leaves = stayDate(stay.departure_at);
+  if (stay.status !== "checked_in" || leaves >= today) return [];
+  return dates.filter((date) => date >= leaves && date <= today && !nights.includes(date));
+}
+
+/** How many of the rooms `nightsSold` counts each night are guests past their departure day. */
+export function overstayCounts(stays: StayRow[], dates: string[], today: string): Map<string, number> {
+  const out = new Map<string, number>(dates.map((d) => [d, 0]));
+  for (const stay of stays) {
+    const nights = stayNightDates(stay);
+    if (nights.length === 0) continue;
+    for (const date of overstayNights(stay, nights, dates, today)) out.set(date, out.get(date)! + 1);
   }
   return out;
 }

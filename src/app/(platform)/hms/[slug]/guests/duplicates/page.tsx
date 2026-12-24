@@ -13,11 +13,11 @@ export default async function GuestDuplicatesPage({ params }: { params: Promise<
   const ctx = await loadGuestPageContext(slug);
   if (!ctx) notFound();
   const service = createServerSupabaseClient();
-  const [candidates, recentMerges] = await Promise.all([listDuplicateCandidates(service, ctx.tenant.id), listRecentMerges(service, ctx.tenant.id)]);
+  const [{ candidates, total }, recentMerges] = await Promise.all([listDuplicateCandidates(service, ctx.tenant.id), listRecentMerges(service, ctx.tenant.id)]);
 
   return (
     <HMSLayout slug={slug} requiredSection="guests">
-      <GuestDuplicatesClient slug={slug} candidates={candidates} recentMerges={recentMerges} canManage={ctx.canManage} currency={ctx.currency} />
+      <GuestDuplicatesClient slug={slug} candidates={candidates} total={total} recentMerges={recentMerges} canManage={ctx.canManage} currency={ctx.currency} />
     </HMSLayout>
   );
 }
