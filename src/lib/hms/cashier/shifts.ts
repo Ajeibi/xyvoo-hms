@@ -9,6 +9,7 @@ import { alertShiftLeftOpen, alertVarianceFlagged } from "@/lib/hms/cashier/aler
 import type { CashierAuth } from "@/lib/hms/cashier/auth";
 import type { CashierSettings } from "@/lib/hms/cashier/settings";
 import { checkVariance, countTotal } from "@/lib/hms/cashier/shared";
+import { countsWholeDesk, deskTakings } from "@/lib/hms/shifts/desk-takings";
 import { loadShiftSettings, openDeskDrawer } from "@/lib/hms/shifts/money-shift";
 import { linkMoneyShiftClosed, linkMoneyShiftOpened } from "@/lib/hms/shifts/duty";
 
@@ -143,21 +144,31 @@ export type ShiftFigures = {
   events: ShiftEvent[];
 };
 
-/** Bank transfers recorded by the person since the shift opened (or up to when it closed). */
-export async function expectedTransferInShift(service: SupabaseClient, shift: Pick<ShiftRow, "tenant_id" | "opened_by" | "opened_at" | "closed_at">): Promise<number> {
-  const { data } = await service
+/**
+ * Bank transfers recorded by the person since the shift opened (or up to when it closed). The desk's shared
+ * drawer also counts those recorded at the desk by people with no shift of their own.
+ */
+export async function expectedTransferInShift(service: SupabaseClient, shift: Pick<ShiftRow, "tenant_id" | "opened_by" | "opened_at" | "closed_at"> & { id?: string; desk_drawer?: boolean }): Promise<number> {
+  const until = shift.closed_at ?? new Date(Date.now() + 60_000).toISOString();
+  const wholeDesk = countsWholeDesk(shift);
+  let q = service
     .schema("hotel")
     .from("folio_transactions")
-    .select("amount")
+    .select("amount,posted_by,created_at,metadata")
     .eq("tenant_id", shift.tenant_id)
     .eq("kind", "payment")
     .eq("method", "transfer")
-    .eq("posted_by", shift.opened_by)
     .is("voided_at", null)
     .gte("created_at", shift.opened_at)
-    .lt("created_at", shift.closed_at ?? new Date(Date.now() + 60_000).toISOString());
-  const events = await eventMoneyTaken(service, { tenantId: shift.tenant_id, method: "transfer", userId: shift.opened_by, from: shift.opened_at, until: shift.closed_at ?? new Date(Date.now() + 60_000).toISOString() });
-  return round2((data ?? []).reduce((s, l) => s + Math.abs(n(l.amount)), 0) + events.taken);
+    .lt("created_at", until);
+  if (!wholeDesk) q = q.eq("posted_by", shift.opened_by);
+  const [{ data }, events, atDesk] = await Promise.all([
+    q,
+    eventMoneyTaken(service, { tenantId: shift.tenant_id, method: "transfer", userId: shift.opened_by, from: shift.opened_at, until }),
+    wholeDesk ? deskTakings(service, shift, until) : null,
+  ]);
+  const mine = (data ?? []).filter((l) => !atDesk || atDesk({ by: l.posted_by, at: l.created_at, shiftId: (l.metadata as { shift_id?: string } | null)?.shift_id }));
+  return round2(mine.reduce((s, l) => s + Math.abs(n(l.amount)), 0) + events.taken);
 }
 
 export async function shiftFigures(service: SupabaseClient, shift: ShiftRow): Promise<ShiftFigures> {
@@ -165,7 +176,7 @@ export async function shiftFigures(service: SupabaseClient, shift: ShiftRow): Pr
   const [expectedNow, events, card, transfer, receipts, eventReceipts] = await Promise.all([
     expectedCashInFloat(service, { id: shift.id, opening_balance: shift.opening_balance }),
     listShiftEvents(service, shift.tenant_id, shift.id),
-    expectedCardInFloat(service, { tenant_id: shift.tenant_id, opened_at: shift.opened_at, opened_by: shift.opened_by }, until),
+    expectedCardInFloat(service, shift, until),
     expectedTransferInShift(service, shift),
     service.schema("hotel").from("cashier_receipts").select("tendered,change_given,voided_at,method").eq("tenant_id", shift.tenant_id).eq("shift_id", shift.id),
     eventReceiptsInSession(service, shift.id),

@@ -19,7 +19,7 @@ export type HodAction =
 
 export const HOD_ACTION_LABELS: Record<HodAction, { label: string; hint: string }> = {
   void: { label: "Voids", hint: "Cancelling a charge, order or item after it was recorded." },
-  refund: { label: "Refunds", hint: "Giving money back or reversing a payment. From a guest's bill it always needs a manager's PIN." },
+  refund: { label: "Refunds", hint: "Giving money back or reversing a payment. From a guest's bill or a hall booking it always needs a manager's PIN." },
   discount_over_limit: { label: "Discounts over the limit", hint: "Any discount above the hotel's own limit." },
   rate_change: { label: "Rate changes", hint: "Changing a room rate or price on a booking or menu." },
   close_shift: { label: "Closing a shift", hint: "Closing a cashier's shift and counting the float." },

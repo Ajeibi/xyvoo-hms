@@ -142,12 +142,12 @@ export function refundable(e: EventRecord, today: string): { bill: number; cauti
   return { bill: isOpenStage(e.stage) || e.stage === "lost" ? m.paid : m.credit, caution: m.cautionHeld };
 }
 
-export async function refund(ctx: EventCtx, eventId: string, p: { kind: "bill" | "caution"; method: "cash" | "pos" | "transfer"; amount: number; reference: string; reason: string; requestId: string; cashSessionId: string }, pin?: string): Promise<{ id: string; receiptNumber: number | null }> {
+export async function refund(ctx: EventCtx, eventId: string, p: { kind: "bill" | "caution"; method: "cash" | "pos" | "transfer"; amount: number; reference: string; reason: string; requestId: string; cashSessionId: string }, pin?: string): Promise<{ id: string; receiptNumber: number | null; repeated?: boolean }> {
   const e = await getEvent(ctx, eventId);
   const amount = roundMoney(p.amount);
   const most = refundable(e, todayFor(ctx))[p.kind];
   const { data: before } = await hotelDb(ctx.db).from("event_payments").select("id,receipt_number").eq("tenant_id", ctx.tenantId).eq("request_id", p.requestId).maybeSingle();
-  if (before) return { id: before.id as string, receiptNumber: before.receipt_number as number | null };
+  if (before) return { id: before.id as string, receiptNumber: before.receipt_number as number | null, repeated: true };
   if (!(amount > 0)) throw new EventError("Type an amount above zero.");
   if (amount > most + 0.001) throw new EventError(most > 0 ? `Only ${nairaEvent(most)} can be given back.` : "There is nothing to give back.", 409);
   await noPending(ctx, e, "giving money back");

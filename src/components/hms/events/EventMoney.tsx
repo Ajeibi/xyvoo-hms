@@ -178,7 +178,7 @@ function MoneyDialog({ slug, view, open, onClose }: Props & { open: Exclude<NonN
   switch (open.kind) {
     case "refund":
       return (
-        <EventDialog {...common} title="Give money back" description="A manager or head of department approves this with a PIN." submit="Record it" disabled={num(f.amount) <= 0} onSubmit={(pin) => void run({ action: "refund", kind: f.kind, method: f.method, amount: num(f.amount), reference: f.reference, requestId, reason: f.reason, pin }, () => toastSuccess("Money given back"))}>
+        <EventDialog {...common} title="Give money back" description="A manager approves this with their PIN." submit="Record it" disabled={num(f.amount) <= 0} onSubmit={(pin) => void run({ action: "refund", kind: f.kind, method: f.method, amount: num(f.amount), reference: f.reference, requestId, reason: f.reason, pin }, () => toastSuccess("Money given back"))}>
           <Choice label="From" value={f.kind} options={[...(refundable.bill > 0 ? [{ value: "bill" as const, label: `The bill, up to ${nairaEvent(refundable.bill)}` }] : []), ...(refundable.caution > 0 ? [{ value: "caution" as const, label: `Caution fee, up to ${nairaEvent(refundable.caution)}` }] : [])]} onChange={(kind) => set({ kind, amount: show(refundable[kind]) })} />
           <Choice label="How you give it back" value={f.method} options={METHODS} onChange={(method) => set({ method })} />
           <Field id="m-amount" label="Amount"><NumberInput id="m-amount" required value={f.amount} onChange={(amount) => set({ amount })} /></Field>

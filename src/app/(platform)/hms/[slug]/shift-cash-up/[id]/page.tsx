@@ -5,6 +5,7 @@ import { PrintButton } from "@/components/hms/hr/PrintButton";
 import { loadCashierPage } from "@/lib/hms/cashier/page-data";
 import { getShiftById, listAdjustments, shiftFigures } from "@/lib/hms/cashier/shifts";
 import { formatPricingAmount } from "@/lib/hms/room-pricing";
+import { countsWholeDesk, deskTakings } from "@/lib/hms/shifts/desk-takings";
 
 export const metadata: Metadata = { title: "Cash-up", robots: { index: false, follow: false } };
 
@@ -29,34 +30,41 @@ export default async function ShiftCashUpPage({ params }: { params: Promise<{ sl
   if (!shift || (shift.opened_by !== auth.user.id && !auth.seesAll)) notFound();
 
   const until = shift.closed_at ?? new Date(Date.now() + 60_000).toISOString();
-  const [figures, adjustments, cashLines, otherLines, depositsIn, depositsOut, cardDepositsIn, cardDepositsOut] = await Promise.all([
+  // The desk's shared drawer lists what everyone took into it, by the same rule its totals use.
+  const wholeDesk = countsWholeDesk(shift);
+  const db = auth.service.schema("hotel");
+  let otherQ = db.from("folio_transactions").select("id,created_at,kind,method,amount,description,reference,voided_at,posted_by,metadata").eq("tenant_id", auth.tenant.id).in("method", ["pos", "card", "transfer"]).gte("created_at", shift.opened_at).lt("created_at", until);
+  // Card deposits taken, and those given back: the same ones the card total counts (expectedCardInFloat).
+  let cardInQ = db.from("reservation_deposits").select("id,received_at,amount,reference,created_by").eq("tenant_id", auth.tenant.id).in("method", ["card", "pos"]).gte("received_at", shift.opened_at).lt("received_at", until);
+  let cardOutQ = db.from("reservation_deposits").select("id,settled_at,amount,settle_reference,settled_by").eq("tenant_id", auth.tenant.id).eq("status", "refunded").eq("settle_method", "pos").gte("settled_at", shift.opened_at).lt("settled_at", until);
+  if (!wholeDesk) {
+    otherQ = otherQ.eq("posted_by", shift.opened_by);
+    cardInQ = cardInQ.eq("created_by", shift.opened_by);
+    cardOutQ = cardOutQ.eq("settled_by", shift.opened_by);
+  }
+  const [figures, adjustments, cashLines, otherAll, depositsIn, depositsOut, cardInAll, cardOutAll, atDesk] = await Promise.all([
     shiftFigures(auth.service, shift),
     listAdjustments(auth.service, auth.tenant.id, [shift.id]),
     auth.service.schema("hotel").from("folio_transactions").select("id,created_at,kind,method,amount,description,reference,voided_at").eq("tenant_id", auth.tenant.id).eq("cash_float_session_id", shift.id),
-    auth.service
-      .schema("hotel")
-      .from("folio_transactions")
-      .select("id,created_at,kind,method,amount,description,reference,voided_at")
-      .eq("tenant_id", auth.tenant.id)
-      .eq("posted_by", shift.opened_by)
-      .in("method", ["pos", "card", "transfer"])
-      .gte("created_at", shift.opened_at)
-      .lt("created_at", until),
+    otherQ,
     // Deposits taken in cash into this drawer, and deposits paid back out of it: both count in the expected cash.
     auth.service.schema("hotel").from("reservation_deposits").select("id,received_at,amount,reference").eq("tenant_id", auth.tenant.id).eq("cash_float_session_id", shift.id),
     auth.service.schema("hotel").from("reservation_deposits").select("id,settled_at,amount,reference").eq("tenant_id", auth.tenant.id).eq("settle_cash_float_session_id", shift.id).eq("status", "refunded"),
-    // Card deposits this person took, and those they gave back: the same ones the card total counts (expectedCardInFloat).
-    auth.service.schema("hotel").from("reservation_deposits").select("id,received_at,amount,reference").eq("tenant_id", auth.tenant.id).eq("created_by", shift.opened_by).in("method", ["card", "pos"]).gte("received_at", shift.opened_at).lt("received_at", until),
-    auth.service.schema("hotel").from("reservation_deposits").select("id,settled_at,amount,settle_reference").eq("tenant_id", auth.tenant.id).eq("settled_by", shift.opened_by).eq("status", "refunded").eq("settle_method", "pos").gte("settled_at", shift.opened_at).lt("settled_at", until),
+    cardInQ,
+    cardOutQ,
+    wholeDesk ? deskTakings(auth.service, shift, until) : null,
   ]);
+  const otherLines = (otherAll.data ?? []).filter((l) => !atDesk || atDesk({ by: l.posted_by, at: l.created_at, shiftId: (l.metadata as { shift_id?: string } | null)?.shift_id }));
+  const cardDepositsIn = (cardInAll.data ?? []).filter((d) => !atDesk || atDesk({ by: d.created_by, at: d.received_at }));
+  const cardDepositsOut = (cardOutAll.data ?? []).filter((d) => !atDesk || atDesk({ by: d.settled_by, at: d.settled_at }));
   const depositLines = [
     ...(depositsIn.data ?? []).map((d) => ({ id: `dep-in-${d.id}`, created_at: d.received_at, kind: "payment", method: "cash", amount: d.amount, description: "Reservation deposit", reference: d.reference, voided_at: null })),
     ...(depositsOut.data ?? []).map((d) => ({ id: `dep-out-${d.id}`, created_at: d.settled_at, kind: "refund", method: "cash", amount: d.amount, description: "Reservation deposit refunded", reference: d.reference, voided_at: null })),
-    ...(cardDepositsIn.data ?? []).map((d) => ({ id: `card-in-${d.id}`, created_at: d.received_at, kind: "payment", method: "pos", amount: d.amount, description: "Reservation deposit", reference: d.reference, voided_at: null })),
-    ...(cardDepositsOut.data ?? []).map((d) => ({ id: `card-out-${d.id}`, created_at: d.settled_at, kind: "refund", method: "pos", amount: d.amount, description: "Reservation deposit refunded", reference: d.settle_reference, voided_at: null })),
+    ...cardDepositsIn.map((d) => ({ id: `card-in-${d.id}`, created_at: d.received_at, kind: "payment", method: "pos", amount: d.amount, description: "Reservation deposit", reference: d.reference, voided_at: null })),
+    ...cardDepositsOut.map((d) => ({ id: `card-out-${d.id}`, created_at: d.settled_at, kind: "refund", method: "pos", amount: d.amount, description: "Reservation deposit refunded", reference: d.settle_reference, voided_at: null })),
   ];
   const seen = new Set<string>();
-  const lines = [...(cashLines.data ?? []), ...(otherLines.data ?? []), ...depositLines]
+  const lines = [...(cashLines.data ?? []), ...otherLines, ...depositLines]
     .filter((l) => (seen.has(l.id as string) ? false : (seen.add(l.id as string), true)))
     .filter((l) => !l.voided_at)
     .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));

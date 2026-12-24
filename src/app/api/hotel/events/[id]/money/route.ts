@@ -7,6 +7,7 @@ import { nairaEvent } from "@/lib/hms/events/shared";
 import { EventError } from "@/lib/hms/events/spaces";
 import { COST_KINDS, addCost, removeCost } from "@/lib/hms/events/work";
 import { expectedCashInFloat } from "@/lib/hms/folio-refunds";
+import { tellManager } from "@/lib/hms/manager/notices";
 import { requireHotelApiSection } from "@/lib/hms/hotel-api-auth";
 import { gatePayment, linkPaymentConfirmation } from "@/lib/hms/payment-confirmation";
 import { paymentConfirmationFields } from "@/lib/hms/payment-confirmation-shared";
@@ -45,7 +46,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const body = await bodyOf(req);
   if (body.action === "payment") return pay(rawId, body);
 
-  return eventRoute(body.slug, ["events", "events-money"], async (ctx) => {
+  return eventRoute(body.slug, ["events", "events-money"], async (ctx, auth) => {
     const id = zId.parse(rawId);
     const p = Body.parse(body);
     // Taking money in and giving it back is for every desk that takes payments. The rest is for the events team and Accounts.
@@ -62,7 +63,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         }
         const { action: _a, pin, ...rest } = p;
         void _a;
-        return await refund(ctx, id, { ...rest, cashSessionId: session.id }, pin);
+        const { repeated, ...saved } = await refund(ctx, id, { ...rest, cashSessionId: session.id }, pin);
+        if (!repeated) await tellManager(auth, { type: "refund_given", what: p.kind === "bill" ? "Hall booking refund given" : "Caution fee returned", amount: p.amount, currency: ctx.currency, reason: p.reason, entityType: "event", entityId: id });
+        return saved;
       }
       case "reverse": await reversePayment(ctx, id, p.paymentId, p.reason, p.pin); return {};
       case "inspection": await saveInspection(ctx, id, { state: p.state, note: p.note, before: ownPhotos(ctx, p.before), after: ownPhotos(ctx, p.after) }); return {};

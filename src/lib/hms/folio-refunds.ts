@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { eventCashInSession, eventMoneyTaken } from "@/lib/hms/events/drawer";
 import { computeLegBalance, type FolioLineRow, type FolioSplitLeg } from "@/lib/hms/folio";
+import { countsWholeDesk, deskTakings, type TakingsSession } from "@/lib/hms/shifts/desk-takings";
 import { requireMoneyShift } from "@/lib/hms/shifts/money-shift";
 import { postJournalEntry } from "@/lib/hms/journal-entries";
 import { postingDate } from "@/lib/hms/business-date";
@@ -285,24 +286,26 @@ export function sumCardTakings(input: {
  */
 export async function expectedCardInFloat(
   supabase: SupabaseClient,
-  session: { tenant_id: string; opened_at: string; opened_by?: string | null },
+  session: TakingsSession,
   until = new Date().toISOString(),
 ) {
   const t = session.tenant_id;
   const from = session.opened_at;
   // Each person's float counts only what they took (bill payments and deposits). Restaurant card
-  // sales are not tied to a till person, so they stay out of a personal count.
+  // sales are not tied to a till person, so they stay out of a personal count. The desk's shared
+  // drawer also counts what others took at the desk with no shift of their own.
   const person = session.opened_by ?? null;
-  let lines = supabase.schema("hotel").from("folio_transactions").select("kind,amount").eq("tenant_id", t).in("kind", ["payment", "refund"]).in("method", ["card", "pos"]).is("voided_at", null).gte("created_at", from).lt("created_at", until);
-  let depIn = supabase.schema("hotel").from("reservation_deposits").select("amount").eq("tenant_id", t).in("method", ["card", "pos"]).gte("received_at", from).lt("received_at", until);
-  let depOut = supabase.schema("hotel").from("reservation_deposits").select("amount").eq("tenant_id", t).eq("status", "refunded").eq("settle_method", "pos").gte("settled_at", from).lt("settled_at", until);
-  if (person) {
+  let lines = supabase.schema("hotel").from("folio_transactions").select("kind,amount,posted_by,created_at,metadata").eq("tenant_id", t).in("kind", ["payment", "refund"]).in("method", ["card", "pos"]).is("voided_at", null).gte("created_at", from).lt("created_at", until);
+  let depIn = supabase.schema("hotel").from("reservation_deposits").select("amount,created_by,received_at").eq("tenant_id", t).in("method", ["card", "pos"]).gte("received_at", from).lt("received_at", until);
+  let depOut = supabase.schema("hotel").from("reservation_deposits").select("amount,settled_by,settled_at").eq("tenant_id", t).eq("status", "refunded").eq("settle_method", "pos").gte("settled_at", from).lt("settled_at", until);
+  const wholeDesk = countsWholeDesk(session);
+  if (person && !wholeDesk) {
     lines = lines.eq("posted_by", person);
     depIn = depIn.eq("created_by", person);
     // Money given back counts for whoever gave it back, not whoever took the deposit.
     depOut = depOut.eq("settled_by", person);
   }
-  const [{ data: folioLines }, { data: depositsIn }, { data: depositsOut }, { data: fbOrders }, events] = await Promise.all([
+  const [{ data: folioLines }, { data: depositsIn }, { data: depositsOut }, { data: fbOrders }, events, atDesk] = await Promise.all([
     lines,
     depIn,
     depOut,
@@ -310,6 +313,13 @@ export async function expectedCardInFloat(
       ? Promise.resolve({ data: [] as { subtotal: number }[] })
       : supabase.schema("hotel").from("fb_orders").select("subtotal").eq("tenant_id", t).eq("status", "closed").in("settlement_method", ["card", "pos"]).gte("closed_at", from).lt("closed_at", until),
     eventMoneyTaken(supabase, { tenantId: t, method: "pos", userId: person, from, until }),
+    wholeDesk ? deskTakings(supabase, session, until) : null,
   ]);
-  return sumCardTakings({ folioLines: folioLines ?? [], depositsIn: depositsIn ?? [], depositsOut: depositsOut ?? [], fbOrders: fbOrders ?? [], events });
+  return sumCardTakings({
+    folioLines: (folioLines ?? []).filter((l) => !atDesk || atDesk({ by: l.posted_by, at: l.created_at, shiftId: (l.metadata as { shift_id?: string } | null)?.shift_id })),
+    depositsIn: (depositsIn ?? []).filter((d) => !atDesk || atDesk({ by: d.created_by, at: d.received_at })),
+    depositsOut: (depositsOut ?? []).filter((d) => !atDesk || atDesk({ by: d.settled_by, at: d.settled_at })),
+    fbOrders: fbOrders ?? [],
+    events,
+  });
 }

@@ -2,8 +2,10 @@ import { NextResponse } from "next/server";
 import { ZodError, z } from "zod";
 import { HOD_ACTION_LABELS, canDoWithoutApproval } from "@/lib/hms/capabilities";
 import { logFailedApproval, verifyPersonalApproval } from "@/lib/hms/approvals";
+import { attributionOf } from "@/lib/hms/attribution";
 import { getHotelTimeZone } from "@/lib/hms/business-date";
-import type { HmsSectionKey } from "@/lib/hms/department-access";
+import { isAdminLikeRole, type HmsSectionKey } from "@/lib/hms/department-access";
+import { verifyManagerPin } from "@/lib/hms/folio";
 import { requireHotelApiSection } from "@/lib/hms/hotel-api-auth";
 import { normalizePricingSetup } from "@/lib/hms/room-pricing";
 import type { EventCtx } from "@/lib/hms/events/bookings";
@@ -23,6 +25,14 @@ export async function eventCtx(auth: EventAuth): Promise<EventCtx> {
     currency: normalizePricingSetup(auth.tenant.pricing_setup).currency,
     user: { id: auth.actor.userId, name: auth.actor.name },
     approve: async (action, pin) => {
+      // Giving money back needs a manager's PIN from everyone but an owner or admin, as on a guest's bill.
+      if (action === "refund") {
+        if (isAdminLikeRole(auth.role)) return { id: auth.actor.userId, name: auth.actor.name };
+        if (!pin?.trim()) throw new EventError("A manager has to approve giving money back. Ask them to key in their PIN.", 403, { requiresManagerApproval: true });
+        if (!(await verifyManagerPin(db, tenantId, pin.trim(), auth.role))) throw new EventError("That manager PIN isn't right.", 403, { requiresManagerApproval: true });
+        const by = attributionOf(db)?.approver;
+        return by ? { id: by.userId, name: by.name } : { id: null, name: "Manager PIN" };
+      }
       const allowed = await canDoWithoutApproval(db, { tenantId, membershipRole: auth.role, staffLevel: auth.staffLevel, departmentRole: auth.departmentRole, departmentRoles: auth.departmentRoles, action });
       if (allowed) return { id: auth.actor.userId, name: auth.actor.name };
       if (pin?.trim()) {
