@@ -295,7 +295,8 @@ export async function expectedCardInFloat(
   if (person) {
     lines = lines.eq("posted_by", person);
     depIn = depIn.eq("created_by", person);
-    depOut = depOut.eq("created_by", person);
+    // Money given back counts for whoever gave it back, not whoever took the deposit.
+    depOut = depOut.eq("settled_by", person);
   }
   const [{ data: folioLines }, { data: depositsIn }, { data: depositsOut }, { data: fbOrders }] = await Promise.all([
     lines,
