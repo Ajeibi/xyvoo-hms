@@ -28,6 +28,7 @@ const DEPARTMENTS: readonly ReportDepartment[] = [
   { key: "maintenance", label: "Maintenance", roles: ["Maintenance"] },
   { key: "store", label: "Store", roles: ["Store / Inventory"] },
   { key: "procurement", label: "Procurement", roles: ["Procurement"] },
+  { key: "events", label: "Events", roles: ["Events"] },
   { key: "accounts", label: "Accounts", roles: ["Accounts"] },
   { key: "hr", label: "HR", roles: ["HR Manager"] },
 ];
@@ -104,6 +105,24 @@ export async function departmentFigures(service: SupabaseClient, tenantId: strin
         count("Drawers closed", shifts.length),
         cash("Drawer differences", sum(shifts, (s) => s.variance), true),
         cash("Cash paid out of drawers", sum(paidOut.filter((e) => e.kind === "paid_out"), (e) => e.amount), true),
+      ];
+    }
+    case "events": {
+      const [confirmed, enquiries, money, finished, open] = await Promise.all([
+        total(inDay("events", "confirmed_at")),
+        total(inDay("events", "created_at")),
+        on("event_payments", "id, direction, amount, status", "recorded_at"),
+        total(inDay("events", "finished_at")),
+        total(now("events").eq("stage", "finished")),
+      ]);
+      const live = money.filter((m) => m.status === "recorded");
+      return [
+        count("New bookings and enquiries", enquiries),
+        count("Events confirmed", confirmed),
+        count("Events finished", finished),
+        cash("Money taken", sum(live.filter((m) => m.direction === "in"), (m) => m.amount)),
+        cash("Money given back", sum(live.filter((m) => m.direction === "out"), (m) => m.amount), true),
+        asAt(count("Finished but bill not closed", open, true)),
       ];
     }
     case "fb": {

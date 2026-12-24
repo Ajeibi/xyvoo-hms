@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getHotelTimeZone } from "@/lib/hms/business-date";
 import { getActiveCashFloatSession } from "@/lib/hms/folio";
+import { eventMoneyTaken, eventReceiptsInSession } from "@/lib/hms/events/drawer";
 import { expectedCardInFloat, expectedCashInFloat } from "@/lib/hms/folio-refunds";
 import { recordAudit } from "@/lib/hms/audit";
 import { verifyPersonalApproval } from "@/lib/hms/approvals";
@@ -155,17 +156,19 @@ export async function expectedTransferInShift(service: SupabaseClient, shift: Pi
     .is("voided_at", null)
     .gte("created_at", shift.opened_at)
     .lt("created_at", shift.closed_at ?? new Date(Date.now() + 60_000).toISOString());
-  return round2((data ?? []).reduce((s, l) => s + Math.abs(n(l.amount)), 0));
+  const events = await eventMoneyTaken(service, { tenantId: shift.tenant_id, method: "transfer", userId: shift.opened_by, from: shift.opened_at, until: shift.closed_at ?? new Date(Date.now() + 60_000).toISOString() });
+  return round2((data ?? []).reduce((s, l) => s + Math.abs(n(l.amount)), 0) + events.taken);
 }
 
 export async function shiftFigures(service: SupabaseClient, shift: ShiftRow): Promise<ShiftFigures> {
   const until = shift.closed_at ?? new Date(Date.now() + 60_000).toISOString();
-  const [expectedNow, events, card, transfer, receipts] = await Promise.all([
+  const [expectedNow, events, card, transfer, receipts, eventReceipts] = await Promise.all([
     expectedCashInFloat(service, { id: shift.id, opening_balance: shift.opening_balance }),
     listShiftEvents(service, shift.tenant_id, shift.id),
     expectedCardInFloat(service, { tenant_id: shift.tenant_id, opened_at: shift.opened_at, opened_by: shift.opened_by }, until),
     expectedTransferInShift(service, shift),
     service.schema("hotel").from("cashier_receipts").select("tendered,change_given,voided_at,method").eq("tenant_id", shift.tenant_id).eq("shift_id", shift.id),
+    eventReceiptsInSession(service, shift.id),
   ]);
   const sum = (k: ShiftEvent["kind"]) => round2(events.filter((e) => e.kind === k).reduce((s, e) => s + e.amount, 0));
   const paidIn = sum("paid_in");
@@ -180,8 +183,8 @@ export async function shiftFigures(service: SupabaseClient, shift: ShiftRow): Pr
     card: { total: card.total },
     transfer: { total: transfer },
     changeGiven: round2(live.filter((r) => r.method === "cash").reduce((s, r) => s + n(r.change_given), 0)),
-    receipts: live.length,
-    voidedReceipts: (receipts.data ?? []).length - live.length,
+    receipts: live.length + eventReceipts.live,
+    voidedReceipts: (receipts.data ?? []).length - live.length + eventReceipts.cancelled,
     events,
   };
 }
@@ -192,7 +195,7 @@ export type OpenShiftResult = { ok: true; shift: ShiftRow } | { ok: false; error
  * Opens the caller's money shift. `place: "desk"` with the hotel's "shared drawer at the desk" on opens the desk's
  * one drawer: refused while someone else has it open (they count and close it first, then it is handed over).
  */
-export async function openShift(auth: CashierAuth, input: { openingBalance: number; carriedFromSessionId?: string | null; place?: "desk" | "cashier" }): Promise<OpenShiftResult> {
+export async function openShift(auth: CashierAuth, input: { openingBalance: number; carriedFromSessionId?: string | null; place?: "desk" | "cashier" | "events" }): Promise<OpenShiftResult> {
   if (await getOpenShift(auth.service, auth.tenant.id, auth.user.id)) return { ok: false, status: 409, error: "You already have a shift open. Close it before you open another." };
   const opening = round2(input.openingBalance);
   if (!(opening >= 0)) return { ok: false, status: 400, error: "The opening float can't be negative." };
@@ -216,7 +219,7 @@ export async function openShift(auth: CashierAuth, input: { openingBalance: numb
     return { ok: false, status: 500, error: error?.message ?? "Could not open the shift." };
   }
   // The money shift is also the person's duty shift (who's on, handover note).
-  await linkMoneyShiftOpened(auth.service, { tenantId: auth.tenant.id, userId: auth.user.id, userName: auth.actor.name, cashSessionId: data.id as string, department: input.place === "desk" ? "frontdesk" : "cashier" });
+  await linkMoneyShiftOpened(auth.service, { tenantId: auth.tenant.id, userId: auth.user.id, userName: auth.actor.name, cashSessionId: data.id as string, department: input.place === "desk" ? "frontdesk" : (input.place ?? "cashier") });
   await recordAudit(auth.service, { tenantId: auth.tenant.id, action: "cashier_shift_opened", entityType: "cash_float_session", entityId: data.id as string, after: { openingBalance: opening, carriedFrom: input.carriedFromSessionId ?? null, deskDrawer } });
   return { ok: true, shift: mapShift(data as Record<string, unknown>) };
 }

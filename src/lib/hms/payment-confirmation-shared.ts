@@ -15,7 +15,7 @@ export type ConfirmMethod = (typeof CONFIRM_METHODS)[number];
 export const CONFIRM_METHOD_LABEL: Record<ConfirmMethod, string> = { cash: "Cash", pos: "Card machine (POS)", transfer: "Bank transfer" };
 
 /** Places with a rule of their own. "outlet" covers every outlet; `outlet:<id>` is one outlet. */
-export const CONFIRM_PLACES = ["check_in", "checkout", "guest_bill", "outlet"] as const;
+export const CONFIRM_PLACES = ["check_in", "checkout", "guest_bill", "outlet", "event"] as const;
 export type ConfirmBasePlace = (typeof CONFIRM_PLACES)[number];
 export type ConfirmPlace = ConfirmBasePlace | `outlet:${string}`;
 export const CONFIRM_PLACE_LABEL: Record<ConfirmBasePlace, string> = {
@@ -23,6 +23,7 @@ export const CONFIRM_PLACE_LABEL: Record<ConfirmBasePlace, string> = {
   checkout: "Checkout",
   guest_bill: "Guest bill",
   outlet: "Outlets",
+  event: "Events",
 };
 /** Every place follows the rules (check-in in Phase C, the rest from CP-12). */
 export const ENFORCED_PLACES: readonly ConfirmBasePlace[] = CONFIRM_PLACES;

@@ -15,6 +15,7 @@ export const ALERT_GROUPS = [
   { key: "stock", label: "Stock", hint: "Items at or below their reorder point" },
   { key: "purchasing", label: "Purchasing", hint: "Purchase orders, deliveries, budgets and supplier bills" },
   { key: "outlets", label: "Points of sale", hint: "Low stock, shifts, counts and voids at a shop, cyber cafe or pool bar" },
+  { key: "events", label: "Halls and events", hint: "Event bookings, holds running out, changes to an event sheet and event payments due" },
   { key: "assigned", label: "Assigned to me", hint: "Work orders given to you: when you're assigned one, when it turns urgent and when it goes overdue" },
   { key: "other", label: "Everything else", hint: "Alerts that don't fit another group" },
 ] as const;
@@ -57,6 +58,21 @@ const TYPE_GROUP: Record<string, AlertGroup> = {
   housekeeping_task_assigned: "housekeeping",
 
   kitchen_ticket_new: "kitchen",
+
+  event_confirmed: "events",
+  event_sheet_changed: "events",
+  event_cancelled: "events",
+  event_hold_expiring: "events",
+  event_hold_released: "events",
+  event_date_free: "events",
+  event_payment_due: "events",
+  event_payment_late: "events",
+  event_final_numbers: "events",
+  event_task_due: "events",
+  event_follow_up: "events",
+  event_enquiry: "events",
+  event_quote_accepted: "events",
+  event_feedback: "events",
 
   work_order_new: "maintenance",
   work_order_urgent: "maintenance",
@@ -149,6 +165,7 @@ const GROUP_PAGE: Record<AlertGroup, string> = {
   stock: "inventory/stock",
   purchasing: "procurement",
   outlets: "outlets",
+  events: "events",
   assigned: "notifications",
   other: "notifications",
 };
@@ -192,6 +209,20 @@ const TYPE_RECORD_PAGE: Record<string, (id: string) => string> = {
   work_order_assigned: (id) => `maintenance/orders/${id}`,
   outlet_low_stock: (id) => `outlets/${id}/reorder`,
   payment_rejected: (id) => `frontdesk/folio?reservationId=${id}`,
+  event_confirmed: (id) => `events/work?event=${id}`,
+  event_sheet_changed: (id) => `events/work?event=${id}`,
+  event_cancelled: (id) => `events/work?event=${id}`,
+  event_task_due: (id) => `events/work?event=${id}`,
+  event_hold_expiring: (id) => `events/${id}`,
+  event_hold_released: (id) => `events/${id}`,
+  event_date_free: (id) => `events/${id}`,
+  event_payment_due: (id) => `events/${id}`,
+  event_payment_late: (id) => `events/${id}`,
+  event_final_numbers: (id) => `events/${id}`,
+  event_follow_up: (id) => `events/${id}`,
+  event_enquiry: (id) => `events/${id}`,
+  event_quote_accepted: (id) => `events/${id}`,
+  event_feedback: (id) => `events/${id}`,
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -218,6 +249,7 @@ const GROUP_APP: Record<AlertGroup, string> = {
   stock: "stores",
   purchasing: "purchasing",
   outlets: "outlet",
+  events: "events",
   assigned: "manager",
   other: "manager",
 };
@@ -232,15 +264,16 @@ export function alertAppId(type: string): string {
  * owner and the general manager.
  */
 const ROLE_GROUPS: Record<string, AlertGroup[]> = {
-  "Front Desk": ["front_desk", "guest_services", "housekeeping"],
-  Housekeeping: ["housekeeping", "guest_services"],
-  Maintenance: ["maintenance", "assigned", "housekeeping", "guest_services"],
-  "F&B Staff": ["kitchen", "stock", "guest_services"],
-  Kitchen: ["kitchen", "stock", "guest_services"],
+  "Front Desk": ["front_desk", "guest_services", "housekeeping", "events"],
+  Housekeeping: ["housekeeping", "guest_services", "events"],
+  Maintenance: ["maintenance", "assigned", "housekeeping", "guest_services", "events"],
+  "F&B Staff": ["kitchen", "stock", "guest_services", "events"],
+  Kitchen: ["kitchen", "stock", "guest_services", "events"],
   Procurement: ["purchasing", "stock"],
-  "Store / Inventory": ["stock", "purchasing"],
-  Accounts: ["money", "purchasing"],
+  "Store / Inventory": ["stock", "purchasing", "events"],
+  Accounts: ["money", "purchasing", "events"],
   Cashier: ["money"],
+  Events: ["events", "money"],
   "HR Manager": ["other"],
 };
 

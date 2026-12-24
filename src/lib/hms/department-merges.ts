@@ -139,7 +139,7 @@ export const MERGE_PRESETS: { key: "large" | "small"; label: string; description
   },
 ];
 
-const CASH_TAKERS = ["Cashier", "Front Desk", "F&B Staff"];
+const CASH_TAKERS = ["Cashier", "Front Desk", "F&B Staff", "Events"];
 
 export type MergeWarning = { host: string; message: string };
 
@@ -193,6 +193,8 @@ function sectionLabels(department: string, outlets?: OutletLookup): string[] {
       return ["stock, receiving and counts"];
     case "HR Manager":
       return ["HR"];
+    case "Events":
+      return ["hall bookings and event payments"];
     case "Front Desk":
       return ["arrivals, reservations and check-out"];
     default:

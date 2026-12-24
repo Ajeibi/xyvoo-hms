@@ -8,7 +8,7 @@
  */
 
 export type ShiftMode = "required" | "optional" | "off";
-export type ShiftDepartment = "frontdesk" | "cashier" | "fb" | "kitchen" | "store" | "housekeeping" | "maintenance";
+export type ShiftDepartment = "frontdesk" | "cashier" | "fb" | "kitchen" | "store" | "housekeeping" | "maintenance" | "events";
 
 export type ShiftDepartmentInfo = {
   key: ShiftDepartment;
@@ -25,6 +25,7 @@ export type ShiftDepartmentInfo = {
 export const SHIFT_DEPARTMENTS: readonly ShiftDepartmentInfo[] = [
   { key: "frontdesk", label: "Front Desk", money: true, roles: ["Front Desk"], defaultMode: "required", moneyPath: (slug) => `/hms/${slug}/frontdesk/shift` },
   { key: "cashier", label: "Cashier", money: true, roles: ["Cashier"], defaultMode: "required", moneyPath: (slug) => `/hms/${slug}/cashier/shifts` },
+  { key: "events", label: "Events", money: true, roles: ["Events"], defaultMode: "required", moneyPath: (slug) => `/hms/${slug}/events/shift` },
   { key: "fb", label: "Food & Beverage", money: false, roles: ["F&B Staff"], defaultMode: "optional" },
   { key: "kitchen", label: "Kitchen", money: false, roles: ["Kitchen"], defaultMode: "optional" },
   { key: "store", label: "Store", money: false, roles: ["Store / Inventory"], defaultMode: "optional" },

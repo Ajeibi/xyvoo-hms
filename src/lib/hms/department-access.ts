@@ -85,7 +85,14 @@ export type HmsSectionKey =
   /** Points of sale the hotel creates: the admin list, and an outlet's own pages. The section alone is not
    * enough for an outlet page: it must also check the person holds that outlet (requireOutletAccess). */
   | "outlets"
-  | "outlet";
+  | "outlet"
+  /** Halls and events. "events" is the full booking desk; "events-money" sees a booking and records its payments;
+   * "events-sheet" sees only what to prepare, never a price. */
+  | "events"
+  | "events-money"
+  | "events-sheet"
+  | "events-reports"
+  | "events-settings";
 
 /**
  * Every Cashier screen is gated by these section keys, never by the role's name, so another department
@@ -243,6 +250,11 @@ const ADMIN_SECTIONS: HmsSectionKey[] = [
   "activity",
   "outlets",
   "outlet",
+  "events",
+  "events-money",
+  "events-sheet",
+  "events-reports",
+  "events-settings",
 ];
 
 export const DEPARTMENT_ROLE_SCOPES: Record<string, DepartmentScopeDefinition> = {
@@ -287,6 +299,7 @@ export const DEPARTMENT_ROLE_SCOPES: Record<string, DepartmentScopeDefinition> =
         label: "Folio & billing",
         path: `/hms/${slug}/frontdesk/folio`,
       },
+      { key: "fd-events", icon: "reservations", label: "Events", path: `/hms/${slug}/events/work` },
       { key: "fd-shift", icon: "accounts", label: "My shift", path: `/hms/${slug}/frontdesk/shift` },
       {
         key: "fd-checkout",
@@ -302,7 +315,7 @@ export const DEPARTMENT_ROLE_SCOPES: Record<string, DepartmentScopeDefinition> =
         path: `/hms/${slug}/notifications`,
       },
     ],
-    allowedSections: ["frontdesk", "reservations", "notifications", "guests", "reports"],
+    allowedSections: ["frontdesk", "reservations", "notifications", "guests", "reports", "events-money", "events-sheet"],
   },
   Housekeeping: {
     departmentRole: "Housekeeping",
@@ -316,6 +329,7 @@ export const DEPARTMENT_ROLE_SCOPES: Record<string, DepartmentScopeDefinition> =
       { key: "housekeeping-history", icon: "clipboardCheck", label: "History", path: `/hms/${slug}/housekeeping/history` },
       { key: "housekeeping-lost-found", icon: "clipboardCheck", label: "Lost & found", path: `/hms/${slug}/housekeeping/lost-found` },
       { key: "housekeeping-guest-requests", icon: "clipboardCheck", label: "Guest requests", path: `/hms/${slug}/housekeeping/guest-requests` },
+      { key: "housekeeping-events", icon: "reservations", label: "Events", path: `/hms/${slug}/events/work` },
       { key: "housekeeping-notifications", icon: "bell", label: "Notifications", path: `/hms/${slug}/notifications` },
     ],
     allowedSections: [
@@ -323,6 +337,7 @@ export const DEPARTMENT_ROLE_SCOPES: Record<string, DepartmentScopeDefinition> =
       "housekeeping-history",
       "housekeeping-lost-found",
       "housekeeping-guest-requests",
+      "events-sheet",
       "notifications",
     ],
   },
@@ -335,6 +350,7 @@ export const DEPARTMENT_ROLE_SCOPES: Record<string, DepartmentScopeDefinition> =
     settingsPath: (slug) => `/hms/${slug}/housekeeping/inspections`,
     navItems: (slug) => [
       { key: "housekeeping-inspections", icon: "clipboardCheck", label: "Inspections", path: `/hms/${slug}/housekeeping/inspections` },
+      { key: "inspection-events", icon: "reservations", label: "Events", path: `/hms/${slug}/events/work` },
       { key: "housekeeping-history", icon: "clipboardCheck", label: "History", path: `/hms/${slug}/housekeeping/history` },
       { key: "housekeeping-lost-found", icon: "clipboardCheck", label: "Lost & found", path: `/hms/${slug}/housekeeping/lost-found` },
       { key: "housekeeping-notifications", icon: "bell", label: "Notifications", path: `/hms/${slug}/notifications` },
@@ -343,6 +359,7 @@ export const DEPARTMENT_ROLE_SCOPES: Record<string, DepartmentScopeDefinition> =
       "housekeeping-inspections",
       "housekeeping-history",
       "housekeeping-lost-found",
+      "events-sheet",
       "notifications",
     ],
   },
@@ -369,8 +386,9 @@ export const DEPARTMENT_ROLE_SCOPES: Record<string, DepartmentScopeDefinition> =
         label: "Guest requests",
         path: `/hms/${slug}/restaurant-bar/guest-requests`,
       },
+      { key: "fb-events", icon: "reservations", label: "Events", path: `/hms/${slug}/events/work` },
     ],
-    allowedSections: ["restaurant-bar", "notifications"],
+    allowedSections: ["restaurant-bar", "events-sheet", "notifications"],
   },
   Kitchen: {
     departmentRole: "Kitchen",
@@ -383,8 +401,9 @@ export const DEPARTMENT_ROLE_SCOPES: Record<string, DepartmentScopeDefinition> =
       { key: "kitchen-live", icon: "dashboard", label: "Live orders", path: `/hms/${slug}/kitchen` },
       { key: "kitchen-menu", icon: "inventory", label: "Menu", path: `/hms/${slug}/kitchen/menu` },
       { key: "kitchen-history", icon: "reservations", label: "Order history", path: `/hms/${slug}/kitchen/history` },
+      { key: "kitchen-events", icon: "reservations", label: "Events", path: `/hms/${slug}/events/work` },
     ],
-    allowedSections: ["kitchen", "notifications"],
+    allowedSections: ["kitchen", "events-sheet", "notifications"],
   },
   Maintenance: {
     departmentRole: "Maintenance",
@@ -395,9 +414,10 @@ export const DEPARTMENT_ROLE_SCOPES: Record<string, DepartmentScopeDefinition> =
     settingsPath: (slug) => `/hms/${slug}/maintenance/settings`,
     navItems: (slug) => [
       { key: "maintenance-dashboard", icon: "dashboard", label: "Dashboard", path: `/hms/${slug}/maintenance` },
+      { key: "maintenance-events", icon: "reservations", label: "Events", path: `/hms/${slug}/events/work` },
       { key: "maintenance-settings", icon: "settings", label: "Settings", path: `/hms/${slug}/maintenance/settings` },
     ],
-    allowedSections: ["maintenance", "maintenance-settings", "notifications"],
+    allowedSections: ["maintenance", "maintenance-settings", "events-sheet", "notifications"],
   },
   Procurement: {
     departmentRole: "Procurement",
@@ -460,6 +480,7 @@ export const DEPARTMENT_ROLE_SCOPES: Record<string, DepartmentScopeDefinition> =
       { key: "inventory-counts", icon: "clipboardCheck", label: "Stock counts", path: `/hms/${slug}/inventory/counts` },
       { key: "inventory-waste", icon: "trash2", label: "Waste & spoilage", path: `/hms/${slug}/inventory/waste` },
       { key: "inventory-reports", icon: "revenue", label: "Reports", path: `/hms/${slug}/inventory/reports` },
+      { key: "inventory-events", icon: "reservations", label: "Events", path: `/hms/${slug}/events/work` },
     ],
     allowedSections: [
       "inventory",
@@ -470,6 +491,7 @@ export const DEPARTMENT_ROLE_SCOPES: Record<string, DepartmentScopeDefinition> =
       "inventory-counts",
       "inventory-waste",
       "inventory-reports",
+      "events-sheet",
       "notifications",
     ],
   },
@@ -505,6 +527,7 @@ export const DEPARTMENT_ROLE_SCOPES: Record<string, DepartmentScopeDefinition> =
       { key: "accounts-exports", icon: "clipboardCheck", label: "Exports", path: `/hms/${slug}/accounts/exports` },
       { key: "accounts-department-pnl", icon: "clipboardCheck", label: "Department P&L", path: `/hms/${slug}/accounts/department-pnl` },
       { key: "accounts-integrations", icon: "clipboardCheck", label: "Integrations", path: `/hms/${slug}/accounts/integrations` },
+      { key: "accounts-events", icon: "reservations", label: "Halls & events", path: `/hms/${slug}/events/work` },
       { key: "accounts-cashups", icon: "clipboardCheck", label: "Cashier cash-ups", path: `/hms/${slug}/cashier/reconciliation` },
       { key: "accounts-settings", icon: "settings", label: "Settings", path: `/hms/${slug}/accounts/settings` },
     ],
@@ -536,6 +559,9 @@ export const DEPARTMENT_ROLE_SCOPES: Record<string, DepartmentScopeDefinition> =
       "accounts-settings",
       // Accounts accepts the cashiers' daily cash-ups; nothing else of the Cashier.
       "cashier-reconciliation",
+      "events-money",
+      "events-sheet",
+      "events-reports",
       "reports",
       "notifications",
     ],
@@ -551,13 +577,14 @@ export const DEPARTMENT_ROLE_SCOPES: Record<string, DepartmentScopeDefinition> =
       { key: "cashier-home", icon: "dashboard", label: "Overview", path: `/hms/${slug}/cashier` },
       { key: "cashier-folios", icon: "accounts", label: "Settle folios", path: `/hms/${slug}/cashier/folios` },
       { key: "cashier-receipts", icon: "clipboardCheck", label: "Receipts", path: `/hms/${slug}/cashier/receipts` },
+      { key: "cashier-events", icon: "reservations", label: "Event payments", path: `/hms/${slug}/events/work` },
       { key: "cashier-shifts", icon: "arrowLeftRight", label: "Shifts & cash-up", path: `/hms/${slug}/cashier/shifts` },
       { key: "cashier-reconciliation", icon: "clipboardCheck", label: "Reconciliation", path: `/hms/${slug}/cashier/reconciliation` },
       { key: "cashier-reports", icon: "revenue", label: "Reports", path: `/hms/${slug}/cashier/reports` },
       { key: "cashier-notifications", icon: "bell", label: "Notifications", path: `/hms/${slug}/notifications` },
       { key: "cashier-settings", icon: "settings", label: "Settings", path: `/hms/${slug}/cashier/settings` },
     ],
-    allowedSections: [...CASHIER_SECTIONS, "notifications"],
+    allowedSections: [...CASHIER_SECTIONS, "events-money", "events-sheet", "notifications"],
   },
   "HR Manager": {
     departmentRole: "HR Manager",
@@ -572,7 +599,29 @@ export const DEPARTMENT_ROLE_SCOPES: Record<string, DepartmentScopeDefinition> =
     ],
     allowedSections: ["hr", "hr-settings", "notifications"],
   },
+  Events: {
+    departmentRole: "Events",
+    roleLabel: "Events",
+    homeSection: "events",
+    settingsSection: "events-settings",
+    homePath: (slug) => `/hms/${slug}/events`,
+    settingsPath: (slug) => `/hms/${slug}/events/setup`,
+    navItems: (slug) => eventsNavItems(slug),
+    allowedSections: ["events", "events-money", "events-sheet", "events-reports", "events-settings", "notifications"],
+  },
 };
+
+/** The Events menu. The admin gets the same pages as tabs inside the Events screens. */
+export function eventsNavItems(slug: string): HmsNavItem[] {
+  return [
+    { key: "events-calendar", icon: "reservations", label: "Bookings", path: `/hms/${slug}/events` },
+    { key: "events-work", icon: "clipboardCheck", label: "Event sheets", path: `/hms/${slug}/events/work` },
+    { key: "events-shift", icon: "accounts", label: "My shift", path: `/hms/${slug}/events/shift` },
+    { key: "events-reports", icon: "revenue", label: "Reports", path: `/hms/${slug}/events/reports` },
+    { key: "events-notifications", icon: "bell", label: "Notifications", path: `/hms/${slug}/notifications` },
+    { key: "events-setup", icon: "settings", label: "Halls and prices", path: `/hms/${slug}/events/setup` },
+  ];
+}
 
 /**
  * The admin / GM menu. Each point of sale the hotel created shows as a department of its own, by name, in place of
@@ -700,6 +749,12 @@ function adminNavItems(slug: string): HmsNavItem[] {
       icon: "revenue",
       label: "Revenue",
       path: `/hms/${slug}/revenue`,
+    },
+    {
+      key: "events",
+      icon: "reservations",
+      label: "Halls & Events",
+      path: `/hms/${slug}/events`,
     },
     {
       key: "outlets",

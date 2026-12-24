@@ -199,7 +199,7 @@ export async function endDutyShift(
  * Called when a money shift opens: the person's duty row gets the drawer, or one is started for it. Best effort, so a
  * hotel that hasn't run the migration yet still opens drawers.
  */
-export async function linkMoneyShiftOpened(service: SupabaseClient, p: { tenantId: string; userId: string; userName: string; cashSessionId: string; department: "frontdesk" | "cashier" }) {
+export async function linkMoneyShiftOpened(service: SupabaseClient, p: { tenantId: string; userId: string; userName: string; cashSessionId: string; department: "frontdesk" | "cashier" | "events" }) {
   try {
     const open = await getOpenDutyShift(service, p.tenantId, p.userId);
     if (open) {

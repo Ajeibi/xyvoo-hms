@@ -7,8 +7,8 @@ import { addAdjustment, addShiftEvent, closeShift, getHandover, getOpenShift, ge
 import type { HmsSectionKey } from "@/lib/hms/department-access";
 import { loadShiftSettings, openDeskDrawer } from "@/lib/hms/shifts/money-shift";
 
-/** The Cashier and the Front Desk work their money shifts on the same engine and screens. */
-const SHIFT_SECTIONS: HmsSectionKey[] = ["cashier-shifts", "frontdesk"];
+/** The Cashier, the Front Desk and Events work their money shifts on the same engine and screens. */
+const SHIFT_SECTIONS: HmsSectionKey[] = ["cashier-shifts", "frontdesk", "events"];
 
 /**
  * GET  /api/hotel/cashier/shift?slug=            the caller's shift (figures, events), the handover and the hotel's settings
@@ -38,7 +38,7 @@ export async function GET(req: Request) {
   });
 }
 
-const Open = z.object({ slug: z.string().min(1), action: z.literal("open"), openingBalance: z.coerce.number().min(0), carriedFromSessionId: z.string().uuid().nullish(), place: z.enum(["desk", "cashier"]).optional() });
+const Open = z.object({ slug: z.string().min(1), action: z.literal("open"), openingBalance: z.coerce.number().min(0), carriedFromSessionId: z.string().uuid().nullish(), place: z.enum(["desk", "cashier", "events"]).optional() });
 const Event = z.object({ slug: z.string().min(1), action: z.literal("event"), kind: z.enum(["paid_in", "paid_out", "drop"]), amount: z.coerce.number().positive(), reason: z.string().min(1).max(200) });
 const Close = z.object({
   slug: z.string().min(1),

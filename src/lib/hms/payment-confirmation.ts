@@ -3,6 +3,7 @@ import { verifyPersonalApproval, logFailedApproval } from "@/lib/hms/approvals";
 import { lookupActorSnapshot } from "@/lib/hms/audit";
 import { sendAlert } from "@/lib/hms/alerts";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
+import { rejectEventPayment } from "@/lib/hms/events/money";
 import {
   CONFIRM_METHOD_LABEL,
   NO_CONFIRMATION_RULES,
@@ -98,7 +99,7 @@ const round = (n: number) => Math.round(n * 100) / 100;
 const ROW_COLUMNS =
   "id,tenant_id,source,source_id,reservation_id,place,method,amount,reference,mode,state,guest_name,room_code,confirmation_code,asked_by,asked_at,decided_by,decided_at,reason,fallback_used,fallback_by,fallback_at,used_at,settled_at,settled_by,reversal_line_id";
 
-export type ConfirmSource = "deposit" | "folio_payment" | "outlet_sale";
+export type ConfirmSource = "deposit" | "folio_payment" | "outlet_sale" | "event_payment";
 
 export type ConfirmationRow = {
   id: string;
@@ -159,7 +160,7 @@ export async function confirmationStatus(db: SupabaseClient, tenantId: string, i
   return statusOf(row, rules);
 }
 
-const placeWords = (place: string) => (place === "check_in" ? "check-in" : place === "checkout" ? "checkout" : place.startsWith("outlet") ? "an outlet" : "the guest bill");
+const placeWords = (place: string) => (place === "check_in" ? "check-in" : place === "checkout" ? "checkout" : place.startsWith("outlet") ? "an outlet" : place === "event" ? "Events" : "the guest bill");
 const guestWords = (r: Pick<ConfirmationRow, "guest_name" | "room_code">) =>
   `${r.guest_name ?? "a guest"}${r.room_code ? `, room ${r.room_code}` : ""}`;
 
@@ -223,7 +224,7 @@ async function alertDecided(row: ConfirmationRow, state: "confirmed" | "rejected
     body:
       row.source === "outlet_sale"
         ? `Accounting rejected a sale payment at an outlet${reason ? `: ${reason}` : ""}. The sale stays on record; collect the money again or void the sale.`
-        : `Accounting rejected the payment for ${guestWords(row)}${reason ? `: ${reason}` : ""}.${reversed ? " It was taken off the bill, so the guest owes it again." : ""}`,
+        : `Accounting rejected the payment for ${guestWords(row)}${reason ? `: ${reason}` : ""}.${reversed ? ` It was taken off the bill, so ${row.source === "event_payment" ? "the customer" : "the guest"} owes it again.` : ""}`,
     severity: "critical",
     entityType: row.reservation_id ? "reservation" : "payment_confirmation",
     entityId: row.reservation_id ?? row.id,
@@ -557,7 +558,22 @@ export async function decidePaymentConfirmation(
   if (!moved) return { ok: false, status: 409, error: "Someone else just decided this payment. Refresh the list." };
 
   let reversed = false;
-  if (to === "rejected") reversed = await reverseOnBill(service, row, args.userId, reason);
+  if (to === "rejected") {
+    try {
+      reversed = await reverseOnBill(service, row, args.userId, reason);
+    } catch (e) {
+      // The event still counts this money, so the rejection is undone rather than leaving the two out of step.
+      console.error("[payment-confirmation] event payment not taken off", e);
+      const { error: undoError } = await service
+        .schema("hotel")
+        .from("payment_confirmations")
+        .update({ state: row.state, decided_by: row.decided_by, decided_at: row.decided_at, reason: row.reason, settled_at: row.settled_at, settled_by: row.settled_by, updated_at: new Date().toISOString() })
+        .eq("id", row.id)
+        .eq("state", to);
+      if (undoError) console.error("[payment-confirmation] rejection not undone", undoError);
+      return { ok: false, status: 503, error: "The payment couldn't be taken off the event, so it was not rejected. Try again." };
+    }
+  }
 
   await writeAuditLog({
     tenantId: args.tenantId,
@@ -581,6 +597,8 @@ export async function decidePaymentConfirmation(
  */
 async function reverseOnBill(service: SupabaseClient, row: ConfirmationRow, userId: string, reason: string | null): Promise<boolean> {
   if (!row.source_id || row.reversal_line_id || row.source === "outlet_sale") return false;
+  // An event payment is not on a guest bill: it is marked rejected on the event and its posting is reversed.
+  if (row.source === "event_payment") return rejectEventPayment(service, { tenantId: row.tenant_id, paymentId: row.source_id, userId, reason });
   let lineId: string | null = null;
   let depositId: string | null = null;
   if (row.source === "deposit") {
@@ -812,7 +830,7 @@ export async function listPaymentConfirmations(
       fallbackUsed: r.fallback_used,
       fallbackBy: name(r.fallback_by),
       settledAt: r.settled_at,
-      reversed: Boolean(r.reversal_line_id),
+      reversed: Boolean(r.reversal_line_id) || (r.source === "event_payment" && r.state === "rejected"),
     })),
   };
 }

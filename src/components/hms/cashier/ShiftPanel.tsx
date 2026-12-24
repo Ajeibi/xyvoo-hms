@@ -41,7 +41,7 @@ export function ShiftPanel({
   suggestedFloat: number;
   compact?: boolean;
   /** Where the shift is worked: the front desk can share one drawer (hotel setting). */
-  place?: "desk" | "cashier";
+  place?: "desk" | "cashier" | "events";
   sharedDeskDrawer?: boolean;
   /** Someone else has the desk's shared drawer open. */
   deskDrawerHolder?: string | null;

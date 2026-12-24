@@ -10,7 +10,7 @@ const naira = (n: number) => `₦${n.toLocaleString("en-NG", { maximumFractionDi
 const clock = (iso: string) => new Date(iso).toLocaleTimeString("en-NG", { hour: "2-digit", minute: "2-digit", timeZone: "Africa/Lagos" });
 
 /** Where the desk waits (CP-12): check-in, checkout, the guest bill or an outlet till. Only the words change. */
-export type WaitPlace = "check_in" | "checkout" | "guest_bill" | "outlet";
+export type WaitPlace = "check_in" | "checkout" | "guest_bill" | "outlet" | "event";
 
 const WORDS: Record<
   WaitPlace,
@@ -58,6 +58,17 @@ const WORDS: Record<
     pendingText: "The sale can be completed now with the payment pending. Accounting still checks it later.",
     managerText: "can approve the payment now with their PIN. Accounting still checks it later.",
     opensPending: "the sale can be completed as pending.",
+    opensManager: "can approve it with their PIN.",
+  },
+  event: {
+    before: "before it goes on the event's bill",
+    going: "Recording the payment…",
+    busy: "Recording…",
+    approve: "Approve and record",
+    pending: "Record as pending",
+    pendingText: "The payment can go on the event's bill now as pending. Accounting still checks it later.",
+    managerText: "can approve the payment now with their PIN. Accounting still checks it later.",
+    opensPending: "the payment can go on the bill as pending.",
     opensManager: "can approve it with their PIN.",
   },
 };

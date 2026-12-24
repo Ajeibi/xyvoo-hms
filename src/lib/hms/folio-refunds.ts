@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { eventCashInSession, eventMoneyTaken } from "@/lib/hms/events/drawer";
 import { computeLegBalance, type FolioLineRow, type FolioSplitLeg } from "@/lib/hms/folio";
 import { requireMoneyShift } from "@/lib/hms/shifts/money-shift";
 import { postJournalEntry } from "@/lib/hms/journal-entries";
@@ -226,12 +227,13 @@ export async function settleDeposit(
  * bills and as deposits, less cash given back from bills and from deposits.
  */
 export async function expectedCashInFloat(supabase: SupabaseClient, session: { id: string; opening_balance: number | string }) {
-  const [{ data: folioLines }, { data: depositsIn }, { data: depositsOut }, events] = await Promise.all([
+  const [{ data: folioLines }, { data: depositsIn }, { data: depositsOut }, events, hallCash] = await Promise.all([
     supabase.schema("hotel").from("folio_transactions").select("kind,amount").eq("cash_float_session_id", session.id).in("kind", ["payment", "refund"]).is("voided_at", null),
     supabase.schema("hotel").from("reservation_deposits").select("amount").eq("cash_float_session_id", session.id),
     supabase.schema("hotel").from("reservation_deposits").select("amount").eq("settle_cash_float_session_id", session.id).eq("status", "refunded"),
     // Paid-ins, paid-outs and drops during the shift (the Cashier department); absent until its migration has run.
     supabase.schema("hotel").from("cashier_shift_events").select("kind,amount").eq("shift_id", session.id),
+    eventCashInSession(supabase, session.id),
   ]);
   let cash = Number(session.opening_balance) || 0;
   for (const l of folioLines ?? []) {
@@ -243,7 +245,7 @@ export async function expectedCashInFloat(supabase: SupabaseClient, session: { i
   if (!events.error) {
     for (const e of events.data ?? []) cash += (e.kind === "paid_in" ? 1 : -1) * Math.abs(Number(e.amount) || 0);
   }
-  return roundMoney(cash);
+  return roundMoney(cash + hallCash);
 }
 
 export type CardTakings = { bills: number; deposits: number; restaurant: number; refunds: number; total: number };
@@ -254,10 +256,12 @@ export function sumCardTakings(input: {
   depositsIn: { amount: number | string }[];
   depositsOut: { amount: number | string }[];
   fbOrders: { subtotal: number | string }[];
+  /** Halls and events: what was taken and given back on the machine. Counted with the bills. */
+  events?: { taken: number; givenBack: number };
 }): CardTakings {
   const abs = (v: number | string) => Math.abs(Number(v) || 0);
-  let bills = 0;
-  let refunds = 0;
+  let bills = input.events?.taken ?? 0;
+  let refunds = input.events?.givenBack ?? 0;
   for (const l of input.folioLines) {
     if (l.kind === "payment") bills += abs(l.amount);
     else if (l.kind === "refund") refunds += abs(l.amount);
@@ -298,13 +302,14 @@ export async function expectedCardInFloat(
     // Money given back counts for whoever gave it back, not whoever took the deposit.
     depOut = depOut.eq("settled_by", person);
   }
-  const [{ data: folioLines }, { data: depositsIn }, { data: depositsOut }, { data: fbOrders }] = await Promise.all([
+  const [{ data: folioLines }, { data: depositsIn }, { data: depositsOut }, { data: fbOrders }, events] = await Promise.all([
     lines,
     depIn,
     depOut,
     person
       ? Promise.resolve({ data: [] as { subtotal: number }[] })
       : supabase.schema("hotel").from("fb_orders").select("subtotal").eq("tenant_id", t).eq("status", "closed").in("settlement_method", ["card", "pos"]).gte("closed_at", from).lt("closed_at", until),
+    eventMoneyTaken(supabase, { tenantId: t, method: "pos", userId: person, from, until }),
   ]);
-  return sumCardTakings({ folioLines: folioLines ?? [], depositsIn: depositsIn ?? [], depositsOut: depositsOut ?? [], fbOrders: fbOrders ?? [] });
+  return sumCardTakings({ folioLines: folioLines ?? [], depositsIn: depositsIn ?? [], depositsOut: depositsOut ?? [], fbOrders: fbOrders ?? [], events });
 }

@@ -38,6 +38,11 @@ import { getDashboardTourStatus } from "@/lib/hms/tour";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { OutletsTodayCard } from "@/components/hms/outlets/OutletsTodayCard";
 import { postingDate } from "@/lib/hms/business-date";
+import { EventsTodayCard } from "@/components/hms/events/EventsTodayCard";
+import { todayFor } from "@/lib/hms/events/bookings";
+import { eventsAtAGlance } from "@/lib/hms/events/reports";
+import { loadHalls } from "@/lib/hms/events/spaces";
+import { systemCtx } from "@/lib/hms/events/sweep";
 import { loadOutletsDay } from "@/lib/hms/outlet-reports";
 
 export const metadata: Metadata = {
@@ -71,6 +76,16 @@ export default async function HMSDashboardPage({ params }: { params: Promise<{ s
           const service = createServerSupabaseClient();
           const date = await postingDate(service, tenant.id);
           return { date, rows: await loadOutletsDay(service, tenant.id, date) };
+        })().catch(() => null)
+      : null;
+  // Halls and events, only for hotels that have a hall (hidden if the tables aren't there yet).
+  const eventsGlance =
+    tenant && setupSummary.isOwnerOrAdmin
+      ? await (async () => {
+          const service = createServerSupabaseClient();
+          if (!(await loadHalls(service, tenant.id)).length) return null;
+          const ctx = await systemCtx(service, tenant.id, pricingSetup.currency);
+          return eventsAtAGlance(ctx, todayFor(ctx));
         })().catch(() => null)
       : null;
   const showWebsiteCard =
@@ -151,6 +166,7 @@ export default async function HMSDashboardPage({ params }: { params: Promise<{ s
 
         <div className="mt-6 space-y-4">
           {showWebsiteCard ? <HMSWebsiteCard slug={slug} /> : null}
+          {eventsGlance ? <EventsTodayCard slug={slug} glance={eventsGlance} /> : null}
           {outletsToday?.rows.length ? <OutletsTodayCard slug={slug} date={outletsToday.date} rows={outletsToday.rows} currency={pricingSetup.currency} /> : null}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-5 py-4 shadow-sm">
             <p className="text-sm text-slate-600">

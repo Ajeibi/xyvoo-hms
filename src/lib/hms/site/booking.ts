@@ -17,8 +17,8 @@ export async function hotelSlugForRequest(request: Request, resolve: (host: stri
   try {
     const url = new URL(referer);
     if (url.host !== request.headers.get("host")) return null;
-    // The website (/stay/<hotel>) and in-room ordering (/order/<hotel>) on the platform domain.
-    return url.pathname.match(/^\/(?:stay|order)\/([a-z0-9-]{1,63})(?:\/|$)/i)?.[1].toLowerCase() ?? null;
+    // The website (/stay/<hotel>) in-room ordering (/order/<hotel>) and the halls page (/halls/<hotel>) on the platform domain.
+    return url.pathname.match(/^\/(?:stay|order|halls)\/([a-z0-9-]{1,63})(?:\/|$)/i)?.[1].toLowerCase() ?? null;
   } catch {
     return null;
   }

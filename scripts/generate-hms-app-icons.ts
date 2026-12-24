@@ -21,6 +21,7 @@ const OUT = path.join(ROOT, "public/images/apps");
 const GLYPHS: Record<HmsAppId, string> = {
   reception: `<path d="M3 18h18M5 18a7 7 0 0 1 14 0M12 11V8M10 8h4"/>`,
   housekeeping: `<path d="M3 19V7M3 14h18v5M21 14v-2a3 3 0 0 0-3-3h-7v5"/><circle cx="7" cy="11" r="1.6"/>`,
+  events: `<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M12 12.5l1.1 2.2 2.4.35-1.75 1.7.4 2.4L12 18l-2.15 1.15.4-2.4-1.75-1.7 2.4-.35z"/>`,
   restaurant: `<path d="M7 3v8M4 3v5a3 3 0 0 0 6 0V3M7 11v10M17 21V3c-2.5 1.5-3.5 5-3.5 9H17"/>`,
   kitchen: `<path d="M6.5 14a4 4 0 0 1 .8-7.8 5 5 0 0 1 9.4 0 4 4 0 0 1 .8 7.8V20h-11zM6.5 17h11"/>`,
   maintenance: `<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94z"/>`,

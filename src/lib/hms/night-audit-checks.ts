@@ -6,6 +6,7 @@ import { splitNoShows } from "@/lib/hms/night-audit-no-shows";
 import { getNightAuditSettings } from "@/lib/hms/night-audit-settings";
 import { openAttentionForAudit } from "@/lib/hms/attention";
 import { ATTENTION_AREA_LABEL, attentionAreaForKind } from "@/lib/hms/attention-rules";
+import { eventsForAudit } from "@/lib/hms/events/audit";
 
 /*
  * What to look at before a day is closed. Each check is either a blocker (the audit can't be
@@ -326,6 +327,17 @@ export async function runAuditChecks(service: SupabaseClient, tenantId: string, 
   );
 
   checks.push(await roomOrdersCheck(service, tenantId, end));
+  checks.push(
+    build(
+      "events",
+      "Halls and events to finish",
+      (await eventsForAudit(service, tenantId, auditDate, info.timeZone)) ?? [],
+      "warning",
+      "Close events that are over so their income is right, and ask for payments that are late before the event starts.",
+      "Every past event is closed and no coming event is late with a payment.",
+      "events",
+    ),
+  );
   checks.push(await attentionCheck(service, tenantId, end));
   checks.push(await devicesCheck(service, tenantId, end, info.timeZone, settings.blockOnUnsyncedDevices, now));
 

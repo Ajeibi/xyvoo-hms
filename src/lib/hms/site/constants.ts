@@ -43,11 +43,15 @@ export const HOTEL_PASSTHROUGH_PREFIXES = ["/api/", "/_next/", "/template-previe
  */
 export const HOTEL_ORDER_PREFIX = "/order";
 
+/** The halls page and its enquiry form, also a Next page (src/app/halls/[slug]). */
+export const HOTEL_HALLS_PREFIX = "/halls";
+
 /** Internal path a request on a hotel's subdomain is served from. Null means serve the path unchanged. */
 export function hotelRewritePath(slug: string, pathname: string): string | null {
   if (HOTEL_PASSTHROUGH_PREFIXES.some((prefix) => pathname.startsWith(prefix))) return null;
   if (pathname === HOTEL_ORDER_PREFIX || pathname.startsWith(`${HOTEL_ORDER_PREFIX}/`)) {
     return `${HOTEL_ORDER_PREFIX}/${slug}${pathname.slice(HOTEL_ORDER_PREFIX.length)}`;
   }
+  if (pathname === HOTEL_HALLS_PREFIX) return `${HOTEL_HALLS_PREFIX}/${slug}`;
   return pathname === "/" ? `/stay/${slug}` : `/stay/${slug}${pathname}`;
 }

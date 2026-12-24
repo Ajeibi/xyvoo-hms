@@ -9,6 +9,7 @@ import { isOutletKey } from "@/lib/hms/outlet-keys";
 export const HMS_APP_IDS = [
   "reception",
   "housekeeping",
+  "events",
   "restaurant",
   "kitchen",
   "maintenance",
@@ -93,6 +94,21 @@ const DEFINITIONS: readonly AppDefinition[] = [
     shortcuts: [
       { name: "My tasks", shortName: "My tasks", path: "/housekeeping/my-tasks" },
       { name: "Guest requests", shortName: "Requests", path: "/housekeeping/guest-requests" },
+    ],
+    categories: ["business", "productivity"],
+  },
+  {
+    id: "events",
+    name: "XYVOO EVENTS",
+    shortName: "Events",
+    description: "Halls and events: bookings, quotes, payments and event sheets.",
+    themeColor: "#7E22CE",
+    backgroundColor: "#F5ECFC",
+    orientation: "any",
+    departmentRoles: ["Events"],
+    shortcuts: [
+      { name: "New event", shortName: "New event", path: "/events/new" },
+      { name: "Event sheets", shortName: "Sheets", path: "/events/work" },
     ],
     categories: ["business", "productivity"],
   },

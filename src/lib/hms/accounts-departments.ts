@@ -1,5 +1,5 @@
 /** Same cost-centre vocabulary as Procurement's purchase-order form (Kitchen/Bar/Housekeeping/
- * Front Desk/Engineering/Procurement/Other), plus Accounts itself as a valid cost centre.
+ * Front Desk/Engineering/Procurement/Other), plus Accounts and Events as valid cost centres.
  * Lives in its own module so client components can import it without pulling in server-only code. */
 export const ACCOUNTS_DEPARTMENTS = [
   "Kitchen",
@@ -9,6 +9,7 @@ export const ACCOUNTS_DEPARTMENTS = [
   "Engineering",
   "Procurement",
   "Accounts",
+  "Events",
   "Other",
 ] as const;
 
