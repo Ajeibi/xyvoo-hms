@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
+import { INVENTORY_DENIED, INVENTORY_SECTIONS, requireHotelApiSection } from "@/lib/hms/hotel-api-auth";
 import { cancelRequisition } from "@/lib/hms/inventory-requisitions";
 
 const PatchSchema = z.object({ slug: z.string().min(1) });
@@ -9,7 +9,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   try {
     const { id } = await params;
     const body = PatchSchema.parse(await req.json());
-    const auth = await requireHotelApiMember(body.slug);
+    const auth = await requireHotelApiSection(body.slug, INVENTORY_SECTIONS, INVENTORY_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const { error } = await cancelRequisition(auth.service, auth.tenant.id, id);

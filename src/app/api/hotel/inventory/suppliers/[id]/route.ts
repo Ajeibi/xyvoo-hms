@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
+import { INVENTORY_DENIED, INVENTORY_SECTIONS, requireHotelApiSection } from "@/lib/hms/hotel-api-auth";
 import { deleteSupplier, updateSupplier } from "@/lib/hms/inventory-items";
 
 const PatchSchema = z.object({
@@ -17,7 +17,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   try {
     const { id } = await params;
     const body = PatchSchema.parse(await req.json());
-    const auth = await requireHotelApiMember(body.slug);
+    const auth = await requireHotelApiSection(body.slug, INVENTORY_SECTIONS, INVENTORY_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const { supplier, error } = await updateSupplier(auth.service, auth.tenant.id, id, {
@@ -48,7 +48,7 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
     const { id } = await params;
     const url = new URL(req.url);
     const body = DeleteSchema.parse({ slug: url.searchParams.get("slug") });
-    const auth = await requireHotelApiMember(body.slug);
+    const auth = await requireHotelApiSection(body.slug, INVENTORY_SECTIONS, INVENTORY_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const { error } = await deleteSupplier(auth.service, auth.tenant.id, id);

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
+import { PROCUREMENT_DENIED, PROCUREMENT_SECTIONS, requireHotelApiSection } from "@/lib/hms/hotel-api-auth";
 import { recordPurchaseOrderInvoice } from "@/lib/hms/procurement-orders";
 
 const PostSchema = z.object({
@@ -13,7 +13,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   try {
     const { id } = await params;
     const body = PostSchema.parse(await req.json());
-    const auth = await requireHotelApiMember(body.slug);
+    const auth = await requireHotelApiSection(body.slug, PROCUREMENT_SECTIONS, PROCUREMENT_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const result = await recordPurchaseOrderInvoice(auth.service, auth.tenant.id, id, {

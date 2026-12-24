@@ -87,8 +87,8 @@ export async function requireHotelApiMember(slug: string) {
  * that says a HOD has to do it, unless `approvalPin` is a HOD's own PIN (then it goes ahead and the log names the approver).
  * Pass `sections` to also require the section, as requireHotelApiSection does.
  */
-export async function requireHotelApiCapability(slug: string, action: HodAction, sections?: HmsSectionKey[], approvalPin?: string) {
-  const auth = sections ? await requireHotelApiSection(slug, sections) : await requireHotelApiMember(slug);
+export async function requireHotelApiCapability(slug: string, action: HodAction, sections?: HmsSectionKey[], approvalPin?: string, deniedMessage?: string) {
+  const auth = sections ? await requireHotelApiSection(slug, sections, deniedMessage) : await requireHotelApiMember(slug);
   if ("error" in auth) return auth;
   const allowed = await canDoWithoutApproval(auth.service, {
     tenantId: auth.tenant.id,
@@ -140,3 +140,37 @@ export const FRONT_DESK_ACTION_DENIED = "Only the front desk can do this. Ask a 
 /** Hotel-wide settings (the Settings screen): owners and full-access admins. */
 export const SETTINGS_SECTIONS: HmsSectionKey[] = ["settings"];
 export const SETTINGS_DENIED = "Only an owner or the general manager can change hotel settings.";
+
+/** Stock: every Inventory screen. Anyone else in the hotel gets a 403, the same as when they open the screens. */
+export const INVENTORY_SECTIONS: HmsSectionKey[] = [
+  "inventory",
+  "inventory-stock",
+  "inventory-receiving",
+  "inventory-requisitions",
+  "inventory-transfers",
+  "inventory-counts",
+  "inventory-waste",
+  "inventory-reports",
+  "inventory-settings",
+];
+export const INVENTORY_DENIED = "Only the stores team can use Inventory. Ask a manager if you need to.";
+
+/** Reading the list of stock items: Inventory, plus the menu screens that pick a dish's ingredients from it. */
+export const STOCK_ITEM_READ_SECTIONS: HmsSectionKey[] = [...INVENTORY_SECTIONS, "restaurant-bar", "restaurant-bar-settings", "outlet"];
+
+/** Buying: every Procurement screen. */
+export const PROCUREMENT_SECTIONS: HmsSectionKey[] = [
+  "procurement",
+  "procurement-vendors",
+  "procurement-requisitions",
+  "procurement-orders",
+  "procurement-receiving",
+  "procurement-budgets",
+  "procurement-reports",
+  "procurement-settings",
+];
+export const PROCUREMENT_DENIED = "Only the purchasing team can use Procurement. Ask a manager if you need to.";
+
+/** The spending limits that decide who approves an order: shown in Procurement's settings and in Accounts' settings. */
+export const SPENDING_LIMIT_SECTIONS: HmsSectionKey[] = ["procurement-settings", "accounts-settings"];
+export const SPENDING_LIMIT_DENIED = "Only purchasing or accounts can see or change spending limits.";

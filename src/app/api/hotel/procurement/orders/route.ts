@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
+import { PROCUREMENT_DENIED, PROCUREMENT_SECTIONS, requireHotelApiSection } from "@/lib/hms/hotel-api-auth";
 import { createPurchaseOrder, listPurchaseOrders } from "@/lib/hms/procurement-orders";
 import type { PurchaseOrderStatus } from "@/lib/hms/procurement-types";
 import { normalizePricingSetup } from "@/lib/hms/room-pricing";
@@ -31,7 +31,7 @@ export async function GET(req: Request) {
       status: url.searchParams.get("status") ?? undefined,
       limit: url.searchParams.get("limit") ?? undefined,
     });
-    const auth = await requireHotelApiMember(query.slug);
+    const auth = await requireHotelApiSection(query.slug, PROCUREMENT_SECTIONS, PROCUREMENT_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const status = query.status
@@ -74,7 +74,7 @@ const PostSchema = z.object({
 export async function POST(req: Request) {
   try {
     const body = PostSchema.parse(await req.json());
-    const auth = await requireHotelApiMember(body.slug);
+    const auth = await requireHotelApiSection(body.slug, PROCUREMENT_SECTIONS, PROCUREMENT_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     // An order in another currency needs its rate, or its goods would enter stock at the wrong cost. In the hotel's own there is none.

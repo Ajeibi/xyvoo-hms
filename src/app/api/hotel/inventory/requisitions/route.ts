@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
+import { INVENTORY_DENIED, INVENTORY_SECTIONS, requireHotelApiSection } from "@/lib/hms/hotel-api-auth";
 import { createRequisition, listRequisitionPage } from "@/lib/hms/inventory-requisitions";
 import { isAdminLikeRole } from "@/lib/hms/department-access";
 import type { InventoryRequisitionStatus } from "@/lib/hms/inventory-types";
@@ -33,7 +33,7 @@ export async function GET(req: Request) {
       limit: url.searchParams.get("limit") ?? undefined,
     });
 
-    const auth = await requireHotelApiMember(query.slug);
+    const auth = await requireHotelApiSection(query.slug, INVENTORY_SECTIONS, INVENTORY_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const status = query.status
@@ -75,7 +75,7 @@ const PostSchema = z.object({
 export async function POST(req: Request) {
   try {
     const body = PostSchema.parse(await req.json());
-    const auth = await requireHotelApiMember(body.slug);
+    const auth = await requireHotelApiSection(body.slug, INVENTORY_SECTIONS, INVENTORY_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const canOriginate = auth.departmentRoles.includes("Store / Inventory") || isAdminLikeRole(auth.role);

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
+import { INVENTORY_DENIED, INVENTORY_SECTIONS, requireHotelApiSection } from "@/lib/hms/hotel-api-auth";
 import { applyCountSheet, countSheetSchema, INV_MAX_ACTION_AGE_HOURS, invMetaSchema } from "@/lib/hms/inventory-offline";
 import { runOfflineAction } from "@/lib/hms/offline-contract";
 
@@ -14,7 +14,7 @@ const Body = countSheetSchema.merge(invMetaSchema).extend({ slug: z.string().min
 export async function POST(req: Request) {
   try {
     const body = Body.parse(await req.json());
-    const auth = await requireHotelApiMember(body.slug);
+    const auth = await requireHotelApiSection(body.slug, INVENTORY_SECTIONS, INVENTORY_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
     if (!body.countId && !body.sheetRef && !body.clientRef) {
       return NextResponse.json({ error: "This count has no reference." }, { status: 400 });

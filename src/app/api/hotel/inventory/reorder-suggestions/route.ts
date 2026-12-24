@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
+import { INVENTORY_DENIED, INVENTORY_SECTIONS, requireHotelApiSection } from "@/lib/hms/hotel-api-auth";
 import { getReorderSuggestions } from "@/lib/hms/inventory-stock";
 
 const QuerySchema = z.object({ slug: z.string().min(1) });
@@ -11,7 +11,7 @@ export async function GET(req: Request) {
     const url = new URL(req.url);
     const query = QuerySchema.parse({ slug: url.searchParams.get("slug") });
 
-    const auth = await requireHotelApiMember(query.slug);
+    const auth = await requireHotelApiSection(query.slug, INVENTORY_SECTIONS, INVENTORY_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const suggestions = await getReorderSuggestions(auth.service, auth.tenant.id);

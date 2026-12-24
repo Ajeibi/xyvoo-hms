@@ -20,7 +20,7 @@ const Body = z.object({
 
 /**
  * POST /api/hotel/cashier/refunds — money handed back from an overpaid bill. Reuses the front desk's refund logic.
- * A cashier needs a manager's PIN (the "refund" capability); the approver is named in the log.
+ * Everyone but an owner or admin needs a manager's PIN, as on the guest's bill; the approver is named in the log.
  */
 export async function POST(req: Request) {
   try {

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
+import { INVENTORY_DENIED, INVENTORY_SECTIONS, requireHotelApiSection } from "@/lib/hms/hotel-api-auth";
 import { getStockLevels, upsertParReorder } from "@/lib/hms/inventory-stock";
 
 const QuerySchema = z.object({
@@ -20,7 +20,7 @@ export async function GET(req: Request) {
       onlyLowStock: url.searchParams.get("onlyLowStock") ?? undefined,
     });
 
-    const auth = await requireHotelApiMember(query.slug);
+    const auth = await requireHotelApiSection(query.slug, INVENTORY_SECTIONS, INVENTORY_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const stockLevels = await getStockLevels(auth.service, auth.tenant.id, {
@@ -50,7 +50,7 @@ const PatchSchema = z.object({
 export async function PATCH(req: Request) {
   try {
     const body = PatchSchema.parse(await req.json());
-    const auth = await requireHotelApiMember(body.slug);
+    const auth = await requireHotelApiSection(body.slug, INVENTORY_SECTIONS, INVENTORY_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const { error } = await upsertParReorder(auth.service, {

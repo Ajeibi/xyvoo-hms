@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
+import { INVENTORY_DENIED, INVENTORY_SECTIONS, requireHotelApiSection } from "@/lib/hms/hotel-api-auth";
 import { draftSchema, INV_MAX_ACTION_AGE_HOURS, invMetaSchema, listOpenDrafts, saveDraft } from "@/lib/hms/inventory-offline";
 import { runOfflineAction } from "@/lib/hms/offline-contract";
 
@@ -9,7 +9,7 @@ const Body = invMetaSchema.extend({ slug: z.string().min(1), draft: draftSchema 
 export async function GET(req: Request) {
   const slug = new URL(req.url).searchParams.get("slug");
   if (!slug) return NextResponse.json({ error: "Missing hotel." }, { status: 400 });
-  const auth = await requireHotelApiMember(slug);
+  const auth = await requireHotelApiSection(slug, INVENTORY_SECTIONS, INVENTORY_DENIED);
   if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
   return NextResponse.json({ drafts: await listOpenDrafts(auth.service, auth.tenant.id) });
 }
@@ -21,7 +21,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const body = Body.parse(await req.json());
-    const auth = await requireHotelApiMember(body.slug);
+    const auth = await requireHotelApiSection(body.slug, INVENTORY_SECTIONS, INVENTORY_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const res = await runOfflineAction({

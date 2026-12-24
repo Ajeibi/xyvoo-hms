@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
+import { PROCUREMENT_DENIED, PROCUREMENT_SECTIONS, requireHotelApiSection } from "@/lib/hms/hotel-api-auth";
 import { createVendor, listVendors } from "@/lib/hms/procurement-vendors";
 
 const STATUS_VALUES = ["active", "preferred", "inactive", "blacklisted"] as const;
@@ -21,7 +21,7 @@ export async function GET(req: Request) {
       categoryId: url.searchParams.get("categoryId") ?? undefined,
       search: url.searchParams.get("search") ?? undefined,
     });
-    const auth = await requireHotelApiMember(query.slug);
+    const auth = await requireHotelApiSection(query.slug, PROCUREMENT_SECTIONS, PROCUREMENT_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const status = query.status
@@ -61,7 +61,7 @@ const PostSchema = z.object({
 export async function POST(req: Request) {
   try {
     const body = PostSchema.parse(await req.json());
-    const auth = await requireHotelApiMember(body.slug);
+    const auth = await requireHotelApiSection(body.slug, PROCUREMENT_SECTIONS, PROCUREMENT_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const { vendor, error } = await createVendor(auth.service, {

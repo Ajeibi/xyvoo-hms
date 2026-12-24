@@ -1,7 +1,7 @@
 import "@/lib/hms/zod-messages";
 import { NextResponse } from "next/server";
 import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
-import { hasFullHotelAccess, type HmsSectionKey } from "@/lib/hms/department-access";
+import { hasFullHotelAccess, isAdminLikeRole, type HmsSectionKey } from "@/lib/hms/department-access";
 import { sectionsForDepartments } from "@/lib/hms/department-merges";
 import { canDoWithoutApproval, HOD_ACTION_LABELS, type HodAction } from "@/lib/hms/capabilities";
 import { verifyManagerPin } from "@/lib/hms/folio";
@@ -68,18 +68,23 @@ export type Approver = { userId: string | null; name: string };
 export type ApprovalResult = { ok: true; approver: Approver | null } | { ok: false; response: NextResponse };
 
 /**
- * Voids, refunds, discounts over the limit and rate changes. A head of department (or an owner or admin) acts on
- * their own; a cashier needs a manager's PIN, which also says who approved. The approver is returned to be logged.
+ * Voids, discounts over the limit and rate changes: a head of department (or an owner or admin) acts on their own; a
+ * cashier needs a manager's PIN, which also says who approved. The approver is returned to be logged.
+ * Refunds are stricter, the same rule as a refund from the guest's bill (folio/refunds): everyone but an owner or
+ * admin needs a manager's PIN, heads of department included.
  */
 export async function requireApproval(auth: CashierAuth, action: HodAction, pin?: string | null, what?: { id: string; text: string }): Promise<ApprovalResult> {
-  const own = await canDoWithoutApproval(auth.service, {
-    tenantId: auth.tenant.id,
-    membershipRole: auth.role,
-    staffLevel: auth.staffLevel,
-    departmentRole: auth.departmentRole,
-    departmentRoles: auth.departmentRoles,
-    action,
-  });
+  const own =
+    action === "refund"
+      ? isAdminLikeRole(auth.role)
+      : await canDoWithoutApproval(auth.service, {
+          tenantId: auth.tenant.id,
+          membershipRole: auth.role,
+          staffLevel: auth.staffLevel,
+          departmentRole: auth.departmentRole,
+          departmentRoles: auth.departmentRoles,
+          action,
+        });
   if (own) return { ok: true, approver: null };
   const label = HOD_ACTION_LABELS[action].label.toLowerCase();
   if (!pin?.trim() && !hasOfflineApproval(auth.service)) {

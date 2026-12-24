@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
+import { requireHotelApiSection, SPENDING_LIMIT_DENIED, SPENDING_LIMIT_SECTIONS } from "@/lib/hms/hotel-api-auth";
 import { createApprovalThreshold, listApprovalThresholds } from "@/lib/hms/procurement-orders";
 
 const APPROVER_ROLES = ["auto", "gm", "finance"] as const;
@@ -11,7 +11,7 @@ export async function GET(req: Request) {
   try {
     const url = new URL(req.url);
     const query = QuerySchema.parse({ slug: url.searchParams.get("slug") });
-    const auth = await requireHotelApiMember(query.slug);
+    const auth = await requireHotelApiSection(query.slug, SPENDING_LIMIT_SECTIONS, SPENDING_LIMIT_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const thresholds = await listApprovalThresholds(auth.service, auth.tenant.id);
@@ -34,7 +34,7 @@ const PostSchema = z.object({
 export async function POST(req: Request) {
   try {
     const body = PostSchema.parse(await req.json());
-    const auth = await requireHotelApiMember(body.slug);
+    const auth = await requireHotelApiSection(body.slug, SPENDING_LIMIT_SECTIONS, SPENDING_LIMIT_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const { threshold, error } = await createApprovalThreshold(auth.service, {

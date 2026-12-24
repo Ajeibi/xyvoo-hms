@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { tellManager } from "@/lib/hms/manager/notices";
-import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
+import { INVENTORY_DENIED, INVENTORY_SECTIONS, requireHotelApiSection } from "@/lib/hms/hotel-api-auth";
 import { createReceipt, listReceipts } from "@/lib/hms/inventory-receipts";
 import { STOCK_PAID_FROM_KEYS } from "@/lib/hms/stock-paid-from";
 
@@ -18,7 +18,7 @@ export async function GET(req: Request) {
       limit: url.searchParams.get("limit") ?? undefined,
     });
 
-    const auth = await requireHotelApiMember(query.slug);
+    const auth = await requireHotelApiSection(query.slug, INVENTORY_SECTIONS, INVENTORY_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const receipts = await listReceipts(auth.service, auth.tenant.id, { limit: query.limit });
@@ -52,7 +52,7 @@ const PostSchema = z.object({
 export async function POST(req: Request) {
   try {
     const body = PostSchema.parse(await req.json());
-    const auth = await requireHotelApiMember(body.slug);
+    const auth = await requireHotelApiSection(body.slug, INVENTORY_SECTIONS, INVENTORY_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const { receipt, error, bookingNote } = await createReceipt(auth.service, {

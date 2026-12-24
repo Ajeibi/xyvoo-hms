@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
+import { PROCUREMENT_DENIED, PROCUREMENT_SECTIONS, requireHotelApiSection } from "@/lib/hms/hotel-api-auth";
 import { listProcurementReceipts, receiveAgainstPurchaseOrder } from "@/lib/hms/procurement-receiving";
 import { normalizePricingSetup } from "@/lib/hms/room-pricing";
 import { offlineMetaSchema, runOfflineAction } from "@/lib/hms/offline-contract";
@@ -11,7 +11,7 @@ export async function GET(req: Request) {
   try {
     const url = new URL(req.url);
     const query = QuerySchema.parse({ slug: url.searchParams.get("slug"), limit: url.searchParams.get("limit") ?? undefined });
-    const auth = await requireHotelApiMember(query.slug);
+    const auth = await requireHotelApiSection(query.slug, PROCUREMENT_SECTIONS, PROCUREMENT_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const receipts = await listProcurementReceipts(auth.service, auth.tenant.id, { limit: query.limit });
@@ -51,7 +51,7 @@ const NOT_OPEN = /must be marked as ordered/i;
 export async function POST(req: Request) {
   try {
     const body = PostSchema.parse(await req.json());
-    const auth = await requireHotelApiMember(body.slug);
+    const auth = await requireHotelApiSection(body.slug, PROCUREMENT_SECTIONS, PROCUREMENT_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     // Plan section 6 (OF-9): goods received offline against an order received or closed since go to Needs attention.

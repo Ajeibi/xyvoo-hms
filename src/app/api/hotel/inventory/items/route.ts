@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireHotelApiMember } from "@/lib/hms/hotel-api-auth";
+import { INVENTORY_DENIED, INVENTORY_SECTIONS, requireHotelApiSection, STOCK_ITEM_READ_SECTIONS } from "@/lib/hms/hotel-api-auth";
 import { createItem, listItems } from "@/lib/hms/inventory-items";
 
 const QuerySchema = z.object({
@@ -20,7 +20,7 @@ export async function GET(req: Request) {
       activeOnly: url.searchParams.get("activeOnly") ?? undefined,
     });
 
-    const auth = await requireHotelApiMember(query.slug);
+    const auth = await requireHotelApiSection(query.slug, STOCK_ITEM_READ_SECTIONS, INVENTORY_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const items = await listItems(auth.service, auth.tenant.id, {
@@ -54,7 +54,7 @@ const PostSchema = z.object({
 export async function POST(req: Request) {
   try {
     const body = PostSchema.parse(await req.json());
-    const auth = await requireHotelApiMember(body.slug);
+    const auth = await requireHotelApiSection(body.slug, INVENTORY_SECTIONS, INVENTORY_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const { item, error } = await createItem(auth.service, {
