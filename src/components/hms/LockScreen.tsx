@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { KeyRound, Lock, UserRound, X } from "lucide-react";
+import { KeyRound, Loader2, Lock, UserRound, X } from "lucide-react";
 import { toastError, toastSuccess } from "@/lib/app-toast";
 import { getPinVault } from "@/lib/hms/pwa/offline/offline-pins";
 
@@ -385,6 +385,8 @@ function MyPinPanel({ slug, onClose }: { slug: string; onClose: () => void }) {
       }
       toastSuccess("PIN saved");
       onClose();
+    } catch {
+      setError("The connection dropped, so we can't tell if the PIN was saved. Save it again.");
     } finally {
       setBusy(false);
     }
@@ -405,7 +407,8 @@ function MyPinPanel({ slug, onClose }: { slug: string; onClose: () => void }) {
         <input type="password" inputMode="numeric" autoComplete="off" maxLength={6} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} placeholder="New PIN" className="h-11 w-full rounded-xl border border-slate-200 px-3 outline-none focus:border-blue-300" />
         <input type="password" inputMode="numeric" autoComplete="off" maxLength={6} value={confirm} onChange={(e) => setConfirm(e.target.value.replace(/\D/g, ""))} placeholder="Confirm PIN" className="h-11 w-full rounded-xl border border-slate-200 px-3 outline-none focus:border-blue-300" />
         {error ? <p role="alert" className="text-sm text-red-700">{error}</p> : null}
-        <button type="submit" disabled={busy || pin.length < 4} className="h-10 w-full rounded-xl bg-blue-600 text-sm font-semibold text-white disabled:opacity-50">
+        <button type="submit" disabled={busy || pin.length < 4} aria-busy={busy} className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-blue-600 text-sm font-semibold text-white disabled:opacity-50">
+          {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null}
           {busy ? "Saving…" : "Save PIN"}
         </button>
       </form>
