@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { createHotelBrowserClient } from "@/lib/supabase/hotel-browser";
+import { SCREEN_OPENED_EVENT, screenLocked } from "@/lib/hms/pwa/device-lock";
 
 const TABLES = [
   "room_units",
@@ -133,10 +134,24 @@ export function useFrontDeskRealtime(
 
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const flush = () => {
-      debounceTimer = null;
+    // Under a lock everything comes back empty: wait. Unlocking refreshes the page; only our own loader is left to run.
+    let missed = false;
+    const update = () => {
+      missed = screenLocked();
+      if (missed) return;
       if (routerRefresh) router.refresh();
       onEventRef.current?.();
+    };
+    const opened = () => {
+      if (!missed) return;
+      missed = false;
+      onEventRef.current?.();
+    };
+    window.addEventListener(SCREEN_OPENED_EVENT, opened);
+
+    const flush = () => {
+      debounceTimer = null;
+      update();
     };
 
     const handler = () => {
@@ -147,14 +162,12 @@ export function useFrontDeskRealtime(
     entry.subscribers.add(handler);
     entry.liveListeners.add(setLive);
 
-    const poll = window.setInterval(() => {
-      if (routerRefresh) router.refresh();
-      onEventRef.current?.();
-    }, 60_000);
+    const poll = window.setInterval(update, 60_000);
 
     return () => {
       if (debounceTimer) clearTimeout(debounceTimer);
       window.clearInterval(poll);
+      window.removeEventListener(SCREEN_OPENED_EVENT, opened);
       entry.subscribers.delete(handler);
       entry.liveListeners.delete(setLive);
       releaseChannel(tenantId);

@@ -17,6 +17,7 @@ import {
 import type { InventoryMovementWithDetails, InventoryStockLevelWithDetails } from "@/lib/hms/inventory-types";
 import type { InventoryDashboardStats } from "@/lib/hms/inventory-stock";
 import { formatPricingAmount } from "@/lib/hms/room-pricing";
+import { screenLocked } from "@/lib/hms/pwa/device-lock";
 import { useInventoryRealtime } from "@/hooks/useInventoryRealtime";
 import { InventorySubNav } from "@/components/hms/inventory/InventorySubNav";
 import { HmsStatTile } from "@/components/hms/dashboard-tiles";
@@ -93,7 +94,10 @@ export function InventoryDashboardClient({
   canAccessAllDepartments: boolean;
 }) {
   const router = useRouter();
-  useInventoryRealtime(tenantId, () => router.refresh());
+  useInventoryRealtime(tenantId, () => {
+    // Unlocking refreshes the page anyway.
+    if (!screenLocked()) router.refresh();
+  });
 
   const tiles: KpiTile[] = [
     { icon: Package, label: "Tracked SKUs", value: stats.skuCount.toLocaleString(), meaning: "stock" },

@@ -1,9 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useRouter } from "next/navigation";
 import { KeyRound, Loader2, Lock, UserRound, X } from "lucide-react";
 import { toastError, toastSuccess } from "@/lib/app-toast";
 import { getPinVault } from "@/lib/hms/pwa/offline/offline-pins";
+import { holdPageLoads, lockOnDevice, markScreenLocked, pageUser, rememberLocked, rememberOpened, watchDeviceLock } from "@/lib/hms/pwa/device-lock";
+import { liftLockCover } from "@/lib/hms/pwa/lock-cover";
 
 export type LockPerson = {
   userId: string;
@@ -36,7 +40,62 @@ const SET_PIN_FLAG = "hms-set-pin-after-unlock";
 const ACTIVITY_EVENTS = ["pointerdown", "keydown", "mousemove", "scroll", "touchstart"] as const;
 
 export default function LockScreen({ slug, locked, people, lockUserId, idleMinutes, switchOpen, onSwitchClose, pinOpen, onPinClose }: Props) {
+  const router = useRouter();
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Locked over the open page, which stays as it is underneath so nothing half-filled is lost.
+  const [lockedHere, setLockedHere] = useState(false);
+  // Just unlocked in place: the server's "locked" from a refresh made meanwhile no longer counts.
+  const [opened, setOpened] = useState(false);
+  const isLocked = lockedHere || (locked && !opened);
+  const lockedRef = useRef(isLocked);
+  /** Whose page is underneath. Only they get it back as it was. */
+  const pageOf = useRef<string | null>(null);
+  useEffect(() => {
+    lockedRef.current = isLocked;
+    markScreenLocked(isLocked);
+  }, [isLocked]);
+  // Only for a moment, though: a "locked" the server still sends after that is a new lock.
+  useEffect(() => {
+    if (!opened) return;
+    const t = window.setTimeout(() => setOpened(false), 30_000);
+    return () => window.clearTimeout(t);
+  }, [opened]);
+
+  const lockHere = useCallback(() => {
+    if (lockedRef.current) return;
+    lockedRef.current = true;
+    markScreenLocked(true);
+    pageOf.current = pageUser();
+    setOpened(false);
+    setLockedHere(true);
+  }, []);
+
+  /** Someone proved who they are. Their own page is still here; anyone else gets a fresh one. */
+  const unlocked = useCallback(
+    (userId: string | null) => {
+      if (!lockedHere || !userId || userId !== pageOf.current) {
+        window.location.reload();
+        return;
+      }
+      setLockedHere(false);
+      setOpened(true);
+      router.refresh();
+    },
+    [lockedHere, router],
+  );
+
+  // The lock is remembered on the device, so other tabs and saved copies of pages show it too (and stop showing it).
+  useEffect(
+    () =>
+      watchDeviceLock(slug, () => {
+        const lock = lockOnDevice(slug);
+        if (lock.locked) return lockHere();
+        liftLockCover();
+        if (lockedHere && lock.openedBy) unlocked(lock.openedBy);
+      }),
+    [slug, lockHere, lockedHere, unlocked],
+  );
 
   // Someone took the keys with no connection (OF-8): the screen is theirs until the connection is back.
   const [offlineActing, setOfflineActing] = useState<string | null>(null);
@@ -58,7 +117,8 @@ export default function LockScreen({ slug, locked, people, lockUserId, idleMinut
     attach();
     // Back online: the page reloads so the server's own view of who holds the keys takes over.
     const released = (e: Event) => {
-      if ((e as CustomEvent<{ slug: string }>).detail?.slug === slug) window.location.reload();
+      // While locked the lock simply shows again, over the page as it was left.
+      if ((e as CustomEvent<{ slug: string }>).detail?.slug === slug && !lockedRef.current) window.location.reload();
     };
     window.addEventListener("hms:offline-acting-released", released);
     return () => {
@@ -68,27 +128,48 @@ export default function LockScreen({ slug, locked, people, lockUserId, idleMinut
     };
   }, [slug]);
 
+  // Someone holds the keys offline, so no lock is drawn: the page is theirs to see.
+  const actingRef = useRef(false);
+  const releaseLoads = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    const hold = holdPageLoads(() => actingRef.current);
+    releaseLoads.current = hold.release;
+    return hold.stop;
+  }, []);
+  useEffect(() => {
+    actingRef.current = Boolean(offlineActing);
+    if (!offlineActing) return;
+    liftLockCover();
+    releaseLoads.current?.();
+  }, [offlineActing]);
+
   const lockNow = useCallback(async () => {
     // Offline, the person who took the keys on this device gives them back; the lock shows again.
     if (typeof navigator !== "undefined" && !navigator.onLine) {
       await getPinVault(slug)?.releaseActing();
       return;
     }
+    // From now, not from the answer: a refresh made in between would already come back locked and empty.
+    markScreenLocked(true);
     try {
       const res = await fetch("/api/hotel/session/lock", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ slug }),
       });
-      if (res.ok) window.location.reload();
+      if (!res.ok) return;
+      rememberLocked(slug, res.headers.get("date"));
+      lockHere();
     } catch {
       /* offline: stay as we are */
+    } finally {
+      if (!lockedRef.current) markScreenLocked(false);
     }
-  }, [slug]);
+  }, [slug, lockHere]);
 
   // Lock the screen after a quiet spell. Only runs while unlocked.
   useEffect(() => {
-    if (locked || idleMinutes <= 0) return;
+    if (isLocked || idleMinutes <= 0) return;
     const ms = idleMinutes * 60_000;
     let lastActivity = Date.now();
     // A screen waiting on something it can't get back after a reload (a payment awaiting accounting) holds
@@ -114,12 +195,12 @@ export default function LockScreen({ slug, locked, people, lockUserId, idleMinut
       document.removeEventListener("visibilitychange", onBack);
       window.removeEventListener("focus", onBack);
     };
-  }, [locked, idleMinutes, lockNow]);
+  }, [isLocked, idleMinutes, lockNow]);
 
   // After a password unlock the person has no PIN yet: open "My PIN" straight away.
   const [autoPin, setAutoPin] = useState(false);
   useEffect(() => {
-    if (locked) return;
+    if (isLocked) return;
     try {
       if (sessionStorage.getItem(SET_PIN_FLAG) === slug) {
         sessionStorage.removeItem(SET_PIN_FLAG);
@@ -128,7 +209,7 @@ export default function LockScreen({ slug, locked, people, lockUserId, idleMinut
     } catch {
       /* storage unavailable */
     }
-  }, [locked, slug]);
+  }, [isLocked, slug]);
 
   const offlineBadge = offlineActing ? (
     <div className="fixed bottom-4 left-1/2 z-[190] flex -translate-x-1/2 items-center gap-2 rounded-full bg-slate-900 px-4 py-2 text-xs font-medium text-white shadow-lg">
@@ -140,14 +221,14 @@ export default function LockScreen({ slug, locked, people, lockUserId, idleMinut
     </div>
   ) : null;
 
-  if (locked && !offlineActing) {
+  if (isLocked && !offlineActing) {
     const mine = lockUserId ? people.filter((p) => p.userId === lockUserId) : people;
-    return <PersonPicker slug={slug} people={mine} dismissible={false} onClose={() => {}} />;
+    return <PersonPicker slug={slug} people={mine} dismissible={false} overPage={lockedHere} onClose={() => {}} onUnlocked={unlocked} />;
   }
   return (
     <>
       {offlineBadge}
-      {switchOpen ? <PersonPicker slug={slug} people={people} dismissible onClose={onSwitchClose} /> : null}
+      {switchOpen ? <PersonPicker slug={slug} people={people} dismissible onClose={onSwitchClose} onUnlocked={() => window.location.reload()} /> : null}
       {pinOpen || autoPin ? (
         <MyPinPanel
           slug={slug}
@@ -176,7 +257,69 @@ function Overlay({ children, dismissible, onClose }: { children: React.ReactNode
   );
 }
 
-function PersonPicker({ slug, people, dismissible, onClose }: { slug: string; people: LockPerson[]; dismissible: boolean; onClose: () => void }) {
+/**
+ * The lock over a page that is still open. A native modal dialog sits above everything, including any other dialog
+ * left open, and nothing under it can be clicked, typed in or reached with Tab. It can't be dismissed.
+ */
+function LockOverPage({ children }: { children: React.ReactNode }) {
+  const ref = useRef<HTMLDialogElement | null>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    const show = () => {
+      if (dialog.isConnected && !dialog.open) dialog.showModal();
+    };
+    show();
+    liftLockCover();
+    dialog.addEventListener("close", show);
+    // Escape would close this, or the dialog left open underneath.
+    const noEscape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    };
+    window.addEventListener("keydown", noEscape, true);
+    return () => {
+      window.removeEventListener("keydown", noEscape, true);
+      dialog.removeEventListener("close", show);
+      // Closing hands the cursor back to the box it was in.
+      if (dialog.open) dialog.close();
+    };
+  }, []);
+  // Kept from the page: a dialog left open underneath closes itself on a click or a focus outside it.
+  const keep = (e: React.SyntheticEvent) => e.stopPropagation();
+  return createPortal(
+    <dialog
+      ref={ref}
+      aria-label="Screen locked"
+      onCancel={(e) => e.preventDefault()}
+      onPointerDown={keep}
+      onMouseDown={keep}
+      onTouchStart={keep}
+      onClick={keep}
+      onKeyDown={keep}
+      onFocus={keep}
+      className="pointer-events-auto fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none border-0 bg-slate-900/70 p-0 backdrop-blur-sm backdrop:bg-transparent"
+    >
+      <div className="flex min-h-full items-center justify-center p-4">
+        <div className="relative w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">{children}</div>
+      </div>
+    </dialog>,
+    document.body,
+  );
+}
+
+type PickerProps = {
+  slug: string;
+  people: LockPerson[];
+  dismissible: boolean;
+  /** Locked over a page that is still open. */
+  overPage?: boolean;
+  onClose: () => void;
+  onUnlocked: (userId: string | null) => void;
+};
+
+function PersonPicker({ slug, people, dismissible, overPage = false, onClose, onUnlocked }: PickerProps) {
   const [picked, setPicked] = useState<LockPerson | null>(null);
   const [pin, setPin] = useState("");
   const [busy, setBusy] = useState(false);
@@ -219,7 +362,8 @@ function PersonPicker({ slug, people, dismissible, onClose }: { slug: string; pe
         return;
       }
       await getPinVault(slug)?.releaseActing();
-      window.location.reload();
+      rememberOpened(slug, picked.userId);
+      onUnlocked(picked.userId);
     } catch {
       setError("We couldn't reach the server. Try again.");
     } finally {
@@ -227,8 +371,8 @@ function PersonPicker({ slug, people, dismissible, onClose }: { slug: string; pe
     }
   };
 
-  return (
-    <Overlay dismissible={dismissible} onClose={onClose}>
+  const body = (
+    <>
       <div className="mb-4 flex items-center gap-3">
         <div className="flex h-10 w-10 items-center justify-center rounded-full bg-amber-100 text-slate-700">
           <Lock className="h-5 w-5" />
@@ -294,7 +438,7 @@ function PersonPicker({ slug, people, dismissible, onClose }: { slug: string; pe
         </form>
       )}
       {!picked && error ? <p role="alert" className="mt-3 text-sm text-red-700">{error}</p> : null}
-      {!dismissible && !picked && people.length > 0 && people.every((p) => !p.hasPin || p.pinLocked) ? <PasswordUnlock slug={slug} /> : null}
+      {!dismissible && !picked && people.length > 0 && people.every((p) => !p.hasPin || p.pinLocked) ? <PasswordUnlock slug={slug} userId={people[0]?.userId ?? null} onUnlocked={onUnlocked} /> : null}
       {!dismissible ? (
         <form action="/auth/logout" method="post" className="mt-4 border-t border-slate-100 pt-3 text-center">
           <button type="submit" className="text-sm font-medium text-slate-500 hover:text-slate-800">
@@ -302,12 +446,18 @@ function PersonPicker({ slug, people, dismissible, onClose }: { slug: string; pe
           </button>
         </form>
       ) : null}
+    </>
+  );
+  if (overPage) return <LockOverPage>{body}</LockOverPage>;
+  return (
+    <Overlay dismissible={dismissible} onClose={onClose}>
+      {body}
     </Overlay>
   );
 }
 
 /** For someone with no working PIN: prove who they are with this login's password, then set a PIN. */
-function PasswordUnlock({ slug }: { slug: string }) {
+function PasswordUnlock({ slug, userId, onUnlocked }: { slug: string; userId: string | null; onUnlocked: (userId: string | null) => void }) {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -333,7 +483,8 @@ function PasswordUnlock({ slug }: { slug: string }) {
       } catch {
         /* storage unavailable */
       }
-      window.location.reload();
+      rememberOpened(slug, userId);
+      onUnlocked(userId);
     } catch {
       setError("We couldn't reach the server. Try again.");
     } finally {

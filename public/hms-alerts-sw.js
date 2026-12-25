@@ -298,7 +298,9 @@ async function activeUser(slug) {
 function pageMarker(html, slug) {
   const m = /data-hms-page-user="([0-9a-f-]{36})"[^>]*?data-hms-slug="([a-z0-9-]+)"[^>]*?data-hms-as-of="(\d+)"/i.exec(html);
   if (!m || !UUID.test(m[1]) || m[2].toLowerCase() !== slug) return null;
-  return { userId: m[1].toLowerCase(), asOf: Number(m[3]) };
+  // The layout marks a locked page, right after the time it was made.
+  const locked = /^[^>]*data-hms-locked=/.test(html.slice(m.index + m[0].length, m.index + m[0].length + 200));
+  return { userId: m[1].toLowerCase(), asOf: Number(m[3]), locked };
 }
 
 /** Saves a page the network just gave us, if it is a real signed-in hotel page of the current person. Never throws. */
@@ -310,6 +312,8 @@ async function savePage(request, response, slug) {
     const html = await response.text();
     const marker = pageMarker(html, slug);
     if (!marker) return false;
+    // A locked screen is never kept: opened later, it would say "Screen locked" when it no longer is.
+    if (marker.locked) return "locked";
     const active = await activeUser(slug);
     // Someone other than the person this device is set up for: a fresh sign-in. Their page tells us
     // (HMS_SESSION), the old person's pages go, and saving starts then. Never mix the two.
@@ -357,7 +361,13 @@ async function savedPage(url, slug) {
   const userId = await activeUser(slug);
   if (!userId) return null;
   const cache = await caches.open(pageCacheName(slug, userId));
-  return (await cache.match(pageKey(url), { ignoreVary: true })) || null;
+  const hit = await cache.match(pageKey(url), { ignoreVary: true });
+  // Copies of a locked screen kept before savePage refused them.
+  if (hit && /<h2[^>]*>Screen locked</.test(await hit.clone().text())) {
+    await cache.delete(pageKey(url), { ignoreVary: true });
+    return null;
+  }
+  return hit || null;
 }
 
 const escapeHtml = (s) => s.replace(/[<>&"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
@@ -508,7 +518,13 @@ async function navigation(event) {
       event.waitUntil(
         fromNetwork.then(
           async (res) => {
-            if (await saved) justLive.set(key, { started, at: Date.now() });
+            const kept = await saved;
+            if (kept === "locked") {
+              const client = id ? await self.clients.get(id).catch(() => null) : null;
+              if (client) client.postMessage({ type: "hms:page-locked" });
+              return tellLive(id, seen, "failed");
+            }
+            if (kept) justLive.set(key, { started, at: Date.now() });
             await tellLive(id, seen, res.status >= 500 ? "failed" : "ready");
           },
           () => tellLive(id, seen, "failed"),
@@ -547,7 +563,7 @@ async function warm(data, source) {
     try {
       const req = new Request(new URL(path, self.location.origin).href, { credentials: "same-origin", headers: { Accept: "text/html" } });
       const res = await net(req, { cache: "no-store" });
-      if (await savePage(req, res, slug)) saved++;
+      if ((await savePage(req, res, slug)) === true) saved++;
       else skipped++;
     } catch (e) {
       error = true;

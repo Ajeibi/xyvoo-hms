@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { announceMoneyChange, useOnReturn } from "@/components/hms/shifts/use-fresh-figures";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import PhoneInput from "react-phone-number-input";
@@ -203,6 +204,35 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
     }
   }, [slug, manager]);
 
+  // The search on screen, kept so it can be run again after a payment or refund: its rows show balances too.
+  const lastSearch = useRef("");
+  const searchRun = useRef(0);
+  const [searching, setSearching] = useState(false);
+  const runSearch = useCallback(async (text: string) => {
+    const run = ++searchRun.current;
+    lastSearch.current = text;
+    setSearching(true);
+    const res = await fetch(`/api/hotel/folio/search?slug=${encodeURIComponent(slug)}&q=${encodeURIComponent(text)}`).catch(() => null);
+    const data = res?.ok ? ((await res.json().catch(() => null)) as { results: SearchHit[] } | null) : null;
+    if (run !== searchRun.current) return;
+    if (data) setHits(data.results);
+    setSearching(false);
+  }, [slug]);
+
+  /** Both lists of bills again, so no row keeps a balance from before the last change. */
+  const reloadLists = useCallback(() => {
+    void loadActiveList();
+    if (lastSearch.current) void runSearch(lastSearch.current);
+  }, [loadActiveList, runSearch]);
+  useOnReturn(reloadLists);
+
+  /** After money changes on a bill: the bill, the lists and the drawer figures all load again. */
+  const reloadMoney = (id: string) => {
+    void loadFolio(id);
+    reloadLists();
+    announceMoneyChange();
+  };
+
   /** The guest and room for the open bill, from the lists on screen (the bill itself does not carry them). */
   const stayInfo = () => {
     const hit = [...hits, ...activeList].find((h) => h.reservationId === reservationId);
@@ -228,9 +258,10 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
     const now = new Set(pendingRefs ? pendingRefs.split(",") : []);
     if (reservationId && before.some((ref) => !now.has(ref))) {
       void loadFolio(reservationId);
-      void loadActiveList();
+      reloadLists();
+      announceMoneyChange();
     }
-  }, [pendingRefs, reservationId, loadFolio, loadActiveList]);
+  }, [pendingRefs, reservationId, loadFolio, reloadLists]);
 
   const runMoney = async (form: HTMLFormElement, spec: MutateSpec, done: string, failTitle: string): Promise<MutateResult | null> => {
     const r = await mutate(spec);
@@ -252,8 +283,7 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
     else toastSuccess(d.notice);
     form.reset();
     if (r.kind === "saved") {
-      void loadFolio(reservationId);
-      void loadActiveList();
+      reloadMoney(reservationId);
       router.refresh();
     }
     return r;
@@ -278,14 +308,7 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
   }, [initialId, initialCode, loadFolio, loadActiveList, slug]);
 
   const search = async () => {
-    if (!query.trim()) return;
-    const res = await fetch(
-      `/api/hotel/folio/search?slug=${encodeURIComponent(slug)}&q=${encodeURIComponent(query.trim())}`,
-    );
-    if (res.ok) {
-      const data = (await res.json()) as { results: SearchHit[] };
-      setHits(data.results);
-    }
+    if (query.trim()) await runSearch(query.trim());
   };
 
   const postCharge = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -404,7 +427,9 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
   const postFxPayment = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!reservationId) return;
-    const fd = new FormData(e.currentTarget);
+    // Kept now: React clears currentTarget once the handler waits for the server.
+    const form = e.currentTarget;
+    const fd = new FormData(form);
     const originalAmount = Number(fd.get("originalAmount"));
     const fxRate = Number(fd.get("fxRate"));
     const res = await fetch("/api/hotel/folio/fx-payment", {
@@ -429,9 +454,8 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
       return;
     }
     toastSuccess("FX payment posted");
-    e.currentTarget.reset();
-    void loadFolio(reservationId);
-    void loadActiveList();
+    form.reset();
+    reloadMoney(reservationId);
     router.refresh();
   };
 
@@ -464,8 +488,7 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
       return;
     }
     toastSuccess(`Charge transferred to ${target.confirmationCode}`);
-    void loadFolio(reservationId);
-    void loadActiveList();
+    reloadMoney(reservationId);
     router.refresh();
   };
 
@@ -482,7 +505,7 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
       return;
     }
     toastSuccess(`Moved ${data.count} line${data.count === 1 ? "" : "s"} to the ${splitLeg} leg`);
-    void loadFolio(reservationId);
+    reloadMoney(reservationId);
     router.refresh();
   };
 
@@ -599,18 +622,20 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
               title="Search results"
               description="Select a guest to open their bill."
               rows={hits}
+              updating={searching}
               currency={currency}
               emptyTitle="No bills match"
               emptyText="Try a different guest name, bill number or confirmation code."
               onSelect={(id) => void loadFolio(id)}
             />
-          ) : activeListLoading ? (
+          ) : activeListLoading && activeList.length === 0 ? (
             <FolioRowListSkeleton />
           ) : (
             <FolioRowList
               title="Staying now or still to pay"
               description="Guests in the hotel, and bills with money still owed. Select one to open it."
               rows={activeList}
+              updating={activeListLoading}
               currency={currency}
               emptyTitle="Nothing to settle right now"
               emptyText="No guests are staying and no bills have money owed. Search above to find an older bill."
@@ -649,7 +674,7 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
                 reservationId={payload.reservation.id}
                 currency={currency}
                 info={payload.extraNights}
-                onConfirmed={() => void loadFolio(payload.reservation.id)}
+                onConfirmed={() => reloadMoney(payload.reservation.id)}
               />
               <PaymentConfirmationBanner slug={slug} reservationId={payload.reservation.id} refreshKey={payload} />
               {payload.reservation.status === "checked_in" ? <CreditLimitBanner credit={payload.credit} currency={currency} /> : null}
@@ -658,7 +683,7 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
                 reservationId={payload.reservation.id}
                 currency={currency}
                 refundable={Math.max(0, -(payload.billing?.windows.find((w) => w.window === "guest")?.balance ?? payload.folio.balance))}
-                onDone={() => void loadFolio(payload.reservation.id)}
+                onDone={() => reloadMoney(payload.reservation.id)}
               />
               <InvoiceActions
                 slug={slug}
@@ -727,7 +752,7 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
                   lines={lines}
                   currency={currency}
                   slug={slug}
-                  onVoid={() => void loadFolio(reservationId)}
+                  onVoid={() => reloadMoney(reservationId)}
                   voidLine={voidLine}
                   pendingVoids={pendingVoids}
                   onTransfer={(lineId) => void transferCharge(lineId)}
@@ -862,8 +887,7 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
                     currency={currency}
                     version={payload}
                     onPaid={() => {
-                      void loadFolio(reservationId);
-                      void loadActiveList();
+                      reloadMoney(reservationId);
                       router.refresh();
                     }}
                   />
@@ -1020,6 +1044,7 @@ function FolioRowList({
   title,
   description,
   rows,
+  updating = false,
   currency,
   emptyTitle,
   emptyText,
@@ -1028,6 +1053,8 @@ function FolioRowList({
   title: string;
   description?: string;
   rows: SearchHit[];
+  /** The rows are being loaded again: they are greyed until the new balances arrive. */
+  updating?: boolean;
   currency: string;
   emptyTitle: string;
   emptyText: string;
@@ -1042,15 +1069,16 @@ function FolioRowList({
         <>
           {title}
           {rows.length > 0 ? <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">{rows.length}</span> : null}
+          {updating ? <span role="status" className="ml-2 text-xs font-medium text-slate-600">Updating…</span> : null}
         </>
       }
       description={rows.length > 0 ? description : undefined}
       flush
     >
       {rows.length === 0 ? (
-        <HmsEmptyState bare art="page" meaning="money" title={emptyTitle} description={emptyText} />
+        updating ? null : <HmsEmptyState bare art="page" meaning="money" title={emptyTitle} description={emptyText} />
       ) : (
-        <>
+        <div aria-busy={updating} className={updating ? "opacity-50" : undefined}>
         <ul className="divide-y divide-slate-100 md:hidden">
           {rows.map((h) => (
             <li key={h.reservationId}>
@@ -1151,7 +1179,7 @@ function FolioRowList({
             </tbody>
           </table>
         </div>
-        </>
+        </div>
       )}
     </HmsCard>
   );

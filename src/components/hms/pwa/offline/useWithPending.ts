@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useOffline } from "@/components/hms/pwa/offline/offline-context";
 import { applyOverlay, liveRefs } from "@/lib/hms/pwa/offline/overlay";
+import { screenLocked } from "@/lib/hms/pwa/device-lock";
 import type { OutboxItem } from "@/lib/hms/pwa/offline/outbox-core";
 
 const EMPTY: OutboxItem[] = [];
@@ -49,7 +50,10 @@ export function useWithPending<T extends object>(
   const refreshOnSync = opts.refreshOnSync !== false;
   useEffect(() => {
     if (syncedCount > lastCount.current && refreshOnSync && state.online) {
-      const t = window.setTimeout(() => router.refresh(), 400);
+      const t = window.setTimeout(() => {
+        // Unlocking refreshes the page anyway.
+        if (!screenLocked()) router.refresh();
+      }, 400);
       lastCount.current = syncedCount;
       return () => window.clearTimeout(t);
     }

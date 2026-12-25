@@ -1,7 +1,6 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ArrowDownToLine, ArrowUpFromLine, Landmark, Lock, PlayCircle, Printer } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -10,7 +9,7 @@ import { PinField, cashierApi, dateTime, fmt } from "@/components/hms/cashier/ca
 import { checkVariance, countTotal } from "@/lib/hms/cashier/shared";
 import type { ShiftFigures } from "@/lib/hms/cashier/shifts";
 import type { CashierSettings } from "@/lib/hms/cashier/settings";
-import { SHIFT_CHANGED_EVENT } from "@/components/hms/shifts/ShiftButton";
+import { useFreshFigures, useOnReturn } from "@/components/hms/shifts/use-fresh-figures";
 
 type Handover = { sessionId: string; closedAt: string; closedByName: string; amount: number } | null;
 const KIND_LABEL = { paid_in: "Paid in", paid_out: "Paid out", drop: "Cash drop" } as const;
@@ -48,7 +47,7 @@ export function ShiftPanel({
   /** The printable cash-up page for this shift. */
   cashUpHref?: string;
 }) {
-  const router = useRouter();
+  const { updating, refresh, reload } = useFreshFigures();
   const [dialog, setDialog] = useState<null | "open" | "close" | "event">(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -77,6 +76,14 @@ export function ShiftPanel({
   const counted = useMemo(() => countTotal(Object.fromEntries(Object.entries(counts).map(([k, v]) => [k, Number(v) || 0])), Number(loose) || 0), [counts, loose]);
   const check = shift ? checkVariance(counted, shift.cash.expected, settings.varianceTolerance) : null;
 
+  // Payments taken on another screen or by a colleague change these figures, so coming back loads them again.
+  // The small check first keeps a dropped connection from turning the reload into an error page.
+  useOnReturn(async () => {
+    if (dialog || busy || updating) return;
+    const res = await fetch(`/api/hotel/cashier/shift?slug=${encodeURIComponent(slug)}&place=${place}`).catch(() => null);
+    if (res?.ok) reload();
+  });
+
   function close() {
     setDialog(null);
     setError("");
@@ -90,8 +97,7 @@ export function ShiftPanel({
     if (res.error) return setError(res.error);
     close();
     setNotice("Shift open. You can record payments now.");
-    router.refresh();
-    window.dispatchEvent(new Event(SHIFT_CHANGED_EVENT));
+    refresh();
   }
 
   async function recordEvent() {
@@ -105,7 +111,7 @@ export function ShiftPanel({
     setReason("");
     const answer = res.data as { held?: boolean; message?: string } | null | undefined;
     setNotice(answer?.held ? `${answer.message ?? "Sent to the general manager."} Don't hand over the cash yet.` : `${KIND_LABEL[kind]} recorded.`);
-    router.refresh();
+    refresh();
   }
 
   async function closeShift() {
@@ -131,8 +137,7 @@ export function ShiftPanel({
     setLoose("");
     setPin("");
     setNotice(res.data.flagged ? `Shift closed. The count was ${res.data.variance < 0 ? "short" : "over"} by ${fmt(Math.abs(res.data.variance), currency)}, so a manager will review it.` : "Shift closed and locked. The count matched.");
-    router.refresh();
-    window.dispatchEvent(new Event(SHIFT_CHANGED_EVENT));
+    refresh();
   }
 
   const f = shift?.cash;
@@ -156,11 +161,11 @@ export function ShiftPanel({
             {cashUpHref ? (
               <Link href={cashUpHref} className={hmsButton.secondary}><Printer className="h-4 w-4" aria-hidden /> Print cash-up</Link>
             ) : null}
-            <button type="button" className={hmsButton.secondary} onClick={() => setDialog("event")}>Paid in / out / drop</button>
-            <button type="button" className={hmsButton.primary} onClick={() => setDialog("close")}><Lock className="h-4 w-4" aria-hidden /> Close shift</button>
+            <button type="button" className={hmsButton.secondary} disabled={updating} onClick={() => setDialog("event")}>Paid in / out / drop</button>
+            <button type="button" className={hmsButton.primary} disabled={updating} onClick={() => setDialog("close")}><Lock className="h-4 w-4" aria-hidden /> Close shift</button>
           </>
         ) : deskDrawerHolder ? null : (
-          <button type="button" className={hmsButton.primary} onClick={() => {
+          <button type="button" className={hmsButton.primary} disabled={updating} onClick={() => {
             // The page refreshes after a close, so start from the float just handed over, not the first load's.
             setFromHandover(Boolean(handover));
             setFloat(String(handover ? handover.amount : suggestedFloat || ""));
@@ -170,6 +175,7 @@ export function ShiftPanel({
       }
     >
       {notice ? <p role="status" className="mb-3 text-sm text-emerald-700">{notice}</p> : null}
+      {updating ? <p role="status" className="mb-3 text-sm font-medium text-slate-600">Updating the figures…</p> : null}
       {!shift ? (
         <HmsEmptyState
           bare
@@ -187,7 +193,7 @@ export function ShiftPanel({
           }
         />
       ) : (
-        <div className="space-y-4">
+        <div aria-busy={updating} className={`space-y-4 ${updating ? "opacity-50" : ""}`}>
           <dl className={`grid gap-3 ${compact ? "grid-cols-2" : "grid-cols-2 lg:grid-cols-4"}`}>
             <Fig label="Opening float" value={fmt(f!.opening, currency)} />
             <Fig label="Cash from guests" value={fmt(f!.fromGuests, currency)} hint={shift.changeGiven > 0 ? `after ${fmt(shift.changeGiven, currency)} change given` : undefined} />

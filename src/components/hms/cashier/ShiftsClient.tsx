@@ -2,16 +2,16 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { History } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { HmsAlert, HmsCard, HmsEmptyState, HmsPill, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { PinField, cashierApi, dateTime, fmt } from "@/components/hms/cashier/cashier-ui";
 import type { Adjustment, ShiftRow } from "@/lib/hms/cashier/shifts";
+import { useFreshFigures } from "@/components/hms/shifts/use-fresh-figures";
 
 /** Shift history. A closed shift is locked: managers review flagged ones, and a correction is a logged adjustment, never an edit. */
 export function ShiftsClient({ slug, currency, shifts, adjustments, canReview, userId, canCloseOthers }: { slug: string; currency: string; shifts: ShiftRow[]; adjustments: Adjustment[]; canReview: boolean; userId: string; canCloseOthers: boolean }) {
-  const router = useRouter();
+  const { updating, refresh } = useFreshFigures();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [adjust, setAdjust] = useState<ShiftRow | null>(null);
@@ -26,7 +26,7 @@ export function ShiftsClient({ slug, currency, shifts, adjustments, canReview, u
     const res = await cashierApi("/api/hotel/cashier/shift", "POST", { slug, action: "review", shiftId });
     setBusy(false);
     if (res.error) return setError(res.error);
-    router.refresh();
+    refresh();
   }
 
   async function saveAdjustment() {
@@ -40,7 +40,7 @@ export function ShiftsClient({ slug, currency, shifts, adjustments, canReview, u
     setAdjust(null);
     setAdj({ amount: "", reason: "", pin: "" });
     setNeedsPin(false);
-    router.refresh();
+    refresh();
   }
 
   async function closeOther() {
@@ -52,11 +52,12 @@ export function ShiftsClient({ slug, currency, shifts, adjustments, canReview, u
     if (res.error) return setError(res.error);
     setClosing(null);
     setCl({ counted: "", reason: "", pin: "" });
-    router.refresh();
+    refresh();
   }
 
   return (
     <HmsCard title="Shifts" icon={History} meaning="team" description="Every shift, newest first. Closed shifts are locked.">
+      {updating ? <p role="status" className="mb-3 text-sm font-medium text-slate-600">Updating the figures…</p> : null}
       <HmsAlert message={error} />
       {shifts.length === 0 ? (
         <HmsEmptyState bare icon={History} meaning="team" title="No shifts yet" description="Shifts appear here once a cashier opens one." />
@@ -87,7 +88,7 @@ export function ShiftsClient({ slug, currency, shifts, adjustments, canReview, u
                 ))}
                 <div className="flex flex-wrap gap-2 pt-1">
                   <Link href={`/hms/${slug}/shift-cash-up/${s.id}`} className={hmsButton.small}>Cash-up sheet</Link>
-                  {canReview && s.review_status === "flagged" && s.opened_by !== userId ? <button type="button" className={hmsButton.small} disabled={busy} onClick={() => review(s.id)}>Mark reviewed</button> : null}
+                  {canReview && s.review_status === "flagged" && s.opened_by !== userId ? <button type="button" className={hmsButton.small} disabled={busy || updating} onClick={() => review(s.id)}>Mark reviewed</button> : null}
                   {s.closed_at ? <button type="button" className={hmsButton.small} onClick={() => setAdjust(s)}>Record a correction</button> : canCloseOthers && s.opened_by !== userId ? <button type="button" className={hmsButton.small} onClick={() => setClosing(s)}>Close for them</button> : null}
                 </div>
               </li>
@@ -106,7 +107,7 @@ export function ShiftsClient({ slug, currency, shifts, adjustments, canReview, u
           <input aria-label="Amount" inputMode="decimal" placeholder="Amount (minus for less cash)" value={adj.amount} onChange={(e) => setAdj({ ...adj, amount: e.target.value.replace(/[^\d.-]/g, "") })} className={hmsInput} />
           <input aria-label="Reason" placeholder="Why is this needed?" value={adj.reason} onChange={(e) => setAdj({ ...adj, reason: e.target.value })} className={hmsInput} maxLength={300} />
           {needsPin ? <PinField id="adj-pin" value={adj.pin} onChange={(v) => setAdj({ ...adj, pin: v })} /> : null}
-          <button type="button" className={hmsButton.primary} disabled={busy || !Number(adj.amount) || !adj.reason.trim()} onClick={saveAdjustment}>Save correction</button>
+          <button type="button" className={hmsButton.primary} disabled={busy || updating || !Number(adj.amount) || !adj.reason.trim()} onClick={saveAdjustment}>Save correction</button>
         </DialogContent>
       </Dialog>
 
@@ -120,7 +121,7 @@ export function ShiftsClient({ slug, currency, shifts, adjustments, canReview, u
           <input aria-label="Cash counted" inputMode="decimal" placeholder="Cash counted in the drawer" value={cl.counted} onChange={(e) => setCl({ ...cl, counted: e.target.value.replace(/[^\d.]/g, "") })} className={hmsInput} />
           <input aria-label="Reason" placeholder="Reason, if the count is off" value={cl.reason} onChange={(e) => setCl({ ...cl, reason: e.target.value })} className={hmsInput} maxLength={300} />
           <PinField id="close-other-pin" value={cl.pin} onChange={(v) => setCl({ ...cl, pin: v })} label="Manager PIN (if you are not a head of department)" />
-          <button type="button" className={hmsButton.primary} disabled={busy || cl.counted === ""} onClick={closeOther}>Close shift</button>
+          <button type="button" className={hmsButton.primary} disabled={busy || updating || cl.counted === ""} onClick={closeOther}>Close shift</button>
         </DialogContent>
       </Dialog>
     </HmsCard>

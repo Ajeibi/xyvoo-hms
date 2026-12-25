@@ -15,6 +15,7 @@ import { listSwitchablePeople } from "@/lib/hms/session-switch";
 import { AppDepartmentLock, type LockApps } from "@/components/hms/pwa/AppDepartmentLock";
 import { HMS_APPS, appForDepartmentRole, appsForDepartmentRoles, shortcutPath } from "@/lib/hms/pwa/apps";
 import { hotelIconPath } from "@/lib/hms/pwa/manifest";
+import { LOCK_COVER_SCRIPT, LOCK_COVER_STYLE } from "@/lib/hms/pwa/lock-cover";
 import { OfflineProvider } from "@/components/hms/pwa/offline/OfflineProvider";
 import { DEPARTMENT_ROLE_SCOPES } from "@/lib/hms/department-access";
 import { CardBlockSkeleton, PageHeaderSkeleton } from "@/components/hms/PageSkeletons";
@@ -140,7 +141,10 @@ export default async function HmsSlugLayout({
     <OfflineProvider slug={slug} userId={access.userId} app={offlineApp} showTools={access.isOwnerOrAdmin} screens={offlineScreens}>
     {/* Tells the service worker whose page this is (it saves a copy only for that person) and when it was made,
         which the offline strip shows as "data as of". */}
-    <span hidden data-hms-page-user={access.userId} data-hms-slug={slug} data-hms-as-of={renderedAt()} />
+    <span hidden data-hms-page-user={access.userId} data-hms-slug={slug} data-hms-as-of={renderedAt()} data-hms-locked={access.locked ? "1" : undefined} />
+    {/* Hides a saved copy of a page that has since been locked, until the lock is up. */}
+    <style dangerouslySetInnerHTML={{ __html: LOCK_COVER_STYLE }} />
+    <script dangerouslySetInnerHTML={{ __html: LOCK_COVER_SCRIPT }} />
     <AppDepartmentLock apps={lockApps} userAppId={appForDepartmentRole(access.departmentRole)?.id ?? null} userAppIds={appsForDepartmentRoles(access.departmentRoles).map((a) => a.id)} allDepartments={access.canAccessAllDepartments}>
     <HMSLayoutShell
       slug={slug}

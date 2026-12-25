@@ -3,9 +3,9 @@ import { notFound } from "next/navigation";
 import HMSLayout from "@/components/hms/HMSLayout";
 import { PrintButton } from "@/components/hms/hr/PrintButton";
 import { loadCashierPage } from "@/lib/hms/cashier/page-data";
+import { listShiftLines, takingsByPerson } from "@/lib/hms/cashier/shift-lines";
 import { getShiftById, listAdjustments, shiftFigures } from "@/lib/hms/cashier/shifts";
 import { formatPricingAmount } from "@/lib/hms/room-pricing";
-import { countsWholeDesk, deskTakings } from "@/lib/hms/shifts/desk-takings";
 
 export const metadata: Metadata = { title: "Cash-up", robots: { index: false, follow: false } };
 
@@ -29,45 +29,13 @@ export default async function ShiftCashUpPage({ params }: { params: Promise<{ sl
   const shift = await getShiftById(auth.service, auth.tenant.id, id);
   if (!shift || (shift.opened_by !== auth.user.id && !auth.seesAll)) notFound();
 
-  const until = shift.closed_at ?? new Date(Date.now() + 60_000).toISOString();
-  // The desk's shared drawer lists what everyone took into it, by the same rule its totals use.
-  const wholeDesk = countsWholeDesk(shift);
-  const db = auth.service.schema("hotel");
-  let otherQ = db.from("folio_transactions").select("id,created_at,kind,method,amount,description,reference,voided_at,posted_by,metadata").eq("tenant_id", auth.tenant.id).in("method", ["pos", "card", "transfer"]).gte("created_at", shift.opened_at).lt("created_at", until);
-  // Card deposits taken, and those given back: the same ones the card total counts (expectedCardInFloat).
-  let cardInQ = db.from("reservation_deposits").select("id,received_at,amount,reference,created_by").eq("tenant_id", auth.tenant.id).in("method", ["card", "pos"]).gte("received_at", shift.opened_at).lt("received_at", until);
-  let cardOutQ = db.from("reservation_deposits").select("id,settled_at,amount,settle_reference,settled_by").eq("tenant_id", auth.tenant.id).eq("status", "refunded").eq("settle_method", "pos").gte("settled_at", shift.opened_at).lt("settled_at", until);
-  if (!wholeDesk) {
-    otherQ = otherQ.eq("posted_by", shift.opened_by);
-    cardInQ = cardInQ.eq("created_by", shift.opened_by);
-    cardOutQ = cardOutQ.eq("settled_by", shift.opened_by);
-  }
-  const [figures, adjustments, cashLines, otherAll, depositsIn, depositsOut, cardInAll, cardOutAll, atDesk] = await Promise.all([
+  const [figures, adjustments, lines] = await Promise.all([
     shiftFigures(auth.service, shift),
     listAdjustments(auth.service, auth.tenant.id, [shift.id]),
-    auth.service.schema("hotel").from("folio_transactions").select("id,created_at,kind,method,amount,description,reference,voided_at").eq("tenant_id", auth.tenant.id).eq("cash_float_session_id", shift.id),
-    otherQ,
-    // Deposits taken in cash into this drawer, and deposits paid back out of it: both count in the expected cash.
-    auth.service.schema("hotel").from("reservation_deposits").select("id,received_at,amount,reference").eq("tenant_id", auth.tenant.id).eq("cash_float_session_id", shift.id),
-    auth.service.schema("hotel").from("reservation_deposits").select("id,settled_at,amount,reference").eq("tenant_id", auth.tenant.id).eq("settle_cash_float_session_id", shift.id).eq("status", "refunded"),
-    cardInQ,
-    cardOutQ,
-    wholeDesk ? deskTakings(auth.service, shift, until) : null,
+    listShiftLines(auth.service, shift),
   ]);
-  const otherLines = (otherAll.data ?? []).filter((l) => !atDesk || atDesk({ by: l.posted_by, at: l.created_at, shiftId: (l.metadata as { shift_id?: string } | null)?.shift_id }));
-  const cardDepositsIn = (cardInAll.data ?? []).filter((d) => !atDesk || atDesk({ by: d.created_by, at: d.received_at }));
-  const cardDepositsOut = (cardOutAll.data ?? []).filter((d) => !atDesk || atDesk({ by: d.settled_by, at: d.settled_at }));
-  const depositLines = [
-    ...(depositsIn.data ?? []).map((d) => ({ id: `dep-in-${d.id}`, created_at: d.received_at, kind: "payment", method: "cash", amount: d.amount, description: "Reservation deposit", reference: d.reference, voided_at: null })),
-    ...(depositsOut.data ?? []).map((d) => ({ id: `dep-out-${d.id}`, created_at: d.settled_at, kind: "refund", method: "cash", amount: d.amount, description: "Reservation deposit refunded", reference: d.reference, voided_at: null })),
-    ...cardDepositsIn.map((d) => ({ id: `card-in-${d.id}`, created_at: d.received_at, kind: "payment", method: "pos", amount: d.amount, description: "Reservation deposit", reference: d.reference, voided_at: null })),
-    ...cardDepositsOut.map((d) => ({ id: `card-out-${d.id}`, created_at: d.settled_at, kind: "refund", method: "pos", amount: d.amount, description: "Reservation deposit refunded", reference: d.settle_reference, voided_at: null })),
-  ];
-  const seen = new Set<string>();
-  const lines = [...(cashLines.data ?? []), ...otherLines, ...depositLines]
-    .filter((l) => (seen.has(l.id as string) ? false : (seen.add(l.id as string), true)))
-    .filter((l) => !l.voided_at)
-    .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+  // More than one person used this drawer: say what each of them took.
+  const people = takingsByPerson(lines);
   const money = (n: number | null | undefined) => (n == null ? "–" : formatPricingAmount(n, currency));
   const denoms = Object.entries(shift.count_breakdown?.denominations ?? {})
     .map(([d, c]) => [Number(d), Number(c)] as const)
@@ -147,7 +115,7 @@ export default async function ShiftCashUpPage({ params }: { params: Promise<{ sl
             <ul className="divide-y divide-slate-200">
               {figures.events.map((e) => (
                 <li key={e.id} className="flex justify-between gap-3 py-1">
-                  <span>{e.kind === "paid_in" ? "Paid in" : e.kind === "paid_out" ? "Paid out" : "Cash drop"}: {e.reason} <span className="text-slate-500">· {when(e.created_at)}</span></span>
+                  <span>{e.kind === "paid_in" ? "Paid in" : e.kind === "paid_out" ? "Paid out" : "Cash drop"}: {e.reason} <span className="text-slate-500">· {when(e.created_at)}{e.created_by_name ? ` · ${e.created_by_name}` : ""}</span></span>
                   <span className="tabular-nums">{money(e.amount)}</span>
                 </li>
               ))}
@@ -155,18 +123,40 @@ export default async function ShiftCashUpPage({ params }: { params: Promise<{ sl
           </section>
         ) : null}
 
+        {people.length > 1 ? (
+          <section aria-labelledby="cu-people">
+            <h2 id="cu-people" className="mb-1 text-base font-semibold">What each person took</h2>
+            <table className="w-full">
+              <thead><tr className="text-left text-xs uppercase text-slate-500"><th className="py-1">Person</th><th className="py-1 text-right">Cash</th><th className="py-1 text-right">Card machine</th><th className="py-1 text-right">Bank transfer</th><th className="py-1 text-right">Total</th></tr></thead>
+              <tbody className="[&_td]:py-1">
+                {people.map((p) => (
+                  <tr key={p.by ?? "system"}>
+                    <td className="pr-2">{p.name}</td>
+                    <td className="text-right tabular-nums">{money(p.cash)}</td>
+                    <td className="text-right tabular-nums">{money(p.pos)}</td>
+                    <td className="text-right tabular-nums">{money(p.transfer)}</td>
+                    <td className="text-right font-semibold tabular-nums">{money(p.total)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="mt-1 text-xs text-slate-600">After refunds. The opening float, money paid in or out and cash drops are not included.</p>
+          </section>
+        ) : null}
+
         {lines.length > 0 ? (
           <section aria-labelledby="cu-lines">
             <h2 id="cu-lines" className="mb-1 text-base font-semibold">Payments and refunds in this shift</h2>
             <table className="w-full">
-              <thead><tr className="text-left text-xs uppercase text-slate-500"><th className="py-1">Time</th><th className="py-1">What</th><th className="py-1">How</th><th className="py-1 text-right">Amount</th></tr></thead>
+              <thead><tr className="text-left text-xs uppercase text-slate-500"><th className="py-1">Time</th><th className="py-1">What</th><th className="py-1">Taken by</th><th className="py-1">How</th><th className="py-1 text-right">Amount</th></tr></thead>
               <tbody className="[&_td]:py-0.5">
                 {lines.map((l) => (
-                  <tr key={l.id as string}>
-                    <td className="whitespace-nowrap pr-2 text-slate-600">{when(l.created_at as string)}</td>
-                    <td className="pr-2">{(l.description as string | null) ?? (l.kind as string)}</td>
-                    <td className="pr-2">{METHOD[l.method as string] ?? (l.method as string)}</td>
-                    <td className="text-right tabular-nums">{money(Math.abs(Number(l.amount)) * (l.kind === "refund" ? -1 : 1))}</td>
+                  <tr key={l.id}>
+                    <td className="whitespace-nowrap pr-2 text-slate-600">{when(l.at)}</td>
+                    <td className="pr-2">{l.what}</td>
+                    <td className="pr-2">{l.byName}</td>
+                    <td className="pr-2">{METHOD[l.method]}</td>
+                    <td className="text-right tabular-nums">{money(l.amount)}</td>
                   </tr>
                 ))}
               </tbody>

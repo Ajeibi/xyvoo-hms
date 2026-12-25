@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Landmark, PlayCircle } from "lucide-react";
 import { fmt } from "@/components/hms/cashier/cashier-ui";
+import { SHIFT_CHANGED_EVENT } from "@/components/hms/shifts/ShiftButton";
+import { useOnReturn } from "@/components/hms/shifts/use-fresh-figures";
 
 type ShiftState = {
   shift: { cash: { expected: number }; shift: { opened_at: string; desk_drawer: boolean } } | null;
@@ -32,9 +34,15 @@ export function MyDrawerTile({ slug }: { slug: string }) {
 
   useEffect(() => {
     void load();
-    const t = window.setInterval(() => void load(), POLL_MS);
-    return () => window.clearInterval(t);
+    const on = () => void load();
+    const t = window.setInterval(on, POLL_MS);
+    window.addEventListener(SHIFT_CHANGED_EVENT, on);
+    return () => {
+      window.clearInterval(t);
+      window.removeEventListener(SHIFT_CHANGED_EVENT, on);
+    };
   }, [load]);
+  useOnReturn(() => void load());
 
   if (!state) return null;
   const href = `/hms/${slug}/frontdesk/shift`;
