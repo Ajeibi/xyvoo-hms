@@ -28,7 +28,7 @@ const ACTIVE_CACHE = "xyvoo-hms-active-v2";
 const PAGE_PREFIX = "xyvoo-pages-";
 const MAX_STATIC = 1500;
 const MAX_PAGES = 300;
-const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(self.location.hostname);
+const LOCAL = /^((.+\.)?localhost|127\.0\.0\.1|\[::1\])$/.test(self.location.hostname);
 // How long a page may take before the saved copy is shown instead. A developer machine waits longer: the
 // first compile of a page is slow and is not "offline".
 const PAGE_WAIT_MS = LOCAL ? 10000 : 3000;
@@ -343,28 +343,82 @@ async function savedPage(url, slug) {
 
 const escapeHtml = (s) => s.replace(/[<>&"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
 
-/** For a screen that was never saved: says so, with links to the screens this device does have. */
-async function notSavedPage(slug) {
-  let links = "";
+/** "frontdesk" -> "Front Desk", "night-audit" -> "Night audit". */
+function screenName(part) {
+  const known = { frontdesk: "Front Desk", hr: "HR", "restaurant-bar": "Restaurant & Bar", "my-tasks": "My tasks", pos: "POS" };
+  if (known[part]) return known[part];
+  const words = part.replace(/-+/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** The screens this device has kept, as links: main screens first, then the rest by department. Single records (an id in the address) are left out. */
+async function savedScreens(slug) {
   const userId = slug ? await activeUser(slug) : null;
-  if (userId) {
-    const cache = await caches.open(pageCacheName(slug, userId));
-    const urls = (await cache.keys()).map((k) => new URL(k.url)).filter((u) => u.pathname.startsWith("/hms/"));
-    urls.sort((a, b) => a.pathname.localeCompare(b.pathname));
-    links = urls
-      .slice(0, 60)
-      .map((u) => {
-        const label = u.pathname.replace(/^\/hms\/[^/]+\/?/, "").replace(/[-/]+/g, " ").trim() || "dashboard";
-        return '<li><a href="' + escapeHtml(u.pathname + u.search) + '">' + escapeHtml(label) + "</a></li>";
-      })
-      .join("");
+  if (!userId) return "";
+  const cache = await caches.open(pageCacheName(slug, userId));
+  const byPath = new Map();
+  for (const key of await cache.keys()) {
+    const u = new URL(key.url);
+    const parts = u.pathname.split("/").filter(Boolean).slice(2);
+    if (!u.pathname.startsWith("/hms/") || parts.some((p) => UUID.test(p))) continue;
+    const seen = byPath.get(u.pathname);
+    // The plain screen rather than one with filters in its address, when both are kept.
+    if (!seen || (seen.search && !u.search)) byPath.set(u.pathname, { parts, search: u.search });
   }
+  let main = "";
+  const more = new Map();
+  for (const path of [...byPath.keys()].sort()) {
+    const { parts, search } = byPath.get(path);
+    const section = parts[0] || "dashboard";
+    const label = parts.length > 1 ? parts.slice(1).map(screenName).join(" / ") : screenName(section);
+    const link = '<a class="chip" href="' + escapeHtml(path + search) + '">' + escapeHtml(label) + "</a>";
+    if (parts.length > 1) more.set(section, (more.get(section) || "") + link);
+    else main += link;
+  }
+  const rest = [...more].map(([section, links]) => "<details><summary>More in " + escapeHtml(screenName(section)) + '</summary><div class="chips">' + links + "</div></details>");
+  return (main ? '<div class="chips">' + main + "</div>" : "") + rest.join("");
+}
+
+// The logo is kept inside the page: with no connection, nothing else can be fetched.
+const LOGO = "data:image/webp;base64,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";
+const NOT_SAVED_CSS =
+  "*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1.5rem;padding:2rem 1rem;font-family:Inter,system-ui,-apple-system,'Segoe UI',sans-serif;line-height:1.5;background:#f4f8fc;color:#000d1f}" +
+  ".logo{width:140px;height:auto}main{width:100%;max-width:34rem;background:#fff;border:1px solid #e2e8f0;border-radius:1rem;box-shadow:0 8px 30px rgba(0,13,31,.06);overflow:hidden}.top{padding:2rem 1.5rem;text-align:center}" +
+  ".icon{display:inline-flex;align-items:center;justify-content:center;width:56px;height:56px;border-radius:50%;background:#e6f2fc;color:#007edf}h1{margin:1rem 0 .5rem;font-size:1.375rem;line-height:1.3}p{margin:0;color:#475569;font-size:.9375rem}" +
+  ".actions{display:flex;flex-wrap:wrap;justify-content:center;gap:.75rem;margin-top:1.5rem}button{min-height:44px;padding:0 1.25rem;border-radius:.5rem;border:1px solid #cbd5e1;background:#fff;color:#000d1f;font:inherit;font-size:.9375rem;font-weight:600;cursor:pointer}button.main{border-color:#0069ba;background:#0069ba;color:#fff}button:hover{filter:brightness(.95)}" +
+  "a:focus-visible,button:focus-visible,summary:focus-visible{outline:3px solid #7cc0f5;outline-offset:2px}.note{margin-top:1rem;font-size:.8125rem;color:#64748b}.saved{padding:1.25rem 1.5rem 1.5rem;border-top:1px solid #e2e8f0;background:#fafcfe}h2{margin:0 0 .75rem;font-size:.9375rem}.chips+details{margin-top:1rem}details{border-top:1px solid #e2e8f0}details .chips{padding-bottom:1rem}summary{padding:.75rem 0;font-size:.875rem;font-weight:600;color:#334155;cursor:pointer}" +
+  ".chips{display:flex;flex-wrap:wrap;gap:.5rem}.chip{display:inline-flex;align-items:center;min-height:40px;padding:0 .875rem;border:1px solid #d5e3f0;border-radius:.5rem;background:#fff;color:#0069ba;font-size:.875rem;font-weight:500;text-decoration:none}.chip:hover{background:#e6f2fc}";
+const NOT_SAVED_ICONS = {
+  offline: '<path d="M2 2l20 20M8.5 16.4a5 5 0 0 1 7 0M5 12.9a10 10 0 0 1 5.2-2.7M19 12.9a10 10 0 0 0-2-1.5M2 8.8a15 15 0 0 1 4.2-2.6M22 8.8a15 15 0 0 0-11.3-3.8M12 20h.01"/>',
+  slow: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  unreachable: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/>',
+};
+
+/**
+ * The screen shown when a page can't be opened and no copy of it is kept on this device. Says which it is: the
+ * device is offline, the server is too slow, or it can't be reached. Tries again by itself once the server answers.
+ */
+async function notSavedPage(slug, error) {
+  const why = simulateOffline || !self.navigator.onLine ? "offline" : error && error.name === "AbortError" ? "slow" : "unreachable";
+  const [title, text] = {
+    offline: ["You are offline", "This screen isn&#39;t saved on this device yet, so it can&#39;t open without a connection."],
+    slow: ["This is taking longer than usual", "You are connected, but this screen hasn&#39;t answered yet. Give it a moment and try again."],
+    unreachable: ["Can&#39;t reach XYVOO", "Your device is connected, but the server isn&#39;t answering. Nothing you saved is lost."],
+  }[why];
+  const links = await savedScreens(slug).catch(() => "");
+  // The check asks for this small file, not the page itself. Off while the developer switch is on, or it would loop.
+  const script =
+    "addEventListener('online',function(){location.reload()});" +
+    (simulateOffline
+      ? ""
+      : "setInterval(function(){if(document.hidden)return;fetch('/hms-alerts-sw.js',{method:'HEAD',cache:'no-store'}).then(function(r){if(r.ok)location.reload()}).catch(function(){})},15000);");
   return new Response(
-    '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Not saved on this device - XYVOO</title>' +
-      "<style>body{margin:0;min-height:100vh;display:grid;place-items:center;font-family:system-ui,sans-serif;background:#f8fafc;color:#0f172a;padding:1rem}main{max-width:28rem}h1{font-size:1.25rem}ul{padding-left:1.1rem;line-height:1.9}li::first-letter{text-transform:uppercase}a{color:#1d4ed8}button{min-height:44px;padding:.75rem 1.25rem;border:0;border-radius:.5rem;background:#0f172a;color:#fff;font:inherit;font-weight:600}</style></head>" +
-      "<body><main><h1>You are offline</h1><p>This screen hasn't been saved on this device yet. It will be, the next time the app is online.</p>" +
-      (links ? "<p>Screens you can open now:</p><ul>" + links + "</ul>" : "") +
-      '<button type="button" onclick="location.reload()">Try again</button></main></body></html>',
+    '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + title + " - XYVOO</title><style>" + NOT_SAVED_CSS + "</style></head><body>" +
+      '<img class="logo" src="' + LOGO + '" alt="XYVOO"><main><div class="top"><span class="icon"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + NOT_SAVED_ICONS[why] + "</svg></span>" +
+      "<h1>" + title + "</h1><p>" + text + '</p><div class="actions"><button type="button" class="main" onclick="location.reload()">Try again</button><button type="button" onclick="history.back()">Go back</button></div>' +
+      '<p class="note">This page opens by itself when the connection is back.</p></div>' +
+      (links ? '<div class="saved"><h2>Screens you can open now</h2>' + links + "</div>" : "") +
+      "</main><script>" + script + "</script></body></html>",
     { status: 503, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } },
   );
 }
@@ -406,7 +460,7 @@ async function navigation(event) {
     // Too slow: the saved copy if there is one, otherwise keep waiting for the network.
     return (await takeCopy()) || (await fromNetwork);
   } catch (e) {
-    return (await takeCopy()) || notSavedPage(slug);
+    return (await takeCopy()) || notSavedPage(slug, e);
   }
 }
 

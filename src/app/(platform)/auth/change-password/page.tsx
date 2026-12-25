@@ -3,9 +3,12 @@
 import { useState } from "react";
 import { CircleAlert, Eye, EyeOff } from "lucide-react";
 import HotelAuthLayout from "@/features/hotel-register/components/HotelAuthLayout";
+import RegisterHighlights from "@/features/hotel-register/components/RegisterHighlights";
 import { INPUT_CLASS } from "@/features/hotel-register/constants";
 import { PRIMARY_BUTTON_CLASS } from "@/features/hotel-register/components/fields";
 import { toastError, toastSuccess } from "@/lib/app-toast";
+
+const PASSWORD_QUOTE = ["A password only you know keeps your work in your name, from your first shift to your last."];
 
 /** First sign-in for a new staff login (or after a reset): replace the temporary password before anything else. */
 export default function ChangePasswordPage() {
@@ -52,7 +55,7 @@ export default function ChangePasswordPage() {
   };
 
   return (
-    <HotelAuthLayout imageAlt="A receptionist welcoming guests at a hotel front desk">
+    <HotelAuthLayout imageAlt="A receptionist welcoming guests at a hotel front desk" aside={<RegisterHighlights quotes={PASSWORD_QUOTE} />}>
       <div className="space-y-2">
         <p className="text-sm font-bold uppercase tracking-wider text-xyvoo-blue-deep">XYVOO Hotel</p>
         <h1 className="text-4xl font-bold leading-tight text-black">Choose your password</h1>
