@@ -8,8 +8,10 @@
  *   2. Keeps build files and department icons on the device (stale-while-revalidate; network first while developing).
  *   3. Keeps a copy of every hotel page the signed-in person opens (or the app warms up), in a cache per person
  *      and hotel: xyvoo-pages-{slug}-{userId}. Navigations go to the network first; if it fails or takes longer
- *      than PAGE_WAIT_MS, the saved copy of the real page is shown, and the late network answer refreshes the
+ *      than pageWaitMs(), the saved copy of the real page is shown, and the late network answer refreshes the
  *      copy. Offline, the page is the same screen as online (docs/HMS_OFFLINE_PLAN.md, OF-1).
+ *      A slow server is not "offline": the page is told which of the two it was, and told again when the live
+ *      page has arrived (HMS_LIVE_PAGE), so it can swap it in.
  *   4. Client-side navigations (Next's RSC requests) are never cached: when they fail, Next falls back to a full
  *      page load by itself, which step 3 then answers from the saved copy (OF-0 decision).
  *   5. Wakes open pages to send queued actions when Background Sync fires.
@@ -31,9 +33,12 @@ const MAX_PAGES = 300;
 const LOCAL = /^((.+\.)?localhost|127\.0\.0\.1|\[::1\])$/.test(self.location.hostname);
 // How long a page may take before the saved copy is shown instead. A developer machine waits longer: the
 // first compile of a page is slow and is not "offline".
-const PAGE_WAIT_MS = LOCAL ? 10000 : 3000;
+// Waits are short only while the server is known to be unreachable: cutting off a server that is merely slow
+// would put an old copy on screen right after a save.
+let serverDown = false;
+const pageWaitMs = () => (LOCAL ? 10000 : serverDown ? 3000 : 6000);
 // Client-side navigations that hang this long are dropped, so Next falls back to a full page load (answered above).
-const RSC_WAIT_MS = LOCAL ? 0 : 3000;
+const rscWaitMs = () => (LOCAL ? 0 : serverDown ? 3000 : 15000);
 // With no saved copy, a page that has sent nothing after this long is treated as a dead link (0 = never).
 const NAV_GIVE_UP_MS = LOCAL ? 0 : 30000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -43,6 +48,8 @@ const pageCacheName = (slug, userId) => PAGE_PREFIX + slug.toLowerCase() + "-" +
 // Developer test switch (localhost only): pretends every request the hotel pages make to this site fails, like
 // a dropped connection, so offline can be tested in a browser that has no network toggle. Lost when the worker restarts.
 let simulateOffline = false;
+// The same for a slow server: every page and every write waits this long first.
+let simulateSlowMs = 0;
 
 // A new worker takes over at once, so an old one (with its old offline rules) never lingers in a browser. Open
 // pages are not reloaded under the person: each page reloads itself once when it is safe (no unsent items, no
@@ -89,7 +96,7 @@ self.addEventListener("message", (event) => {
     event.waitUntil(clearActive(data.slug));
   } else if (data.type === "HMS_PAGE_SOURCE" && source) {
     const seen = servedFromCopy.get(source.id);
-    source.postMessage({ type: "HMS_PAGE_SOURCE", fromCopy: Boolean(seen), asOf: seen ? seen.asOf : null, simulateOffline });
+    source.postMessage({ type: "HMS_PAGE_SOURCE", fromCopy: Boolean(seen), asOf: seen ? seen.asOf : null, slow: Boolean(seen && seen.slow), live: seen ? seen.live : null, simulateOffline });
   } else if (data.type === "HMS_WARM" && Array.isArray(data.paths)) {
     event.waitUntil(warm(data, source));
   } else if (data.type === "HMS_CACHE_STATS" && source) {
@@ -99,6 +106,9 @@ self.addEventListener("message", (event) => {
   } else if (data.type === "HMS_SIMULATE_OFFLINE" && LOCAL) {
     simulateOffline = Boolean(data.on);
     if (source) source.postMessage({ type: "HMS_SIMULATE_OFFLINE", on: simulateOffline });
+  } else if (data.type === "HMS_SIMULATE_SLOW" && LOCAL) {
+    simulateSlowMs = Math.max(0, Math.min(Number(data.ms) || 0, 60000));
+    if (source) source.postMessage({ type: "HMS_SIMULATE_SLOW", ms: simulateSlowMs });
   }
 });
 
@@ -229,8 +239,17 @@ function oldShellTarget(pathname) {
 
 /* ---------- Saved pages (per person and hotel) ---------- */
 
-// Which windows were answered from a saved copy, so their offline strip can say so (pages ask with HMS_PAGE_SOURCE).
+// Which windows were answered from a saved copy, so their offline strip can say so (pages ask with HMS_PAGE_SOURCE):
+// { asOf, slow, live }. slow: the server hadn't failed, it was only late. live: what became of the late answer
+// ("loading", then "ready" or "failed"; null when the network had failed).
 const servedFromCopy = new Map();
+
+// Live pages that arrived after their saved copy was shown: page key -> { started, at }. The reload that follows
+// takes the page from here instead of asking a slow server again. Used once, for a short while.
+const justLive = new Map();
+const LIVE_FOR_MS = 20000;
+// When this device last sent a change. A page asked for before that may not show the change.
+let lastWriteAt = 0;
 
 const hotelOf = (pathname) => {
   const m = /^\/hms\/([a-z0-9-]+)(\/|$)/i.exec(pathname);
@@ -426,41 +445,85 @@ async function notSavedPage(slug, error) {
 /** fetch, failing at once while the developer switch is on. */
 const net = (request, init) => (simulateOffline ? Promise.reject(new TypeError("offline (simulated)")) : fetch(request, init));
 
-// Fails at once when the network fails; otherwise waits, giving up only after ms (0 = never).
-function fetchUnlessDead(request, ms) {
-  if (!ms) return net(request);
+const wait = (ms) => new Promise((resolve) => setTimeout(() => resolve(null), ms));
+
+// Fails at once when the network fails; otherwise waits, giving up only after ms (0 = never). Remembers whether
+// the server answers, which decides how long the next page may take.
+async function fetchUnlessDead(request, ms) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), ms);
-  return net(request, { signal: controller.signal }).finally(() => clearTimeout(timer));
+  const timer = ms ? setTimeout(() => controller.abort(), ms) : null;
+  try {
+    if (simulateSlowMs && !simulateOffline) await wait(simulateSlowMs);
+    const res = await net(request, ms ? { signal: controller.signal } : undefined);
+    serverDown = false;
+    return res;
+  } catch (e) {
+    // A request the page itself dropped (the person moved on) says nothing about the server.
+    if (controller.signal.aborted || !request.signal || !request.signal.aborted) serverDown = true;
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
-const wait = (ms) => new Promise((resolve) => setTimeout(() => resolve(null), ms));
+/** Tells the window showing a saved copy what became of the live page. */
+async function tellLive(clientId, seen, live) {
+  seen.live = live;
+  const client = clientId ? await self.clients.get(clientId).catch(() => null) : null;
+  if (client) client.postMessage({ type: "HMS_LIVE_PAGE", live });
+}
 
 async function navigation(event) {
   const req = event.request;
   const slug = hotelOf(new URL(req.url).pathname);
+  const key = pageKey(req.url);
+  const started = Date.now();
+  const copy = slug ? savedPage(req.url, slug).catch(() => null) : Promise.resolve(null);
+  // The live page of this address came in moments ago, behind the copy the window was showing: it is the answer,
+  // unless a change was sent after it was asked for.
+  const arrived = justLive.get(key);
+  justLive.delete(key);
+  if (arrived && started - arrived.at < LIVE_FOR_MS && lastWriteAt < arrived.started) {
+    const live = await copy;
+    if (live) return live;
+  }
+  let saved = Promise.resolve(false);
   const fromNetwork = fetchUnlessDead(req, NAV_GIVE_UP_MS).then((res) => {
     // Save a copy in the background; the page itself streams on untouched.
-    if (slug) event.waitUntil(savePage(req, res.clone(), slug));
+    if (slug) {
+      saved = savePage(req, res.clone(), slug);
+      event.waitUntil(saved);
+    }
     return res;
   });
   fromNetwork.catch(() => undefined);
-  const copy = slug ? savedPage(req.url, slug).catch(() => null) : Promise.resolve(null);
-  const takeCopy = async () => {
+  const takeCopy = async (slow) => {
     const hit = await copy;
     if (!hit) return null;
-    if (event.resultingClientId) servedFromCopy.set(event.resultingClientId, { asOf: Number(hit.headers.get("X-Hms-As-Of")) || null });
-    // The network may still answer later: that answer refreshes the copy (see above).
-    event.waitUntil(fromNetwork.catch(() => undefined));
+    const id = event.resultingClientId;
+    const seen = { asOf: Number(hit.headers.get("X-Hms-As-Of")) || null, slow, live: slow ? "loading" : null };
+    if (id) servedFromCopy.set(id, seen);
+    // The network may still answer later: that answer refreshes the copy (see above), and the window hears of it.
+    if (slow) {
+      event.waitUntil(
+        fromNetwork.then(
+          async (res) => {
+            if (await saved) justLive.set(key, { started, at: Date.now() });
+            await tellLive(id, seen, res.status >= 500 ? "failed" : "ready");
+          },
+          () => tellLive(id, seen, "failed"),
+        ),
+      );
+    }
     return hit;
   };
   try {
-    const first = await Promise.race([fromNetwork, wait(PAGE_WAIT_MS)]);
+    const first = await Promise.race([fromNetwork, wait(pageWaitMs())]);
     if (first) return first;
     // Too slow: the saved copy if there is one, otherwise keep waiting for the network.
-    return (await takeCopy()) || (await fromNetwork);
+    return (await takeCopy(true)) || (await fromNetwork);
   } catch (e) {
-    return (await takeCopy()) || notSavedPage(slug, e);
+    return (await takeCopy(false)) || notSavedPage(slug, e);
   }
 }
 
@@ -602,9 +665,8 @@ async function networkFirst(event) {
 // Client-side navigation data is never cached. When it fails (offline, or hanging), Next does a full page load.
 async function rsc(event) {
   if (simulateOffline) return Response.error();
-  if (!RSC_WAIT_MS) return fetch(event.request);
   try {
-    return await fetchUnlessDead(event.request, RSC_WAIT_MS);
+    return await fetchUnlessDead(event.request, rscWaitMs());
   } catch (e) {
     return Response.error();
   }
@@ -622,7 +684,11 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(Response.error());
     return;
   }
-  if (req.method !== "GET") return;
+  if (req.method !== "GET") {
+    if (req.method !== "HEAD") lastWriteAt = Date.now();
+    if (simulateSlowMs) event.respondWith(wait(simulateSlowMs).then(() => fetch(req)));
+    return;
+  }
   // Never touched: data, sign-in and print pages.
   if (path.startsWith("/api/") || path.startsWith("/auth/") || /\/print(\/|$)/.test(path)) return;
   if (isRsc(req, url)) {

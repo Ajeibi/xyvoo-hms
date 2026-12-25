@@ -7,7 +7,8 @@ import { emptyOfflineState, OfflineContext, type OfflineCtx } from "@/components
 import { SyncQueuePanel } from "@/components/hms/pwa/offline/SyncQueuePanel";
 import { UpdatePrompt } from "@/components/hms/pwa/offline/UpdatePrompt";
 import { AppAlertsSetup } from "@/components/hms/pwa/AppAlertsSetup";
-import { toast } from "@/hooks/use-toast";
+import { lastSuccessToast, toast } from "@/hooks/use-toast";
+import { MUTATE_SLOW_MS, MUTATE_TIMEOUT_MS } from "@/lib/hms/pwa/offline/mutate";
 
 /** Shown when a button tries to save while offline. Temporary until saving offline arrives (OF-3). */
 export const SAVING_OFFLINE_SOON = "You're offline, and this can't be saved offline: nothing was saved. Try again once you're back online.";
@@ -50,6 +51,30 @@ export function OfflineProvider({
     return () => manager.destroy();
   }, [manager]);
 
+  // "It saved" must not vanish because the page reloaded a moment later: it is shown again on the page that opens.
+  useEffect(() => {
+    const key = `hms-saved-message:${slug}:${userId}`;
+    try {
+      const kept = JSON.parse(sessionStorage.getItem(key) || "null") as { title: string; description?: string; at: number } | null;
+      sessionStorage.removeItem(key);
+      // After this effect, so the toaster is listening.
+      if (kept && Date.now() - kept.at < 60_000) window.setTimeout(() => toast({ title: kept.title, description: kept.description, variant: "success" }), 0);
+    } catch {
+      /* private mode */
+    }
+    const keep = () => {
+      const last = lastSuccessToast();
+      if (!last || Date.now() - last.at > 6000) return;
+      try {
+        sessionStorage.setItem(key, JSON.stringify(last));
+      } catch {
+        /* private mode */
+      }
+    };
+    window.addEventListener("pagehide", keep);
+    return () => window.removeEventListener("pagehide", keep);
+  }, [slug, userId]);
+
   // Every screen reached inside the app is saved for offline use (the worker only sees full page loads).
   useEffect(() => {
     if (pathname) manager.noteScreen(pathname + window.location.search);
@@ -60,14 +85,16 @@ export function OfflineProvider({
   useEffect(() => {
     const original = window.fetch;
     let lastToast = 0;
-    const tell = () => {
-      // Only for something the person just did: a write a screen makes by itself (on load, on a timer) is refused
-      // quietly, or opening a screen offline would greet them with "Not saved" (OF-11).
+    // Something the person just did, not a write a screen makes by itself (on load, on a timer): those are handled
+    // quietly, or opening a screen offline would greet them with "Not saved" (OF-11).
+    const byPersonNow = () => {
       const activation = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
-      if (activation && !activation.isActive) return;
+      return activation ? activation.isActive : true;
+    };
+    const tell = (title: string, description: string) => {
       if (Date.now() - lastToast < 4000) return;
       lastToast = Date.now();
-      toast({ title: "Not saved", description: SAVING_OFFLINE_SOON, variant: "destructive" });
+      toast({ title, description, variant: "destructive" });
     };
     const guarded: typeof window.fetch = async (input, init) => {
       const request = input instanceof Request ? input : null;
@@ -82,29 +109,54 @@ export function OfflineProvider({
       // Actions that carry a clientRef already save themselves on the device when offline (the Phase 3 queues).
       const queuesItself = typeof init?.body === "string" && init.body.includes('"clientRef"');
       if (!isWrite) return original(input, init);
+      const byPerson = byPersonNow();
       if (queuesItself) {
-        const res = await original(input, init);
-        if (res.ok) manager.noteChange();
-        return res;
+        const done = manager.beginWrite(byPerson);
+        let ok = false;
+        try {
+          const res = await original(input, init);
+          ok = res.ok;
+          if (ok) manager.noteChange();
+          return res;
+        } finally {
+          done(ok);
+        }
       }
       if (!manager.getState().online) {
         console.info(`[offline] ${method} ${url?.pathname} held back: this screen can't save offline.`);
-        tell();
+        if (byPerson) tell("Not saved", SAVING_OFFLINE_SOON);
         return new Response(JSON.stringify({ error: SAVING_OFFLINE_SOON, offline: true }), {
           status: 503,
           headers: { "Content-Type": "application/json" },
         });
       }
+      const done = manager.beginWrite(byPerson);
+      let ok = false;
+      // A slow answer is said to be slow, or the person tries again and enters it twice.
+      let stopNotice: (() => void) | null = null;
+      const slow = byPerson
+        ? window.setTimeout(() => {
+            stopNotice = toast({ title: "Still saving…", description: "The server is slow to answer. Please wait, and don't enter it again.", duration: MUTATE_TIMEOUT_MS }).dismiss;
+          }, MUTATE_SLOW_MS)
+        : undefined;
       try {
         const res = await original(input, init);
+        ok = res.ok;
         // Saved on the server: the saved copy of this screen (and soon the others) is refreshed.
-        if (res.ok) manager.noteChange();
+        if (ok) manager.noteChange();
         return res;
       } catch (error) {
-        // The connection dropped on the way: find out, and say so if it is gone.
-        await manager.checkNow();
-        if (!manager.getState().online) tell();
+        // The connection dropped on the way (not a request the screen itself called off). The server may have saved
+        // it before the answer was lost, so nobody is told it failed.
+        if (!(error instanceof DOMException && error.name === "AbortError")) {
+          if (byPerson) tell("We don't know if that was saved", "The connection dropped before the server answered. Reload this screen and check before you enter it again.");
+          void manager.checkNow();
+        }
         throw error;
+      } finally {
+        window.clearTimeout(slow);
+        (stopNotice as (() => void) | null)?.();
+        done(ok);
       }
     };
     window.fetch = guarded;

@@ -10,9 +10,15 @@ const timeOf = (ms: number) => {
   return sameDay ? time : `${d.toLocaleDateString([], { day: "numeric", month: "short" })}, ${time}`;
 };
 
+/** Something was saved after this copy was made, so the copy doesn't show it. Said plainly, or it gets entered twice. */
+function SavedSince({ at }: { at: number | null }) {
+  return at ? <span className="basis-full sm:basis-auto">You saved a change at {timeOf(at)} that may not show here. Don&apos;t enter it again.</span> : null;
+}
+
 /**
  * The one line that says this is the same screen without a connection: "Offline · data as of 14:05 · 0 waiting".
- * After the connection comes back on a saved copy, it offers to load the live screen.
+ * After the connection comes back on a saved copy, it offers to load the live screen. When the server was only slow,
+ * it says that instead: saving works, and the live screen comes in by itself.
  */
 export function OfflineStrip() {
   const { state, openQueue } = useOffline();
@@ -34,14 +40,25 @@ export function OfflineStrip() {
         <button type="button" onClick={openQueue} className="underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500">
           {waiting} waiting
         </button>
+        <SavedSince at={state.changedSince} />
       </div>
     );
   }
 
   if (state.fromCopy) {
+    const from = state.asOf ? ` from ${timeOf(state.asOf)}` : "";
     return (
       <div role="status" data-testid="offline-strip" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-900 sm:px-6">
-        <span>Back online. This screen is still the saved copy{state.asOf ? ` from ${timeOf(state.asOf)}` : ""}.</span>
+        <span>
+          {!state.slow
+            ? `Back online. This screen is still the saved copy${from}.`
+            : state.live === "ready"
+              ? `The live screen is ready. This is the saved copy${from}.`
+              : state.live === "failed"
+                ? `The server is slow. This is the saved copy${from}.`
+                : `The server is slow. This is the saved copy${from} while the live screen loads.`}
+        </span>
+        <SavedSince at={state.changedSince} />
         <button
           type="button"
           onClick={() => window.location.reload()}

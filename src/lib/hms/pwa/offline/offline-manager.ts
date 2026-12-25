@@ -1,6 +1,6 @@
 import { beaconPlatform, deviceLabel, getDeviceId, isStandaloneApp } from "@/lib/hms/pwa/device-info";
 import { HMS_APP_VERSION } from "@/lib/hms/pwa/offline/constants";
-import { announceSession, askCacheStats, askPageSource, pageAsOf, saveScreens, trimSavedPages, warmScreens, wipeSavedPages } from "@/lib/hms/pwa/offline/page-cache";
+import { announceSession, askCacheStats, askPageSource, pageAsOf, saveScreens, trimSavedPages, warmScreens, wipeSavedPages, type LivePage } from "@/lib/hms/pwa/offline/page-cache";
 import { lowOnSpace, pagesToKeep, pendingQuery, reportQuery, warmDue, warmList, warmPace, type BatteryHint, type NetworkHint, type OfflineReport, type PendingReport } from "@/lib/hms/pwa/offline/warm-up";
 import { isQuotaError, OutboxFullError, openLocalStore, retireOtherUsersStore, type LocalStore, type SnapshotSummary } from "@/lib/hms/pwa/offline/idb-store";
 import { buildBody, clockIsOff, countItems, serverTimeOf, type Counts, type OutboxItem, type SendResult } from "@/lib/hms/pwa/offline/outbox-core";
@@ -25,6 +25,12 @@ export type OfflineState = {
   asOf: number | null;
   /** The page on screen is a saved copy (offline, or the network was too slow). */
   fromCopy: boolean;
+  /** The saved copy is on show because the server was slow. The connection itself is fine, so saving works. */
+  slow: boolean;
+  /** What became of the live page behind a slow copy. */
+  live: LivePage | null;
+  /** This person saved something after the copy on screen was made (server time, ms), so it may be missing from it. */
+  changedSince: number | null;
   syncing: boolean;
   counts: Counts;
   items: OutboxItem[];
@@ -48,12 +54,18 @@ export type OfflineState = {
 };
 
 const TAKEOVER_RELOAD_KEY = "hms-sw-reloaded-at";
+const LIVE_RELOAD_KEY = "hms-live-reloaded";
+/** After a save, the page stays put this long so its message can be read. */
+const SAVED_MESSAGE_MS = 6000;
 
 const initial: OfflineState = {
   ready: false,
   online: true,
   asOf: null,
   fromCopy: false,
+  slow: false,
+  live: null,
+  changedSince: null,
   syncing: false,
   counts: { pending: 0, sending: 0, review: 0, failed: 0, total: 0 },
   items: [],
@@ -87,6 +99,11 @@ export function createOfflineManager(cfg: {
   let registration: ServiceWorkerRegistration | null = null;
   let applying = false;
   let formDirty = false;
+  // Writes on their way to the server: reloading now would lose their answer.
+  let writesOnTheWay = 0;
+  let lastSavedAt = 0;
+  // The copy this page was opened from, if any (its address and what the worker said about it).
+  let openedFrom: { path: string; asOf: number | null; slow: boolean } | null = null;
   // A new service worker took over this page (it activates at once). The page reloads once, when safe, to run with it.
   let takenOver = false;
   const cleanups: (() => void)[] = [];
@@ -405,18 +422,52 @@ export function createOfflineManager(cfg: {
     }
   }
 
+  /** Why reloading now would lose something on this screen, or null. Work in the outbox is safe and doesn't count. */
+  function busyReason(): string | null {
+    if (writesOnTheWay > 0 || Date.now() - lastSavedAt < SAVED_MESSAGE_MS) return "Wait for the save to finish.";
+    if (formDirty) return "Finish what you are typing first.";
+    // A screen waiting on something a reload would lose (a payment awaiting accounting) marks the page, and an open
+    // form window counts even before anything is typed in it.
+    if (document.documentElement.dataset.hmsLockHold || document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]')) return "Finish what is on screen first.";
+    return null;
+  }
+
   function updateBlockedReason(): string | null {
     // A new worker that already took over only waits for sending to finish: items needing a person's review stay safe
     // in IndexedDB across a reload, and must not hold this page on the old code indefinitely.
     if (state.syncing || state.counts.pending + state.counts.sending > 0) return "Send your saved actions first. They are safe on this device.";
     if (!takenOver && state.counts.total > 0) return "Send your saved actions first. They are safe on this device.";
-    if (formDirty) return "Finish what you are typing first.";
-    // A screen waiting on something a reload would lose (a payment awaiting accounting) marks the page.
-    if (document.documentElement.dataset.hmsLockHold) return "Finish what is on screen first.";
-    return null;
+    return busyReason();
+  }
+
+  /** The live page has arrived behind the copy on screen: show it, once, if nothing on this screen would be lost. */
+  function showLivePage() {
+    if (!state.fromCopy || state.live !== "ready" || applying || busyReason()) return;
+    const path = location.pathname + location.search;
+    try {
+      const last = JSON.parse(sessionStorage.getItem(LIVE_RELOAD_KEY) || "null") as { path: string; at: number } | null;
+      if (last && last.path === path && Date.now() - last.at < 60_000) return;
+      sessionStorage.setItem(LIVE_RELOAD_KEY, JSON.stringify({ path, at: Date.now() }));
+    } catch {
+      return; // can't remember that it was done: leave it to the person's tap
+    }
+    applying = true;
+    window.location.reload();
+  }
+
+  const changeKey = `hms-last-change:${cfg.slug}:${cfg.userId}`;
+  /** When this person last saved something, if that was after the given copy was made. */
+  function changeAfter(asOf: number | null) {
+    try {
+      const at = Number(localStorage.getItem(changeKey)) || 0;
+      return asOf && at > asOf ? at : null;
+    } catch {
+      return null;
+    }
   }
 
   function evaluateUpdate() {
+    showLivePage();
     // Only tell subscribers when the reason changes: this runs on every keystroke, and a needless
     // re-render there resets controlled inputs before React sees the typed character.
     const updateBlocked = state.updateReady || state.updateRequired ? updateBlockedReason() : null;
@@ -448,6 +499,14 @@ export function createOfflineManager(cfg: {
     if (waiting) waiting.postMessage({ type: "SKIP_WAITING" });
     // No new worker waiting (forced update, or a page that is simply old): reload to fetch the new page code.
     else window.location.reload();
+  }
+
+  function onLivePage(live: LivePage) {
+    if (!openedFrom?.slow || location.pathname + location.search !== openedFrom.path) return;
+    set({ live });
+    if (live === "ready") showLivePage();
+    // It never came: find out whether the server can be reached at all.
+    else if (live === "failed") void checkStatus();
   }
 
   async function registerWorker() {
@@ -490,6 +549,7 @@ export function createOfflineManager(cfg: {
     cleanups.push(() => navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange));
     const onMessage = (event: MessageEvent) => {
       if (event.data && event.data.type === "FLUSH_OUTBOX") void flush();
+      else if (event.data && event.data.type === "HMS_LIVE_PAGE") onLivePage(event.data.live as LivePage);
     };
     navigator.serviceWorker.addEventListener("message", onMessage);
     cleanups.push(() => navigator.serviceWorker.removeEventListener("message", onMessage));
@@ -510,13 +570,22 @@ export function createOfflineManager(cfg: {
   async function start() {
     const id = ++runId;
     set({ asOf: pageAsOf() });
-    // A page the worker answered from a saved copy starts as offline until the server answers. Asked first,
-    // so the offline strip shows at once rather than after the local store opens.
+    // A page the worker answered from a saved copy starts as offline until the server answers, unless the server
+    // was only slow: then the connection works, and so does saving. Asked first, so the strip shows at once rather
+    // than after the local store opens.
+    const path = location.pathname + location.search;
     const source = askPageSource();
     void source.then((s) => {
       if (id !== runId) return;
-      if (s?.fromCopy) set({ fromCopy: true, online: false, asOf: s.asOf ?? state.asOf });
-      else rememberSaved(location.pathname + location.search);
+      if (!s?.fromCopy) {
+        rememberSaved(path);
+        return;
+      }
+      const slow = Boolean(s.slow) && navigator.onLine;
+      const asOf = s.asOf ?? state.asOf;
+      openedFrom = { path, asOf, slow };
+      set({ fromCopy: true, slow, asOf, changedSince: changeAfter(asOf), ...(slow ? {} : { online: false }) });
+      if (s.live && slow) onLivePage(s.live);
     });
     let opened: LocalStore;
     try {
@@ -649,6 +718,12 @@ export function createOfflineManager(cfg: {
     savedAt.set(path, Date.now());
   }
   function noteScreen(path: string) {
+    // Moving to another screen inside the app brings live data; coming back to the one opened from a copy shows it again.
+    if (openedFrom) {
+      const back = path === openedFrom.path;
+      if (!back && state.fromCopy) set({ fromCopy: false, slow: false, live: null, changedSince: null, asOf: Date.now() });
+      else if (back && !state.fromCopy) set({ fromCopy: true, slow: openedFrom.slow, asOf: openedFrom.asOf, changedSince: changeAfter(openedFrom.asOf) });
+    }
     if (!state.online || !path.startsWith(`/hms/${cfg.slug}/`)) return;
     const last = savedAt.get(path);
     if (last && Date.now() - last < SAVE_EVERY_MS) return;
@@ -795,6 +870,30 @@ export function createOfflineManager(cfg: {
     noteScreen,
     /** A change went through on the server: save this screen again, and the rest soon. */
     noteChange,
+    /** A write is leaving for the server. The returned function is called with its result: until then, and for a moment after, the page won't reload by itself. */
+    beginWrite(byPerson: boolean) {
+      writesOnTheWay++;
+      let ended = false;
+      return (ok: boolean) => {
+        if (ended) return;
+        ended = true;
+        writesOnTheWay--;
+        if (!byPerson) return;
+        // Refused (a PIN is needed, a field is wrong): what was typed is still on screen.
+        if (!ok) {
+          formDirty = true;
+          return;
+        }
+        lastSavedAt = Date.now();
+        try {
+          localStorage.setItem(changeKey, String(lastSavedAt + (state.offsetMs ?? 0)));
+        } catch {
+          /* private mode */
+        }
+        if (state.fromCopy) set({ changedSince: changeAfter(state.asOf) });
+        window.setTimeout(evaluateUpdate, SAVED_MESSAGE_MS + 100);
+      };
+    },
     /** The storage tip was shown. */
     dismissStorageTip: () => set({ storageTip: null }),
     /** Asks the server now whether it can be reached. */

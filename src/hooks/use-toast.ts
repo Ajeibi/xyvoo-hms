@@ -103,8 +103,14 @@ function dispatch(action: Action) {
 
 type Toast = Omit<ToasterToast, "id">;
 
+// The last "it saved" message, so a page that reloads right after it can show it again (HMS screens).
+let lastSuccess: { title: string; description?: string; at: number } | null = null;
+export const lastSuccessToast = () => lastSuccess;
+
 function toast({ ...props }: Toast) {
   const id = genId();
+  if (props.variant === "success" && typeof props.title === "string")
+    lastSuccess = { title: props.title, description: typeof props.description === "string" ? props.description : undefined, at: Date.now() };
 
   const update = (props: ToasterToast) =>
     dispatch({ type: "UPDATE_TOAST", toast: { ...props, id } });

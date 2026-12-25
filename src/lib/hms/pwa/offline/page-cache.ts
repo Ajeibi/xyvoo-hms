@@ -134,7 +134,10 @@ export function trimSavedPages(slug: string, keep: number) {
   return post({ type: "HMS_TRIM_PAGES", slug, keep });
 }
 
-export type PageSource = { fromCopy: boolean; asOf: number | null; simulateOffline: boolean };
+/** What became of the live page behind a saved copy: still coming, arrived (a reload shows it), or not coming. */
+export type LivePage = "loading" | "ready" | "failed";
+/** slow: the copy is on show because the server was late, not because it couldn't be reached. */
+export type PageSource = { fromCopy: boolean; asOf: number | null; slow?: boolean; live?: LivePage | null; simulateOffline: boolean };
 
 /** Whether the worker answered this page from a saved copy (and the time that copy was made). */
 export function askPageSource() {
