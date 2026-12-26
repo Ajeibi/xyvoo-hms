@@ -124,13 +124,16 @@ function WeekCalendarGrid({
                 key={stay.reservationId}
                 type="button"
                 onClick={() => onSelectStay?.(stay.reservationId)}
-                aria-label={`${stay.guestName}${stay.roomCode ? `, room ${stay.roomCode}` : ""}. Show details`}
-                className="z-10 m-0.5 flex min-h-9 items-center truncate rounded-lg border border-sky-300 bg-sky-100 px-2 text-left text-xs font-medium text-sky-950 shadow-sm hover:bg-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1"
+                aria-label={`${stay.guestName}${stay.roomCode ? `, room ${stay.roomCode}` : ""}${stay.overdue ? ", past their departure day" : ""}. Show details`}
+                className={cn(
+                  "z-10 m-0.5 flex min-h-9 items-center truncate rounded-lg border px-2 text-left text-xs font-medium shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1",
+                  stay.overdue ? "border-amber-300 bg-amber-100 text-amber-950 hover:bg-amber-200" : "border-sky-300 bg-sky-100 text-sky-950 hover:bg-sky-200",
+                )}
                 style={{
                   gridColumn: `${stay.colStart} / ${stay.colEnd}`,
                   gridRow: stay.row + 1,
                 }}
-                title={`${stay.guestName}${stay.roomCode ? ` · Room ${stay.roomCode}` : ""}`}
+                title={`${stay.guestName}${stay.roomCode ? ` · Room ${stay.roomCode}` : ""}${stay.overdue ? " · past their departure day" : ""}`}
               >
                 <span className="truncate">
                   {stay.guestName}
@@ -184,7 +187,7 @@ export function FrontDeskReservationCalendar({
     return (
       <div className="space-y-5">
         <section className="overflow-hidden">
-          <p className="mb-3 text-sm text-slate-600">Each bar is a stay across the days it covers. Select a bar for details.</p>
+          <p className="mb-3 text-sm text-slate-600">Each bar is a stay across the days it covers. Amber means the guest is past their departure day. Select a bar for details.</p>
           <WeekCalendarGrid week={data.calendarWeek} onSelectStay={handleStay} />
         </section>
         {agenda}
@@ -215,7 +218,7 @@ export function FrontDeskReservationCalendar({
         icon={CalendarDays}
         meaning="rooms"
         title="This week"
-        description="Each bar is a stay across the days it covers. Select a bar for details."
+        description="Each bar is a stay across the days it covers. Amber means the guest is past their departure day. Select a bar for details."
       >
         {data.calendarWeek.stays.length === 0 ? (
           <HmsEmptyState bare art="page" meaning="rooms" title="No stays this week" description="Bookings for this week will show here as bars across the days they cover." />

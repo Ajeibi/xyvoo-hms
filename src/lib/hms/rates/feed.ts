@@ -65,7 +65,7 @@ export async function buildRateFeed(
         planCode: row.planCode,
         price: c.price,
         available,
-        stopSell: c.closed || available <= 0,
+        stopSell: c.closed || available <= 0 || c.price <= 0,
         closed: c.closed,
         closedToArrival: c.closedToArrival,
         closedToDeparture: c.closedToDeparture,

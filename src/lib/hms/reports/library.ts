@@ -1151,7 +1151,9 @@ const HOUSEKEEPING: ReportDef = {
       ["occupied", "Occupied"],
       ["vacant_clean", "Vacant and clean"],
       ["inspected", "Inspected"],
+      ["ready_for_occupancy", "Ready for guests"],
       ["dirty", "Dirty"],
+      ["cleaning_in_progress", "Being cleaned"],
       ["maintenance", "Maintenance"],
       ["out_of_order", "Out of order"],
     ];

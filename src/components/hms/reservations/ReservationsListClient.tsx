@@ -183,7 +183,17 @@ export function ReservationsListClient({
 
       <HmsStatStrip label="Bookings in figures">
         <HmsStatTile label="All bookings" value={initial.summary.total} icon={CalendarDays} meaning="rooms" hint="Every booking on record" />
-        <HmsStatTile label="Coming up" value={initial.summary.confirmed} icon={CalendarClock} meaning="rooms" hint="Confirmed, not yet arrived" />
+        <HmsStatTile
+          label="Coming up"
+          value={initial.summary.comingUp}
+          icon={CalendarClock}
+          meaning="rooms"
+          hint={
+            initial.summary.confirmed > initial.summary.comingUp
+              ? `Arriving today or later. ${initial.summary.confirmed - initial.summary.comingUp} more passed their arrival day`
+              : "Arriving today or later"
+          }
+        />
         <HmsStatTile label="Staying now" value={initial.summary.checkedIn} icon={BedDouble} meaning="guests" hint="Checked in" />
         <HmsStatTile
           label="Cancelled or no-show"

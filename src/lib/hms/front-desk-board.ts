@@ -263,6 +263,8 @@ export type CalendarWeekStay = {
   confirmationCode: string;
   startDate: string;
   endDate: string;
+  /** Still in the room after the day they were due to leave. */
+  overdue: boolean;
 };
 
 export type FrontDeskCalendarWeek = {
@@ -1575,8 +1577,10 @@ export async function getFrontDeskBoardData(params: {
   for (const r of reservations) {
     if (r.status === "cancelled" || r.status === "no_show") continue;
     const a = parseTs(r.arrival_at);
-    const dep = parseTs(r.departure_at);
-    if (dep <= weekStartMs || a >= weekEndMs) continue;
+    const due = parseTs(r.departure_at);
+    // A guest past their departure day who hasn't checked out is still in the room today.
+    const overdue = r.status === "checked_in" && due < weekStartMs;
+    if ((!overdue && due <= weekStartMs) || a >= weekEndMs) continue;
     const guest = guestByReservation.get(r.id);
     const room = r.room_unit_id ? rooms.find((u) => u.id === r.room_unit_id) : null;
     calendarStays.push({
@@ -1586,7 +1590,8 @@ export async function getFrontDeskBoardData(params: {
       roomUnitId: r.room_unit_id,
       confirmationCode: r.confirmation_code,
       startDate: r.arrival_at,
-      endDate: r.departure_at,
+      endDate: overdue ? `${dayStarts[0]}T00:00:00.000Z` : r.departure_at,
+      overdue,
     });
   }
 

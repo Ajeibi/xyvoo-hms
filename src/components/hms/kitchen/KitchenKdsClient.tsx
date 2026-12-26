@@ -67,6 +67,11 @@ const ITEM_STATUS_TONE: Record<string, "slate" | "green" | "amber" | "red" | "bl
   voided: "red",
 };
 
+const STATUS_STEP: Record<string, number> = { pending: 0, preparing: 1, ready: 2, served: 3 };
+
+/** How long a dish ignores further taps after one, so a double tap can't also press the next step. */
+const TAP_HOLD_MS = 1000;
+
 function busyKey(itemId: string, action: KitchenItemAction) {
   return `${itemId}:${action}`;
 }
@@ -122,6 +127,8 @@ export function KitchenKdsClient({
   const [stations, setStations] = useState<FbStationRow[]>(initial.stations);
   const [serverTickets, setTickets] = useState<FbKitchenTicket[]>(initial.tickets);
   const [overdueMinutes, setOverdueMinutes] = useState(initialOverdueMinutes);
+  // Moves just tapped here, shown at once instead of after the server and the board have answered.
+  const [tapped, setTapped] = useState<Record<string, KitchenMove>>({});
   const [busyKeys, setBusyKeys] = useState<Set<string>>(new Set());
   const [now, refreshNow] = useClientNow(CLOCK_MS);
   const [overdueAlertOpen, setOverdueAlertOpen] = useState(false);
@@ -132,15 +139,18 @@ export function KitchenKdsClient({
   const runAction = useHmsMutate(slug);
   const isOffline = !offline.online;
 
+  // Boards can come back out of order; only the one asked for last is shown.
+  const loadSeq = useRef(0);
   const load = useCallback(async () => {
     if (typeof navigator !== "undefined" && !navigator.onLine) return;
+    const seq = ++loadSeq.current;
     try {
       const res = await fetch(
         `/api/hotel/fb/kitchen/board?slug=${encodeURIComponent(slug)}&station=all`,
         { cache: "no-store" },
       );
       const data = await res.json();
-      if (res.ok) {
+      if (res.ok && seq === loadSeq.current) {
         setTickets(data.tickets ?? []);
         setStations(data.stations ?? []);
         setLoadedAt(Date.now());
@@ -170,11 +180,13 @@ export function KitchenKdsClient({
       items: t.items
         .map((i) => {
           const shown = byId.get(i.id) ?? i;
-          return { ...shown, notSent: pendingKeys.has(i.id) };
+          const move = tapped[i.id];
+          const ahead = move && shown.kitchen_status !== "voided" && STATUS_STEP[move] > (STATUS_STEP[shown.kitchen_status] ?? 0);
+          return { ...shown, ...(ahead ? { kitchen_status: move } : null), notSent: pendingKeys.has(i.id) };
         })
         .filter((i) => i.kitchen_status !== "served"),
     }));
-  }, [serverTickets, shownItems, pendingKeys]);
+  }, [serverTickets, shownItems, pendingKeys, tapped]);
 
   useEffect(() => {
     setLoadedAt(Date.now());
@@ -316,22 +328,44 @@ export function KitchenKdsClient({
     ticket: FbKitchenTicket,
     itemName: string,
   ) => {
+    setTapped((prev) => ({ ...prev, [itemId]: kitchenStatus }));
+    let reload = true;
+    let saved = false;
     await withBusy(itemId, kitchenStatus, async () => {
+      const hold = new Promise((done) => window.setTimeout(done, TAP_HOLD_MS));
       const verb = kitchenStatus === "preparing" ? "started" : kitchenStatus;
       const result = await runAction(
         kitchenMoveAction(itemId, kitchenStatus, `#${ticket.order_number} ${itemName}: ${verb}`),
       );
       if (result.kind === "queued") {
         toastSuccess("Kept on this device", "It will be sent when the connection is back.");
-        return;
+        reload = false;
       }
       if (result.kind === "saved" && result.outcome === "adjusted" && result.message) {
         toastInfo("Dropped", result.message);
       } else if (result.kind === "refused") {
         toastError("Update failed", result.message);
+      } else {
+        saved = result.kind === "saved";
+        await hold;
       }
-      await load();
     });
+    // The dish is saved, so its buttons are free again while the board catches up.
+    if (saved) {
+      setTickets((prev) =>
+        prev.map((t) => ({
+          ...t,
+          items: t.items.map((i) => (i.id === itemId ? { ...i, kitchen_status: kitchenStatus } : i)),
+        })),
+      );
+    }
+    setTapped((prev) => {
+      if (prev[itemId] !== kitchenStatus) return prev;
+      const next = { ...prev };
+      delete next[itemId];
+      return next;
+    });
+    if (reload) await load();
   };
 
   const markSoldOut = async (orderItemId: string, menuItemId: string | null, itemName: string) => {
@@ -595,12 +629,13 @@ export function KitchenKdsClient({
                       </p>
                     ) : null}
                     <div className="mt-2 flex flex-wrap gap-1.5">
-                      {item.kitchen_status === "pending" ? (
+                      {/* Stays in place once started, so Ready never slides under a second tap. */}
+                      {item.kitchen_status === "pending" || item.kitchen_status === "preparing" ? (
                         <button
                           type="button"
-                          disabled={itemBusy}
+                          disabled={itemBusy || item.kitchen_status === "preparing"}
                           onClick={() => void updateItem(item.id, "preparing", ticket, item.name)}
-                          className={cn(KDS_BUTTON, "border border-orange-300 bg-orange-50 text-orange-900 hover:bg-orange-100")}
+                          className={cn(KDS_BUTTON, "min-w-32 border border-orange-300 bg-orange-50 text-orange-900 hover:bg-orange-100")}
                         >
                           {preparingLoading ? (
                             <Loader2 className="h-4 w-4 animate-spin" aria-hidden />

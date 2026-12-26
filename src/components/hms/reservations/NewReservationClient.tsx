@@ -80,7 +80,9 @@ export function NewReservationClient({
 
   const [mode, setMode] = useState<"search" | "new">("search");
   const [query, setQuery] = useState("");
-  const [hits, setHits] = useState<GuestHit[]>([]);
+  // The last answer and the words it was for, so an answer to older words is never shown as the current one.
+  const [found, setFound] = useState<{ q: string; guests: GuestHit[]; failed: boolean } | null>(null);
+  const [searchAgain, setSearchAgain] = useState(0);
   const [picked, setPicked] = useState<GuestHit | null>(null);
   const [first, setFirst] = useState("");
   const [last, setLast] = useState("");
@@ -143,17 +145,26 @@ export function NewReservationClient({
   useEffect(() => {
     const q = query.trim();
     if (mode !== "search" || q.length < 2) {
-      setHits([]);
       return;
     }
-    const timer = setTimeout(() => {
-      fetch(`/api/hotel/reservations/guest-search?slug=${encodeURIComponent(slug)}&q=${encodeURIComponent(q)}`)
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => d && setHits(d.guests ?? []))
-        .catch(() => {});
+    const stop = new AbortController();
+    const timer = setTimeout(async () => {
+      let guests: GuestHit[] | null = null;
+      try {
+        const r = await fetch(`/api/hotel/reservations/guest-search?slug=${encodeURIComponent(slug)}&q=${encodeURIComponent(q)}`, { signal: stop.signal });
+        if (r.ok) guests = (await r.json()).guests ?? [];
+      } catch {
+        /* No answer: said on the screen below. */
+      }
+      if (!stop.signal.aborted) setFound({ q, guests: guests ?? [], failed: guests === null });
     }, 250);
-    return () => clearTimeout(timer);
-  }, [query, mode, slug]);
+    return () => {
+      clearTimeout(timer);
+      stop.abort();
+    };
+  }, [query, mode, slug, searchAgain]);
+
+  const searched = found?.q === query.trim() ? found : null;
 
   const selected = avail?.types.find((t) => t.id === typeId) ?? null;
   const currency = avail?.currency ?? "NGN";
@@ -466,9 +477,27 @@ export function NewReservationClient({
                     <input id={`${ids}-q`} type="search" className={`${hmsInput} pl-10`} value={query} onChange={(e) => setQuery(e.target.value)} autoComplete="off" />
                   </div>
                   {query.trim().length >= 2 ? (
-                    hits.length > 0 ? (
+                    !searched ? (
+                      <p role="status" className="mt-2 text-sm text-slate-600">
+                        Searching…
+                      </p>
+                    ) : searched.failed ? (
+                      <p role="alert" className="mt-2 text-sm text-rose-700">
+                        The search didn&apos;t go through.{" "}
+                        <button
+                          type="button"
+                          className="font-medium text-blue-700 underline"
+                          onClick={() => {
+                            setFound(null);
+                            setSearchAgain((n) => n + 1);
+                          }}
+                        >
+                          Try again
+                        </button>
+                      </p>
+                    ) : searched.guests.length > 0 ? (
                       <ul className="mt-2 divide-y divide-slate-100 rounded-xl border border-slate-200 text-sm">
-                        {hits.map((g) => (
+                        {searched.guests.map((g) => (
                           <li key={g.id}>
                             <button type="button" onClick={() => setPicked(g)} className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-slate-50 ${focusRing}`}>
                               <span>

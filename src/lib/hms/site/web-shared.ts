@@ -6,7 +6,7 @@ import { z } from "zod";
  */
 
 /** Plans the website may not sell: switched off, another channel, a company's rate. They are left out of the page. */
-export const NOT_OFFERED = new Set(["plan_inactive", "plan_window", "plan_room_type", "plan_channel", "plan_company"]);
+export const NOT_OFFERED = new Set(["plan_inactive", "plan_window", "plan_room_type", "plan_channel", "plan_company", "no_price"]);
 
 export const MAX_WEB_ROOMS = 4;
 export const MAX_WEB_NIGHTS = 60;

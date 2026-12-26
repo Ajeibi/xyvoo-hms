@@ -45,6 +45,8 @@ export type ReservationListRow = {
 export type ReservationsListSummary = {
   total: number;
   confirmed: number;
+  /** Confirmed bookings arriving today or later. The rest of `confirmed` never turned up and still need closing. */
+  comingUp: number;
   checkedIn: number;
   checkedOut: number;
   cancelledOrNoShow: number;
@@ -205,6 +207,16 @@ export async function getReservationsList(
     return q.then(({ count }) => count ?? 0);
   };
 
+  const comingUpCount = () =>
+    supabase
+      .schema("hotel")
+      .from("reservations")
+      .select("id", { count: "exact", head: true })
+      .eq("tenant_id", tenantId)
+      .eq("status", "confirmed")
+      .gte("arrival_at", `${new Date().toISOString().slice(0, 10)}T00:00:00`)
+      .then(({ count }) => count ?? 0);
+
   const matchesPromise = term ? findSearchMatches(supabase, tenantId, term) : Promise.resolve(null);
 
   const fetchPage = async (page: number) => {
@@ -235,13 +247,14 @@ export async function getReservationsList(
       .range(from, from + RESERVATIONS_PAGE_SIZE - 1);
   };
 
-  const [pageResult, total, confirmed, checkedIn, checkedOut, cancelledOrNoShow] = await Promise.all([
+  const [pageResult, total, confirmed, checkedIn, checkedOut, cancelledOrNoShow, comingUp] = await Promise.all([
     fetchPage(query.page),
     countByStatus(null),
     countByStatus(["confirmed"]),
     countByStatus(["checked_in"]),
     countByStatus(["checked_out"]),
     countByStatus(["cancelled", "no_show"]),
+    comingUpCount(),
   ]);
 
   let { data: reservations, count: filteredTotal } = pageResult;
@@ -281,7 +294,7 @@ export async function getReservationsList(
 
   return {
     rows,
-    summary: { total, confirmed, checkedIn, checkedOut, cancelledOrNoShow },
+    summary: { total, confirmed, comingUp, checkedIn, checkedOut, cancelledOrNoShow },
     filteredTotal: filteredTotal ?? 0,
     page,
     pageSize: RESERVATIONS_PAGE_SIZE,

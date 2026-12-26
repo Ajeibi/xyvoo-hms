@@ -302,8 +302,14 @@ export function priceStay(book: RateBook, input: PriceStayInput): PriceStayResul
     adults + children > roomType.maxOccupancy
       ? [{ kind: "occupancy", message: `${roomType.name} sleeps at most ${roomType.maxOccupancy} guest${roomType.maxOccupancy === 1 ? "" : "s"}; this party is ${adults + children}.` }]
       : [];
+  // A night that works out at nothing is a mistake in the rate book, not an offer. A manager can still give a room away.
+  const unpriced = nights.find((n) => n.base <= 0);
+  const priceIssues: RateIssue[] = unpriced
+    ? [{ kind: "no_price", date: unpriced.date, message: `${plan.name} has no price for ${roomType.name} on ${dayLabel(unpriced.date)}. Check the rate plan, or choose another.` }]
+    : [];
   const issues = [
     ...occupancyIssues,
+    ...priceIssues,
     ...checkPlanEligibility(plan, input, bookedOn),
     ...checkRestrictions(book, plan, roomType.id, input.arrivalDay, input.departureDay, bookedOn),
   ];

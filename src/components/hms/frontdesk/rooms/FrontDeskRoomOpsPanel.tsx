@@ -96,7 +96,7 @@ export function FrontDeskRoomOpsPanel({
               : null}
           </>
         ) : (
-          "Click a room on the floor plan below, then choose an operation"
+          "Click a room on the floor plan below first. The other buttons then open for that room."
         )}
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
@@ -106,7 +106,7 @@ export function FrontDeskRoomOpsPanel({
             type="button"
             size="sm"
             variant="outline"
-            disabled={!a.enabled}
+            disabled={!a.enabled || (!selectedRoom && a.key !== "change-assignment" && a.key !== "connecting")}
             onClick={() => onOpenAction(a.key, selectedRoom)}
           >
             {a.label}
@@ -233,6 +233,10 @@ export function FrontDeskRoomOpsDialog({
         : null;
 
   function askOrSubmit() {
+    if (!room) return setError("Choose a room on the floor plan first, then try again.");
+    if (action === "move" && !room.stay) return setError("No guest is staying in this room, so there is no one to move.");
+    if (action === "move" && !targetRoomId) return setError("Choose the room to move the guest to.");
+    if (action === "connecting" && !connectingMatch) return setError("Enter the number of the room it connects to.");
     if (action === "block") {
       if (!reason.trim()) return setError("Say why the room is being blocked.");
       const start = blockStart ? new Date(blockStart) : new Date();

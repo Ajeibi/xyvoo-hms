@@ -2,8 +2,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
 import { planFromRow, priceFromRow, restrictionFromRow } from "@/lib/hms/rates/book";
-import { wouldLoop } from "@/lib/hms/rates/pricing";
-import type { PriceRule, RatePlan, Restriction } from "@/lib/hms/rates/types";
+import { applyDerivation, nightBase, wouldLoop } from "@/lib/hms/rates/pricing";
+import type { PriceRule, RateBook, RatePlan, Restriction } from "@/lib/hms/rates/types";
 
 /*
  * Changing the rate book: plans, price rules and restrictions. Every change is checked here (so a
@@ -40,7 +40,7 @@ export type PlanInputType = z.infer<typeof PlanInput>;
 
 export async function savePlan(
   db: SupabaseClient,
-  ctx: { tenantId: string; userId: string; roomTypeIds: string[] },
+  ctx: { tenantId: string; userId: string; roomTypeIds: string[]; book?: RateBook },
   input: PlanInputType,
 ): Promise<Result<RatePlan>> {
   const hotel = db.schema("hotel");
@@ -63,6 +63,20 @@ export async function savePlan(
   if (input.sellFrom && input.sellTo && input.sellFrom > input.sellTo) return fail("The sales window ends before it starts.");
   const types = input.roomTypeCodes?.filter(Boolean) ?? [];
   if (types.some((t) => !ctx.roomTypeIds.includes(t))) return fail("One of the room types wasn't found.");
+  // Checked only while the plan is on, so a plan saved with a bad price can still be switched off.
+  if (parentId && input.active) {
+    const change = { deriveKind: input.deriveKind ?? null, deriveValue: input.deriveValue ?? 0 };
+    if (change.deriveKind === "percent" && change.deriveValue <= -100) return fail("That takes off the whole price. Take off less than 100%.");
+    const parent = ctx.book?.plans.find((p) => p.id === parentId);
+    if (ctx.book && parent) {
+      const today = new Date().toISOString().slice(0, 10);
+      for (const t of ctx.book.roomTypes) {
+        if (types.length > 0 && !types.includes(t.id)) continue;
+        const { base } = nightBase(ctx.book, parent, t, today);
+        if (base > 0 && applyDerivation(base, change) <= 0) return fail(`That takes off the whole price of ${t.name}, which is ${base.toLocaleString("en-NG")} a night. Take off less.`);
+      }
+    }
+  }
   if (input.arCustomerId) {
     const { data: c } = await hotel.from("ar_customers").select("id").eq("tenant_id", ctx.tenantId).eq("id", input.arCustomerId).maybeSingle();
     if (!c) return fail("That company wasn't found.");

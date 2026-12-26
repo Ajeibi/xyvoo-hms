@@ -5,6 +5,7 @@ import { getLoyaltySettings, getLoyaltyTotals } from "@/lib/hms/guest-loyalty";
 import { tierFor } from "@/lib/hms/guest-loyalty-shared";
 import { loadSegmentPool, rulesForKey } from "@/lib/hms/guest-segments";
 import { matchesRules } from "@/lib/hms/guest-segments-shared";
+import { guestSearchFilters } from "@/lib/hms/guest-search-filters";
 
 function displayName(g: { title?: string | null; first_name: string; last_name: string }) {
   const title = g.title?.trim();
@@ -70,7 +71,7 @@ export async function getGuestsDirectory(
   const from = (page - 1) * pageSize;
   const to = from + pageSize - 1;
 
-  const words = (opts?.search ?? "").split(/[\s,]+/).filter(Boolean).map((w) => w.replace(/[%_()]/g, "\\$&"));
+  const filters = guestSearchFilters(opts?.search ?? "");
 
   // A segment narrows the list to a set of guest ids worked out from stays and spend.
   let segmentIds: string[] | null = null;
@@ -89,11 +90,7 @@ export async function getGuestsDirectory(
   const run = async (columns: string) => {
     let query = supabase.schema("hotel").from("guests").select(columns, { count: "exact" }).eq("tenant_id", tenantId);
     // Every word must appear somewhere, so "Ada Obi" finds Ada Obi.
-    for (const word of words) {
-      query = query.or(
-        `first_name.ilike.%${word}%,last_name.ilike.%${word}%,phone.ilike.%${word}%,email.ilike.%${word}%,id_number.ilike.%${word}%`,
-      );
-    }
+    for (const filter of filters) query = query.or(filter);
     // `tags` is jsonb, so the value goes as a JSON string. An array would be sent as a Postgres array literal and the query would fail.
     if (opts?.vipOnly) query = query.contains("tags", JSON.stringify(["vip"]));
     if (segmentIds) {
@@ -116,7 +113,7 @@ export async function getGuestsDirectory(
     getLoyaltySettings(supabase, tenantId),
   ]);
   const guestRows = (res.data ?? []) as unknown as Record<string, unknown>[];
-  const total = segmentIds && words.length === 0 && !opts?.vipOnly ? segmentIds.length : (res.count ?? 0);
+  const total = segmentIds && filters.length === 0 && !opts?.vipOnly ? segmentIds.length : (res.count ?? 0);
   const summary = hotel ? summarise(hotel) : EMPTY_SUMMARY;
 
   if (guestRows.length === 0) {

@@ -11,55 +11,6 @@ async function canManageBranding(tenantId: string, userId: string) {
   return isActiveHotelAdmin(createServerSupabaseClient(), tenantId, userId);
 }
 
-export async function GET(req: Request) {
-  const { searchParams } = new URL(req.url);
-  const slug = searchParams.get("slug") || "";
-  if (!slug) return NextResponse.json({ error: "Missing slug." }, { status: 400 });
-
-  const tenant = await getHotelTenantBySlug(slug);
-  if (!tenant) return NextResponse.json({ error: "Tenant not found." }, { status: 404 });
-
-  const service = createServerSupabaseClient();
-  const { data: adminMemberships } = await service
-    .schema("hotel")
-    .from("memberships")
-    .select("user_id, role, created_at")
-    .eq("tenant_id", tenant.id)
-    .in("role", ["owner", "admin"])
-    .order("created_at", { ascending: true });
-
-  const orderedMemberships = (adminMemberships || []).sort((a, b) => {
-    if (a.role === b.role) return 0;
-    return a.role === "owner" ? -1 : 1;
-  });
-
-  const adminUserIds = orderedMemberships.map((membership) => membership.user_id);
-  let superAdminName: string | null = null;
-
-  if (adminUserIds.length) {
-    const { data: adminProfiles } = await service
-      .schema("hotel")
-      .from("profiles")
-      .select("user_id, contact_name")
-      .in("user_id", adminUserIds);
-
-    const contactNameByUserId = new Map(
-      (adminProfiles || []).map((profile) => [profile.user_id, profile.contact_name]),
-    );
-
-    superAdminName =
-      orderedMemberships
-        .map((membership) => contactNameByUserId.get(membership.user_id)?.trim())
-        .find(Boolean) || null;
-  }
-
-  return NextResponse.json({
-    display_name: tenant.display_name || tenant.name || slug,
-    logo_url: tenant.logo_url || null,
-    super_admin_name: superAdminName || tenant.display_name || tenant.name || slug,
-  });
-}
-
 export async function POST(req: Request) {
   const auth = await createSupabaseAuthServerClient();
   const {

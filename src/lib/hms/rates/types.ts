@@ -112,6 +112,7 @@ export type IssueKind =
   | "closed_to_departure"
   | "min_advance"
   | "max_advance"
-  | "occupancy";
+  | "occupancy"
+  | "no_price";
 
 export type RateIssue = { kind: IssueKind; message: string; date?: string };

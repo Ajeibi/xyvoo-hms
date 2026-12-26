@@ -36,7 +36,7 @@ export default async function ReservationsPage({
     ? await getReservationsList(tenant.id, roomTypes, query)
     : {
         rows: [],
-        summary: { total: 0, confirmed: 0, checkedIn: 0, checkedOut: 0, cancelledOrNoShow: 0 },
+        summary: { total: 0, confirmed: 0, comingUp: 0, checkedIn: 0, checkedOut: 0, cancelledOrNoShow: 0 },
         filteredTotal: 0,
         page: 1,
         pageSize: RESERVATIONS_PAGE_SIZE,

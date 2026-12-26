@@ -73,7 +73,7 @@ export async function POST(req: Request) {
 
     const ctx = { tenantId: auth.tenant.id, userId: auth.user.id };
     const book = await loadRateBook(auth.service, auth.tenant);
-    const withTypes = { ...ctx, roomTypeIds: book.roomTypes.map((t) => t.id) };
+    const withTypes = { ...ctx, roomTypeIds: book.roomTypes.map((t) => t.id), book };
 
     if (body.action === "plan") {
       // Changed by someone else since the device saw the plan: both versions go to Needs attention to pick one.

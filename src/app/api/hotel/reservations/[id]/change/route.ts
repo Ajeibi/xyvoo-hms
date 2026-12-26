@@ -99,7 +99,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (body.preview) return { ok: true, entityType: "reservation", entityId: id, result: payload };
 
     let email: { status: string; reason?: string } | null = null;
-    if (body.sendEmail !== false && result.plan.datesChanged) {
+    if (body.sendEmail === true && result.plan.datesChanged) {
       const sent = await sendReservationEmail(auth.service, { tenantId: auth.tenant.id, reservationId: id, kind: "change", userId: auth.user.id, changes: summary });
       email = { status: sent.status, reason: sent.reason };
     }

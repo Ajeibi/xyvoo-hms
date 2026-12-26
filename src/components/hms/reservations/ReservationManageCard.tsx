@@ -53,6 +53,8 @@ export function ReservationManageCard({
   } | null>(null);
   const [restrictions, setRestrictions] = useState<string[]>([]);
   const [override, setOverride] = useState<{ reason: string; pin: string } | null>(null);
+  // Off until ticked: a change of dates must not email the guest unless someone asks for it.
+  const [sendEmail, setSendEmail] = useState(false);
   const [busy, setBusy] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [emails, setEmails] = useState<ReservationEmailLogRow[]>([]);
@@ -134,7 +136,7 @@ export function ReservationManageCard({
       label: `Change booking dates to ${arrival} – ${departure}`,
       recordKey: `rc-stay:${reservationId}`,
       maxAgeHours: 72,
-      payload: { arrivalDay: arrival, departureDay: departure, restrictionOverrideReason: override?.reason.trim() || undefined, managerPin: override?.pin || undefined },
+      payload: { arrivalDay: arrival, departureDay: departure, sendEmail, restrictionOverrideReason: override?.reason.trim() || undefined, managerPin: override?.pin || undefined },
     });
     setBusy(false);
     if (r.kind === "refused") {
@@ -146,6 +148,7 @@ export function ReservationManageCard({
     if (r.kind === "queued") toastSuccess("Change kept on this device", "The new dates are sent when the connection is back. Not synced yet.");
     else if (r.outcome === "needs_attention" && r.message) toastSuccess("Booking changed, needs a look", r.message);
     else toastSuccess("Booking changed", "The new dates are saved.");
+    setSendEmail(false);
     setPreview(null);
     setRestrictions([]);
     setOverride(null);
@@ -207,6 +210,12 @@ export function ReservationManageCard({
               {offlineState.ready && !offlineState.online ? "Save the change offline" : "Check the change"}
             </button>
           </div>
+          {changed ? (
+            <label className="flex items-center gap-2 text-sm text-slate-800">
+              <input type="checkbox" checked={sendEmail} onChange={(e) => setSendEmail(e.target.checked)} />
+              Email the guest about the new dates
+            </label>
+          ) : null}
           {preview ? (
             <div role="status" className="rounded-lg bg-slate-50 p-3 text-sm text-slate-800">
               <ul className="list-disc pl-5">
