@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { insertFolioLine } from "@/lib/hms/folio";
 import { sendAlert } from "@/lib/hms/alerts";
@@ -11,7 +12,7 @@ import {
 import { loadModifierGroupsForMenuItem, loadOrderItemModifiers } from "@/lib/hms/fb-modifiers";
 import { mergeBlockReason, planSplit, splitBlockReason } from "@/lib/hms/fb-split-rules";
 import { computeBillTotals } from "@/lib/hms/fb-bill-rules";
-import { getTenantFbSettings } from "@/lib/hms/fb-settings";
+import { getTenantFbSettings, type TenantFbSettings } from "@/lib/hms/fb-settings";
 import { type FbPricingNow, loadPricingNow } from "@/lib/hms/fb-pricing";
 import { priceWithRules } from "@/lib/hms/fb-price-rules";
 import {
@@ -183,22 +184,24 @@ async function loadOrderPayments(supabase: SupabaseClient, orderIds: string[]) {
 }
 
 export async function recalcOrderSubtotal(supabase: SupabaseClient, orderId: string, tenantId: string) {
-  const { data: items } = await supabase
-    .schema("hotel")
-    .from("fb_order_items")
-    .select("price_snapshot,quantity")
-    .eq("order_id", orderId)
-    .neq("kitchen_status", "voided");
+  // Service charge and taxes use the rates copied onto this bill when it was opened.
+  const [{ data: items }, { data: rates }] = await Promise.all([
+    supabase
+      .schema("hotel")
+      .from("fb_order_items")
+      .select("price_snapshot,quantity")
+      .eq("order_id", orderId)
+      .neq("kitchen_status", "voided"),
+    supabase
+      .schema("hotel")
+      .from("fb_orders")
+      .select("service_charge_percent,levy_percent,vat_percent,prices_include_tax")
+      .eq("id", orderId)
+      .eq("tenant_id", tenantId)
+      .maybeSingle(),
+  ]);
 
   const itemsTotal = (items ?? []).reduce((sum, i) => sum + num(i.price_snapshot) * num(i.quantity), 0);
-  // Service charge and taxes use the rates copied onto this bill when it was opened.
-  const { data: rates } = await supabase
-    .schema("hotel")
-    .from("fb_orders")
-    .select("service_charge_percent,levy_percent,vat_percent,prices_include_tax")
-    .eq("id", orderId)
-    .eq("tenant_id", tenantId)
-    .maybeSingle();
   const totals = computeBillTotals(itemsTotal, {
     service_charge_percent: num(rates?.service_charge_percent),
     levy_percent: num(rates?.levy_percent),
@@ -372,6 +375,26 @@ export async function loadOrderById(
   tenantId: string,
   orderId: string,
 ): Promise<FbOrderWithItems | null> {
+  // The lines load alongside the order; they are only used once the order is known to be this hotel's.
+  const [head, itemsByOrder] = await Promise.all([
+    loadOrderHead(supabase, tenantId, orderId),
+    loadOrderItems(supabase, [orderId]),
+  ]);
+  if (!head) return null;
+
+  const { order, paymentsByOrder, table, outlet } = head;
+  return {
+    ...order,
+    items: itemsByOrder.get(orderId) ?? [],
+    payments: paymentsByOrder.get(orderId) ?? [],
+    table_code: table ? (table.table_code as string) : null,
+    outlet_name: outlet ? (outlet.name as string) : undefined,
+    outlet_type: outlet ? (outlet.outlet_type as FbOrderWithItems["outlet_type"]) : undefined,
+  };
+}
+
+/** The order itself with its payments, table and outlet. */
+async function loadOrderHead(supabase: SupabaseClient, tenantId: string, orderId: string) {
   const { data } = await supabase
     .schema("hotel")
     .from("fb_orders")
@@ -379,17 +402,11 @@ export async function loadOrderById(
     .eq("id", orderId)
     .eq("tenant_id", tenantId)
     .maybeSingle();
-
   if (!data) return null;
 
   const order = mapOrder(data as Record<string, unknown>);
-  const [itemsByOrder, paymentsByOrder] = await Promise.all([
-    loadOrderItems(supabase, [orderId]),
+  const [paymentsByOrder, { data: table }, { data: outlet }] = await Promise.all([
     loadOrderPayments(supabase, order.paid_amount > 0 ? [orderId] : []),
-  ]);
-  const items = itemsByOrder.get(orderId) ?? [];
-
-  const [{ data: table }, { data: outlet }] = await Promise.all([
     order.table_id
       ? supabase
           .schema("hotel")
@@ -406,14 +423,7 @@ export async function loadOrderById(
       .maybeSingle(),
   ]);
 
-  return {
-    ...order,
-    items,
-    payments: paymentsByOrder.get(orderId) ?? [],
-    table_code: table ? (table.table_code as string) : null,
-    outlet_name: outlet ? (outlet.name as string) : undefined,
-    outlet_type: outlet ? (outlet.outlet_type as FbOrderWithItems["outlet_type"]) : undefined,
-  };
+  return { order, paymentsByOrder, table, outlet };
 }
 
 export async function createFbOrder(
@@ -428,6 +438,8 @@ export async function createFbOrder(
     placedBy: string | null;
     notes?: string;
     rush?: boolean;
+    /** The hotel's F&B settings, when the caller already has them. */
+    settings?: TenantFbSettings;
     /** The till's own reference for the ticket; a second order with it is refused. */
     clientRef?: string | null;
     /** When a ticket taken offline was really ordered. */
@@ -438,42 +450,41 @@ export async function createFbOrder(
     guestRoom?: { roomUnitId: string; payment: "room" | "on_delivery"; acceptedAt?: string | null } | null;
   },
 ) {
-  const { billRates } = await getTenantFbSettings(supabase, params.tenantId);
-  const { data, error } = await supabase
-    .schema("hotel")
-    .from("fb_orders")
-    .insert({
-      ...billRates,
-      tenant_id: params.tenantId,
-      outlet_id: params.outletId,
-      order_number: orderNumber(),
-      table_id: params.tableId ?? null,
-      tab_label: params.tabLabel?.trim() ?? null,
-      reservation_id: params.reservationId ?? null,
-      placed_by: params.placedBy,
-      notes: params.notes ?? null,
-      status: "open",
-      rush: Boolean(params.rush),
-      client_ref: params.clientRef ?? null,
-      offline_ordered_at: params.offlineOrderedAt ?? null,
-      // Only guest orders write these, so staff orders work before the room-service migrations run.
-      ...(params.guestRoom
-        ? {
-            source: "guest_room",
-            room_unit_id: params.guestRoom.roomUnitId,
-            guest_payment: params.guestRoom.payment,
-            guest_accepted_at: params.guestRoom.acceptedAt ?? null,
-          }
-        : {}),
-    })
-    .select("*")
-    .single();
+  const { billRates } = params.settings ?? (await getTenantFbSettings(supabase, params.tenantId));
+  const row = {
+    ...billRates,
+    tenant_id: params.tenantId,
+    outlet_id: params.outletId,
+    order_number: orderNumber(),
+    table_id: params.tableId ?? null,
+    tab_label: params.tabLabel?.trim() ?? null,
+    reservation_id: params.reservationId ?? null,
+    placed_by: params.placedBy,
+    notes: params.notes ?? null,
+    status: "open",
+    rush: Boolean(params.rush),
+    client_ref: params.clientRef ?? null,
+    offline_ordered_at: params.offlineOrderedAt ?? null,
+    // Only guest orders write these, so staff orders work before the room-service migrations run.
+    ...(params.guestRoom
+      ? {
+          source: "guest_room",
+          room_unit_id: params.guestRoom.roomUnitId,
+          guest_payment: params.guestRoom.payment,
+          guest_accepted_at: params.guestRoom.acceptedAt ?? null,
+        }
+      : {}),
+  };
+  const insert = (values: Record<string, unknown>) =>
+    supabase.schema("hotel").from("fb_orders").insert(values).select("*").single();
+  let { data, error } = await insert(params.staffShiftId ? { ...row, staff_shift_id: params.staffShiftId } : row);
+  // The shift is best effort: an order is never lost because it couldn't carry one.
+  if (error && params.staffShiftId && /staff_shift_id/.test(error.message)) ({ data, error } = await insert(row));
 
   if (error?.code === "23505" && params.clientRef) {
     return { order: null, error: null, duplicateOf: await findOrderByClientRef(supabase, params.tenantId, params.clientRef) };
   }
   if (error || !data) return { order: null, error: error?.message ?? "Could not create order.", duplicateOf: null };
-  await stampShift(supabase, "fb_orders", params.tenantId, data.id as string, params.staffShiftId ?? null);
   return { order: mapOrder(data as Record<string, unknown>), error: null, duplicateOf: null };
 }
 
@@ -517,29 +528,31 @@ export type ResolvedOrderLine = {
  * Checks one line (item, choices, note) and prices it, without writing
  * anything — so a whole ticket can be checked before the order is created.
  * The price is the menu price with choices, changed by any price rule running
- * now (pass `pricing` to load the rules once for a whole ticket).
+ * now (pass `pricing`, loaded or still loading, to read the rules once for a whole ticket).
  */
 export async function resolveOrderLine(
   supabase: SupabaseClient,
   tenantId: string,
   line: FbOrderLineInput,
-  pricing?: FbPricingNow,
+  pricing?: FbPricingNow | Promise<FbPricingNow>,
   options: { allowSoldOut?: boolean } = {},
 ): Promise<{ line: ResolvedOrderLine | null; error: string | null; soldOut?: boolean }> {
-  const { data: menuItem } = await supabase
-    .schema("hotel")
-    .from("fb_menu_items")
-    .select("*")
-    .eq("id", line.menuItemId)
-    .eq("tenant_id", tenantId)
-    .maybeSingle();
+  const [{ data: menuItem }, groups] = await Promise.all([
+    supabase
+      .schema("hotel")
+      .from("fb_menu_items")
+      .select("*")
+      .eq("id", line.menuItemId)
+      .eq("tenant_id", tenantId)
+      .maybeSingle(),
+    loadModifierGroupsForMenuItem(supabase, tenantId, line.menuItemId),
+  ]);
 
   if (!menuItem) return { line: null, error: "Menu item unavailable." };
   // A ticket taken offline keeps a dish that sold out before it arrived (the guest was promised it).
   const soldOut = !menuItem.is_available;
   if (soldOut && !options.allowSoldOut) return { line: null, error: `${menuItem.name} is sold out.` };
 
-  const groups = await loadModifierGroupsForMenuItem(supabase, tenantId, line.menuItemId);
   const basePrice = num(menuItem.price);
   const selection = resolveModifierSelection(groups, line.modifierOptionIds ?? [], basePrice);
   if (!selection.ok) return { line: null, error: `${menuItem.name}: ${selection.error}` };
@@ -554,7 +567,7 @@ export async function resolveOrderLine(
     supabase.schema("hotel").from("fb_outlets").select("outlet_type").eq("id", menuItem.outlet_id).maybeSingle(),
   ]);
 
-  const now = pricing ?? (await loadPricingNow(supabase, tenantId));
+  const now = await (pricing ?? loadPricingNow(supabase, tenantId));
   const ruled = priceWithRules(
     roundMoney(basePrice + selection.priceDelta),
     { outlet_id: menuItem.outlet_id as string, category_id: (menuItem.category_id as string) ?? null },
@@ -650,25 +663,27 @@ async function fireItemIds(supabase: SupabaseClient, tenantId: string, orderId: 
     .select("id");
   const fired = data?.length ?? 0;
   if (fired) {
-    // Tell the kitchen. Dish names and the guest stay out of it; the ticket itself is on the board.
-    await sendAlert({
-      tenantId,
-      type: "kitchen_ticket_new",
-      title: "New kitchen ticket",
-      body: `${fired} item${fired === 1 ? "" : "s"} sent to the kitchen.`,
-      severity: "info",
-      entityType: "fb_order",
-      entityId: orderId,
-      department: "food_beverage",
-    });
-    // New work for the kitchen: the order is no longer "ready".
-    await supabase
-      .schema("hotel")
-      .from("fb_orders")
-      .update({ status: "sent_to_kitchen", updated_at: now })
-      .eq("id", orderId)
-      .eq("tenant_id", tenantId)
-      .eq("status", "ready");
+    await Promise.all([
+      // Tell the kitchen. Dish names and the guest stay out of it; the ticket itself is on the board.
+      sendAlert({
+        tenantId,
+        type: "kitchen_ticket_new",
+        title: "New kitchen ticket",
+        body: `${fired} item${fired === 1 ? "" : "s"} sent to the kitchen.`,
+        severity: "info",
+        entityType: "fb_order",
+        entityId: orderId,
+        department: "food_beverage",
+      }),
+      // New work for the kitchen: the order is no longer "ready".
+      supabase
+        .schema("hotel")
+        .from("fb_orders")
+        .update({ status: "sent_to_kitchen", updated_at: now })
+        .eq("id", orderId)
+        .eq("tenant_id", tenantId)
+        .eq("status", "ready"),
+    ]);
   }
   return fired;
 }
@@ -906,60 +921,97 @@ export async function insertResolvedOrderLine(
   orderId: string,
   line: ResolvedOrderLine,
 ) {
-  const { data, error } = await supabase
-    .schema("hotel")
-    .from("fb_order_items")
-    .insert({
-      tenant_id: tenantId,
-      order_id: orderId,
-      menu_item_id: line.menuItemId,
-      name_snapshot: line.name,
-      price_snapshot: line.unitPrice,
-      list_price: line.listPrice,
-      price_rule_name: line.priceRuleName,
-      quantity: 1,
-      station_id: line.stationId,
-      station_code_snapshot: line.stationCode,
-      kitchen_status: "pending",
-      notes: line.notes,
-      course: line.course,
-      seat: line.seat,
-    })
-    .select("*")
-    .single();
+  const added = await insertResolvedOrderLines(supabase, tenantId, orderId, [line]);
+  if (added.error || !added.items[0]) return { item: null, error: added.error ?? "Could not add item." };
+  await recalcOrderSubtotal(supabase, orderId, tenantId);
+  return { item: added.items[0], error: null };
+}
 
-  if (error || !data) return { item: null, error: error?.message ?? "Could not add item." };
+/** The database hands back at most 1,000 rows at a time. */
+const LINES_PER_WRITE = 500;
 
-  if (line.modifiers.length) {
-    const { error: modError } = await supabase
+/**
+ * Writes a whole ticket's checked lines at once, one row per portion, in the order given.
+ * The bill is NOT updated: run recalcOrderSubtotal afterwards.
+ */
+export async function insertResolvedOrderLines(
+  supabase: SupabaseClient,
+  tenantId: string,
+  orderId: string,
+  lines: ResolvedOrderLine[],
+): Promise<{ items: FbOrderItemRow[]; error: string | null }> {
+  const items: FbOrderItemRow[] = [];
+  const start = Date.now();
+  const rows = lines.map((line, index) => ({ id: randomUUID(), line, index }));
+
+  for (let from = 0; from < rows.length; from += LINES_PER_WRITE) {
+    const batch = rows.slice(from, from + LINES_PER_WRITE);
+    const { data, error } = await supabase
       .schema("hotel")
-      .from("fb_order_item_modifiers")
+      .from("fb_order_items")
       .insert(
-        line.modifiers.map((m, index) => ({
+        batch.map(({ id, line, index }) => ({
+          id,
           tenant_id: tenantId,
-          order_item_id: data.id,
-          option_id: m.optionId,
-          group_name: m.groupName,
-          option_name: m.optionName,
-          price_delta: m.priceDelta,
-          sort_order: index,
+          order_id: orderId,
+          menu_item_id: line.menuItemId,
+          name_snapshot: line.name,
+          price_snapshot: line.unitPrice,
+          list_price: line.listPrice,
+          price_rule_name: line.priceRuleName,
+          quantity: 1,
+          station_id: line.stationId,
+          station_code_snapshot: line.stationCode,
+          kitchen_status: "pending",
+          notes: line.notes,
+          course: line.course,
+          seat: line.seat,
+          // Tickets list their lines by time added: rows written together would tie, so keep the waiter's order.
+          ...(rows.length > 1 ? { created_at: new Date(start + index).toISOString() } : {}),
         })),
-      );
-    if (modError) {
-      // Never leave a priced line without the choices that explain its price.
-      await supabase.schema("hotel").from("fb_order_items").delete().eq("id", data.id);
-      return { item: null, error: modError.message };
+      )
+      .select("*");
+    if (error || !data?.length) return { items, error: error?.message ?? "Could not add item." };
+
+    const modifiers = batch.flatMap(({ id, line }) =>
+      line.modifiers.map((m, index) => ({
+        tenant_id: tenantId,
+        order_item_id: id,
+        option_id: m.optionId,
+        group_name: m.groupName,
+        option_name: m.optionName,
+        price_delta: m.priceDelta,
+        sort_order: index,
+      })),
+    );
+    if (modifiers.length) {
+      const { error: modError } = await supabase.schema("hotel").from("fb_order_item_modifiers").insert(modifiers);
+      if (modError) {
+        // Never leave a priced line without the choices that explain its price.
+        await supabase
+          .schema("hotel")
+          .from("fb_order_items")
+          .delete()
+          .eq("order_id", orderId)
+          .in("id", batch.map((r) => r.id));
+        return { items, error: modError.message };
+      }
+    }
+
+    const saved = new Map(data.map((r) => [r.id as string, r as Record<string, unknown>]));
+    for (const { id, line } of batch) {
+      const row = saved.get(id);
+      if (!row) continue;
+      const item = mapOrderItem(row);
+      item.modifiers = line.modifiers.map((m) => ({
+        group_name: m.groupName,
+        option_name: m.optionName,
+        price_delta: m.priceDelta,
+      }));
+      items.push(item);
     }
   }
-
-  await recalcOrderSubtotal(supabase, orderId, tenantId);
-  const item = mapOrderItem(data as Record<string, unknown>);
-  item.modifiers = line.modifiers.map((m) => ({
-    group_name: m.groupName,
-    option_name: m.optionName,
-    price_delta: m.priceDelta,
-  }));
-  return { item, error: null };
+  return { items, error: null };
 }
 
 export async function sendOrderToKitchen(
@@ -968,16 +1020,43 @@ export async function sendOrderToKitchen(
   orderId: string,
   mode: FbFireMode = "first_course",
 ) {
-  const now = new Date().toISOString();
-  const { data: before } = await supabase
-    .schema("hotel")
-    .from("fb_orders")
-    .select("sent_to_kitchen_at")
-    .eq("id", orderId)
-    .eq("tenant_id", tenantId)
-    .maybeSingle();
-  const alreadySent = Boolean(before?.sent_to_kitchen_at);
+  const [{ data: before }, itemsByOrder] = await Promise.all([
+    supabase
+      .schema("hotel")
+      .from("fb_orders")
+      .select("sent_to_kitchen_at")
+      .eq("id", orderId)
+      .eq("tenant_id", tenantId)
+      .maybeSingle(),
+    loadOrderItems(supabase, [orderId]),
+  ]);
+  const { error } = await releaseToKitchen(supabase, tenantId, orderId, {
+    mode,
+    alreadySent: Boolean(before?.sent_to_kitchen_at),
+    items: itemsByOrder.get(orderId) ?? [],
+  });
+  if (error) return { order: null, error };
+  return { order: await loadOrderById(supabase, tenantId, orderId), error: null };
+}
 
+/** Sends an order whose lines were only just written, so nothing about it is read again. */
+export async function sendNewOrderToKitchen(
+  supabase: SupabaseClient,
+  tenantId: string,
+  orderId: string,
+  items: FbOrderItemRow[],
+  mode: FbFireMode = "first_course",
+) {
+  return releaseToKitchen(supabase, tenantId, orderId, { mode, alreadySent: false, items });
+}
+
+async function releaseToKitchen(
+  supabase: SupabaseClient,
+  tenantId: string,
+  orderId: string,
+  p: { mode: FbFireMode; alreadySent: boolean; items: FbOrderItemRow[] },
+): Promise<{ error: string | null }> {
+  const now = new Date().toISOString();
   const { data, error } = await supabase
     .schema("hotel")
     .from("fb_orders")
@@ -989,25 +1068,18 @@ export async function sendOrderToKitchen(
     .eq("id", orderId)
     .eq("tenant_id", tenantId)
     .in("status", ["open", "sent_to_kitchen"])
-    .select("*")
+    .select("table_id")
     .maybeSingle();
 
-  if (error || !data) return { order: null, error: error?.message ?? "Could not send to kitchen." };
+  if (error || !data) return { error: error?.message ?? "Could not send to kitchen." };
 
-  await fireOrderItems(supabase, tenantId, orderId, mode, alreadySent);
-
-  const { data: table } = data.table_id
-    ? await supabase
-        .schema("hotel")
-        .from("fb_tables")
-        .update({ status: "seated" })
-        .eq("id", data.table_id)
-        .select("id")
-    : { data: null };
-
-  void table;
-  const full = await loadOrderById(supabase, tenantId, orderId);
-  return { order: full, error: null };
+  await Promise.all([
+    fireItemIds(supabase, tenantId, orderId, itemsToFire(p.items, p.mode, p.alreadySent)),
+    data.table_id
+      ? supabase.schema("hotel").from("fb_tables").update({ status: "seated" }).eq("id", data.table_id)
+      : null,
+  ]);
+  return { error: null };
 }
 
 /**

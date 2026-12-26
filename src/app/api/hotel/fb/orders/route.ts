@@ -3,15 +3,16 @@ import { z } from "zod";
 import {
   createFbOrder,
   findOrderByClientRef,
-  insertResolvedOrderLine,
+  insertResolvedOrderLines,
   loadOrderById,
   loadOrders,
+  recalcOrderSubtotal,
   type ResolvedOrderLine,
   resolveOrderLine,
-  sendOrderToKitchen,
+  sendNewOrderToKitchen,
   updateOrderItemKitchenStatus,
 } from "@/lib/hms/fb-orders";
-import { checkFbMenuItems, checkFbOrder, checkFbOutlet, checkFbTable, inFbScope, readyPointOfSaleItems } from "@/lib/hms/fb-outlet-scope";
+import { checkFbMenuItems, checkFbOrder, checkFbOutlet, checkFbTable, inFbScope, pointOfSaleFbOutletIds, readyPointOfSaleItems } from "@/lib/hms/fb-outlet-scope";
 import { FB_COURSE_MAX } from "@/lib/hms/fb-course-rules";
 import { FB_ITEM_NOTE_MAX } from "@/lib/hms/fb-modifier-rules";
 import type { FbOrderStatus } from "@/lib/hms/fb-types";
@@ -73,6 +74,8 @@ const CreateSchema = z.object({
 }).merge(offlineMetaSchema);
 
 const MONEY_TOLERANCE = 0.005;
+/** How many dishes of a ticket are checked at the same time. */
+const LINES_AT_ONCE = 8;
 const money = (n: number) => n.toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export async function GET(req: Request) {
@@ -154,28 +157,48 @@ export async function POST(req: Request) {
       meta: { ...body, offlineAt: body.orderedAt ?? body.offlineAt },
       maxAgeHours: FB_OFFLINE_MAX_AGE_HOURS,
       handler: async (ctx) => {
-        // Sent before the shared outbox kept answers (or by the old till queue): return that order.
-        if (body.clientRef) {
-          const existingId = await findOrderByClientRef(auth.service, auth.tenant.id, body.clientRef);
-          if (existingId && (await checkFbOrder(auth.service, auth.tenant.id, scope, existingId, false))) {
-            return { refused: "That ticket reference is already in use.", status: 409 };
-          }
-          if (existingId) {
-            const existing = await loadOrderById(auth.service, auth.tenant.id, existingId);
-            return { duplicate: true, result: { order: existing } };
-          }
-        }
         const takenOffline = ctx.tookOffline;
         const orderedAt = ctx.offlineAt;
-
-        // Check and price every line first, so a bad choice never leaves a half-made order behind.
+        // Everything the ticket needs is read at the same time; nothing is written until it is all checked.
         // One clock for the whole ticket (the same happy-hour decision); a ticket taken offline is priced
         // at the time the guest ordered.
-        const resolved: { line: ResolvedOrderLine; quantity: number }[] = [];
+        const pricing = loadPricingNow(auth.service, auth.tenant.id, orderedAt ?? new Date());
+        const checkLines = async () => {
+          const results: Awaited<ReturnType<typeof resolveOrderLine>>[] = [];
+          for (let i = 0; i < lines.length; i += LINES_AT_ONCE) {
+            results.push(
+              ...(await Promise.all(
+                lines
+                  .slice(i, i + LINES_AT_ONCE)
+                  .map((l) => resolveOrderLine(auth.service, auth.tenant.id, l, pricing, { allowSoldOut: takenOffline })),
+              )),
+            );
+          }
+          return results;
+        };
+        const [existingId, checked, settings, noKitchenOutlets, staffShiftId] = await Promise.all([
+          body.clientRef ? findOrderByClientRef(auth.service, auth.tenant.id, body.clientRef) : null,
+          checkLines(),
+          getTenantFbSettings(auth.service, auth.tenant.id),
+          body.sendToKitchen ? pointOfSaleFbOutletIds(auth.tenant.id, auth.service) : null,
+          openShiftId(auth.service, auth.tenant.id, auth.user.id),
+          pricing,
+        ]);
+
+        // Sent before the shared outbox kept answers (or by the old till queue): return that order.
+        if (existingId) {
+          if (await checkFbOrder(auth.service, auth.tenant.id, scope, existingId, false)) {
+            return { refused: "That ticket reference is already in use.", status: 409 };
+          }
+          const existing = await loadOrderById(auth.service, auth.tenant.id, existingId);
+          return { duplicate: true, result: { order: existing } };
+        }
+
+        // Every line is checked and priced first, so a bad choice never leaves a half-made order behind.
+        const resolved: ResolvedOrderLine[] = [];
         const flags: string[] = [];
-        const pricing = await loadPricingNow(auth.service, auth.tenant.id, orderedAt ?? new Date());
-        for (const input of lines) {
-          const result = await resolveOrderLine(auth.service, auth.tenant.id, input, pricing, { allowSoldOut: takenOffline });
+        for (const [index, input] of lines.entries()) {
+          const result = checked[index];
           if (!result.line) return { refused: result.error ?? "Menu item unavailable.", status: 400 };
           let line = result.line;
           if (result.soldOut) flags.push(`${line.name} was sold out when the ticket arrived`);
@@ -184,7 +207,7 @@ export async function POST(req: Request) {
             flags.push(`${line.name} kept at ${money(seen)} (now ${money(line.unitPrice)})`);
             line = { ...line, unitPrice: seen, listPrice: line.listPrice != null && line.listPrice > seen ? line.listPrice : null };
           }
-          resolved.push({ line, quantity: input.quantity });
+          for (let i = 0; i < input.quantity; i += 1) resolved.push(line);
         }
 
         const created = await createFbOrder(auth.service, {
@@ -194,7 +217,8 @@ export async function POST(req: Request) {
           tabLabel: body.tabLabel,
           reservationId: body.reservationId,
           placedBy: auth.user.id,
-          staffShiftId: await openShiftId(auth.service, auth.tenant.id, auth.user.id),
+          settings,
+          staffShiftId,
           notes: body.notes,
           rush: body.rush,
           clientRef: body.clientRef,
@@ -206,19 +230,27 @@ export async function POST(req: Request) {
         }
         if (created.error || !created.order) return { refused: created.error ?? "Could not create order.", status: 400 };
 
-        let order = created.order;
-        for (const { line, quantity } of resolved) {
-          for (let i = 0; i < quantity; i += 1) {
-            const added = await insertResolvedOrderLine(auth.service, auth.tenant.id, order.id, line);
-            if (added.error) return { refused: added.error, status: 400 };
+        const order = created.order;
+        if (resolved.length) {
+          const added = await insertResolvedOrderLines(auth.service, auth.tenant.id, order.id, resolved);
+          if (added.error) {
+            await recalcOrderSubtotal(auth.service, order.id, auth.tenant.id);
+            return { refused: added.error, status: 400 };
           }
-        }
-
-        if (body.sendToKitchen) {
-          const sent = await sendOrderToKitchen(auth.service, auth.tenant.id, order.id, body.fireMode);
+          // The bill is added up while the kitchen gets the ticket.
+          const [, sent] = await Promise.all([
+            recalcOrderSubtotal(auth.service, order.id, auth.tenant.id),
+            body.sendToKitchen
+              ? sendNewOrderToKitchen(auth.service, auth.tenant.id, order.id, added.items, body.fireMode)
+              : null,
+          ]);
+          if (sent?.error) return { refused: sent.error, status: 400 };
+        } else if (body.sendToKitchen) {
+          const sent = await sendNewOrderToKitchen(auth.service, auth.tenant.id, order.id, [], body.fireMode);
           if (sent.error) return { refused: sent.error, status: 400 };
-          order = sent.order ?? order;
-          // A pool bar makes it on the spot: no kitchen screen, so it is ready at once.
+        }
+        // A pool bar makes it on the spot: no kitchen screen, so it is ready at once.
+        if (noKitchenOutlets?.has(body.outletId)) {
           await readyPointOfSaleItems(auth.service, auth.tenant.id, order.id, (itemId) =>
             updateOrderItemKitchenStatus(auth.service, auth.tenant.id, itemId, "ready"),
           );
