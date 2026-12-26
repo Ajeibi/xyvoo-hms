@@ -1,15 +1,19 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import type { RealtimeChannel } from "@supabase/supabase-js";
+import { startLiveCheck } from "@/lib/hms/live-check";
 import { createHotelBrowserClient } from "@/lib/supabase/hotel-browser";
 import { SCREEN_OPENED_EVENT, screenLocked } from "@/lib/hms/pwa/device-lock";
 
+/**
+ * Room blocks, connecting rooms, room notes and incidents are left out: staff sign-ins may not read them, and one
+ * refused table silences all the others. The check below notices those changes.
+ */
 const TABLES = [
   "room_units",
   "reservations",
-  "room_incidents",
   "notifications",
   "shift_notes",
   "audit_logs",
@@ -18,9 +22,6 @@ const TABLES = [
   "guest_requests",
   "guest_request_notes",
   "guest_request_events",
-  "room_blocks",
-  "room_connecting_links",
-  "room_unit_notes",
   "fb_orders",
   "fb_order_items",
   "fb_menu_items",
@@ -31,6 +32,10 @@ type ChannelEntry = {
   refCount: number;
   subscribers: Set<() => void>;
   liveListeners: Set<(live: boolean) => void>;
+  /** A change has really arrived. "Subscribed" alone doesn't prove it: the database may still send nothing. */
+  heard: boolean;
+  /** One check for the whole page, however many parts of it listen. */
+  stopCheck: () => void;
 };
 
 const channelRegistry = new Map<string, ChannelEntry>();
@@ -51,7 +56,7 @@ function setLiveForEntry(entry: ChannelEntry, live: boolean) {
   }
 }
 
-function getOrCreateChannel(tenantId: string): ChannelEntry {
+function getOrCreateChannel(tenantId: string, slug: string): ChannelEntry {
   const existing = channelRegistry.get(tenantId);
   if (existing) return existing;
 
@@ -61,7 +66,10 @@ function getOrCreateChannel(tenantId: string): ChannelEntry {
     refCount: 0,
     subscribers: new Set(),
     liveListeners: new Set(),
+    heard: false,
+    stopCheck: () => undefined,
   };
+  entry.stopCheck = startLiveCheck(slug, "frontdesk", () => entry.heard, () => notifySubscribers(entry));
 
   let channel = entry.channel;
   for (const table of TABLES) {
@@ -69,6 +77,7 @@ function getOrCreateChannel(tenantId: string): ChannelEntry {
       "postgres_changes",
       { event: "*", schema: "hotel", table, filter: `tenant_id=eq.${tenantId}` },
       (payload) => {
+        entry.heard = true;
         if (table === "notifications" && payload.eventType === "INSERT") {
           const row = payload.new as { severity?: string };
           if (row.severity === "critical" && localStorage.getItem("fd-mute-alerts") !== "1") {
@@ -87,6 +96,7 @@ function getOrCreateChannel(tenantId: string): ChannelEntry {
   entry.channel = channel;
 
   channel.subscribe((status) => {
+    if (status !== "SUBSCRIBED") entry.heard = false;
     setLiveForEntry(entry, status === "SUBSCRIBED");
   });
 
@@ -100,6 +110,7 @@ function releaseChannel(tenantId: string) {
 
   entry.refCount -= 1;
   if (entry.refCount > 0) return;
+  entry.stopCheck();
 
   const supabase = createHotelBrowserClient();
   void supabase.removeChannel(entry.channel);
@@ -120,6 +131,7 @@ export function useFrontDeskRealtime(
   options?: FrontDeskRealtimeOptions,
 ) {
   const router = useRouter();
+  const { slug } = useParams<{ slug: string }>();
   const [live, setLive] = useState(false);
   const onEventRef = useRef(onEvent);
   onEventRef.current = onEvent;
@@ -127,9 +139,9 @@ export function useFrontDeskRealtime(
   const routerRefresh = options?.routerRefresh ?? true;
 
   useEffect(() => {
-    if (!enabled || !tenantId) return;
+    if (!enabled || !tenantId || !slug) return;
 
-    const entry = getOrCreateChannel(tenantId);
+    const entry = getOrCreateChannel(tenantId, slug);
     entry.refCount += 1;
 
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -162,6 +174,7 @@ export function useFrontDeskRealtime(
     entry.subscribers.add(handler);
     entry.liveListeners.add(setLive);
 
+    // Some things change with the clock alone (a guest becomes late, a block starts), so reload now and then anyway.
     const poll = window.setInterval(update, 60_000);
 
     return () => {
@@ -172,7 +185,7 @@ export function useFrontDeskRealtime(
       entry.liveListeners.delete(setLive);
       releaseChannel(tenantId);
     };
-  }, [tenantId, enabled, router, debounceMs, routerRefresh]);
+  }, [tenantId, slug, enabled, router, debounceMs, routerRefresh]);
 
   return { live };
 }

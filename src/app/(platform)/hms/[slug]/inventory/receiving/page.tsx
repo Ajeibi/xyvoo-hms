@@ -3,6 +3,7 @@ import HMSLayout from "@/components/hms/HMSLayout";
 import { InventoryOfflineData } from "@/components/hms/inventory/InventoryOfflineData";
 import { listOpenDrafts } from "@/lib/hms/inventory-offline";
 import { InventorySubNav } from "@/components/hms/inventory/InventorySubNav";
+import { InventoryLiveRefresh } from "@/components/hms/inventory/InventoryLiveRefresh";
 import { InventoryReceivingClient } from "@/components/hms/inventory/InventoryReceivingClient";
 import { HmsPage, HmsPageHeader } from "@/components/hms/hms-ui";
 import { getHotelTenantBySlug } from "@/lib/hms/data";
@@ -47,6 +48,7 @@ export default async function InventoryReceivingPage({ params }: { params: Promi
             <InventoryOfflineData slug={slug} tenantId={tenant.id} />
           </Suspense>
         ) : null}
+        {tenant ? <InventoryLiveRefresh tenantId={tenant.id} /> : null}
         <InventoryReceivingClient
           slug={slug}
           drafts={drafts}

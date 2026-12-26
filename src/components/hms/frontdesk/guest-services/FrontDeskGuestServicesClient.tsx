@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { CircleCheck, Clock, ConciergeBell, Hourglass, Plus, Receipt, RefreshCw, Search, Siren, Wrench } from "lucide-react";
 import { HmsCard, HmsEmptyState, HmsField, HmsPage, HmsPageHeader, HmsPill, hmsButton, hmsInput } from "@/components/hms/hms-ui";
@@ -147,9 +147,15 @@ export function FrontDeskGuestServicesClient({
     };
   }, [createOpen, slug, tenantId]);
 
-  const refresh = useCallback(async () => {
+  const asked = useRef(0);
+  /** Quietly = for a change made elsewhere: stay on the same page of the list, without the loading state. */
+  const load = useCallback(async (quietly: boolean) => {
     if (!tenantId) return;
-    setLoading(true);
+    const mine = ++asked.current;
+    if (!quietly) {
+      setLoading(true);
+      setPage(1);
+    }
     try {
       const params = new URLSearchParams({ slug });
       if (filter.status) params.set("status", filter.status);
@@ -161,12 +167,10 @@ export function FrontDeskGuestServicesClient({
       if (filter.dateTo) params.set("dateTo", `${filter.dateTo}T23:59:59.999Z`);
       const res = await fetch(`/api/hotel/frontdesk/guest-services?${params}`);
       const json = (await res.json()) as GuestServicesListPayload & { error?: string };
-      if (!json.error) {
-        setData(json);
-        setPage(1);
-      }
+      // Another view has been asked for since: its answer is the one to show.
+      if (!json.error && mine === asked.current) setData(json);
     } finally {
-      setLoading(false);
+      if (mine === asked.current) setLoading(false);
     }
   }, [
     slug,
@@ -179,12 +183,13 @@ export function FrontDeskGuestServicesClient({
     filter.dateTo,
     debouncedQ,
   ]);
+  const refresh = useCallback(() => load(false), [load]);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
 
-  useFrontDeskRealtime(tenantId, Boolean(tenantId), refresh);
+  useFrontDeskRealtime(tenantId, Boolean(tenantId), () => void load(true).catch(() => undefined));
 
   const filteredRows = useMemo(() => {
     const rows = data?.requests ?? [];

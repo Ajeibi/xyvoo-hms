@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useParams } from "next/navigation";
 import type { RealtimeChannel } from "@supabase/supabase-js";
+import { startLiveCheck } from "@/lib/hms/live-check";
 import { createHotelBrowserClient } from "@/lib/supabase/hotel-browser";
 
 const INVENTORY_TABLES = [
@@ -13,21 +15,23 @@ const INVENTORY_TABLES = [
   "inventory_stock_counts",
 ] as const;
 
-type InventoryTable = (typeof INVENTORY_TABLES)[number];
-
 type ChannelEntry = {
   channel: RealtimeChannel;
   refCount: number;
-  subscribers: Set<(table: InventoryTable) => void>;
+  subscribers: Set<() => void>;
   liveListeners: Set<(live: boolean) => void>;
+  /** A change has really arrived. "Subscribed" alone doesn't prove it: the database may still send nothing. */
+  heard: boolean;
+  /** One check for the whole page, however many parts of it listen. */
+  stopCheck: () => void;
 };
 
 const channelRegistry = new Map<string, ChannelEntry>();
 
-function notifySubscribers(entry: ChannelEntry, table: InventoryTable) {
+function notifySubscribers(entry: ChannelEntry) {
   for (const cb of entry.subscribers) {
     try {
-      cb(table);
+      cb();
     } catch {
       /* subscriber errors should not break realtime */
     }
@@ -38,7 +42,7 @@ function setLiveForEntry(entry: ChannelEntry, live: boolean) {
   for (const cb of entry.liveListeners) cb(live);
 }
 
-function getOrCreateChannel(tenantId: string): ChannelEntry {
+function getOrCreateChannel(tenantId: string, slug: string): ChannelEntry {
   const existing = channelRegistry.get(tenantId);
   if (existing) return existing;
 
@@ -48,19 +52,26 @@ function getOrCreateChannel(tenantId: string): ChannelEntry {
     refCount: 0,
     subscribers: new Set(),
     liveListeners: new Set(),
+    heard: false,
+    stopCheck: () => undefined,
   };
+  entry.stopCheck = startLiveCheck(slug, "inventory", () => entry.heard, () => notifySubscribers(entry));
 
   let channel = entry.channel;
   for (const table of INVENTORY_TABLES) {
     channel = channel.on(
       "postgres_changes",
       { event: "*", schema: "hotel", table, filter: `tenant_id=eq.${tenantId}` },
-      () => notifySubscribers(entry, table),
+      () => {
+        entry.heard = true;
+        notifySubscribers(entry);
+      },
     );
   }
   entry.channel = channel;
 
   channel.subscribe((status) => {
+    if (status !== "SUBSCRIBED") entry.heard = false;
     setLiveForEntry(entry, status === "SUBSCRIBED");
   });
 
@@ -74,22 +85,27 @@ function releaseChannel(tenantId: string) {
 
   entry.refCount -= 1;
   if (entry.refCount > 0) return;
+  entry.stopCheck();
 
   const supabase = createHotelBrowserClient();
   void supabase.removeChannel(entry.channel);
   channelRegistry.delete(tenantId);
 }
 
-/** Inventory & Store realtime — subscribes only to inventory_* tables. */
+/**
+ * Inventory & Store realtime — subscribes only to inventory_* tables. The server is also asked now and then whether
+ * anything changed, so a missed update never leaves an old screen up.
+ */
 export function useInventoryRealtime(tenantId: string | null, onEvent?: () => void, enabled = true) {
+  const { slug } = useParams<{ slug: string }>();
   const [live, setLive] = useState(false);
   const handlerRef = useRef(onEvent);
   handlerRef.current = onEvent;
 
   useEffect(() => {
-    if (!enabled || !tenantId) return;
+    if (!enabled || !tenantId || !slug) return;
 
-    const entry = getOrCreateChannel(tenantId);
+    const entry = getOrCreateChannel(tenantId, slug);
     entry.refCount += 1;
 
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -110,7 +126,7 @@ export function useInventoryRealtime(tenantId: string | null, onEvent?: () => vo
       entry.liveListeners.delete(setLive);
       releaseChannel(tenantId);
     };
-  }, [tenantId, enabled]);
+  }, [tenantId, slug, enabled]);
 
   return { live };
 }

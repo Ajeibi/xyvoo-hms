@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Boxes, CircleAlert, Coins, Package, Settings2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -19,6 +19,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toastError, toastSuccess } from "@/lib/app-toast";
+import { useInventoryRealtime } from "@/hooks/useInventoryRealtime";
+import { screenLocked } from "@/lib/hms/pwa/device-lock";
 import { InventoryItemPicker } from "@/components/hms/inventory/InventoryItemPicker";
 import {
   HmsCard,
@@ -179,12 +181,14 @@ function StockRow({
 
 export function InventoryStockClient({
   slug,
+  tenantId,
   stockLevels,
   locations,
   items: initialItems,
   canCreateItem = false,
 }: {
   slug: string;
+  tenantId: string | null;
   stockLevels: InventoryStockLevelWithDetails[];
   locations: InventoryLocationRow[];
   items: InventoryItemRow[];
@@ -237,19 +241,28 @@ export function InventoryStockClient({
   const [setupReorderQty, setSetupReorderQty] = useState("0");
   const [setupSubmitting, setSetupSubmitting] = useState(false);
 
-  const refresh = useCallback(async () => {
-    setLoading(true);
+  const asked = useRef(0);
+  /** Quietly = for a change made elsewhere: the rows are swapped without the loading state. */
+  const load = useCallback(async (quietly: boolean) => {
+    const mine = ++asked.current;
+    if (!quietly) setLoading(true);
     try {
       const params = new URLSearchParams({ slug });
       if (locationFilter) params.set("locationId", locationFilter);
       if (onlyLowStock) params.set("onlyLowStock", "true");
       const res = await fetch(`/api/hotel/inventory/stock-levels?${params}`);
       const data = await res.json().catch(() => ({}));
-      if (res.ok) setRows(data.stockLevels ?? []);
+      // Another view has been asked for since: its answer is the one to show.
+      if (res.ok && mine === asked.current) setRows(data.stockLevels ?? []);
     } finally {
-      setLoading(false);
+      if (mine === asked.current) setLoading(false);
     }
   }, [slug, locationFilter, onlyLowStock]);
+  const refresh = useCallback(() => load(false), [load]);
+
+  useInventoryRealtime(tenantId, () => {
+    if (!screenLocked()) void load(true).catch(() => undefined);
+  });
 
   useEffect(() => {
     const t = setTimeout(() => void refresh(), 0);

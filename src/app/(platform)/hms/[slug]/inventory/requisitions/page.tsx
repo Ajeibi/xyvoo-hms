@@ -41,6 +41,7 @@ export default async function InventoryRequisitionsPage({ params }: { params: Pr
         <InventorySubNav slug={slug} canAccessAllDepartments={access.canAccessAllDepartments} />
         <InventoryRequisitionsClient
           slug={slug}
+          tenantId={tenant?.id ?? null}
           first={first}
           locations={locations}
           items={items}

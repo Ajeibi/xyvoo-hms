@@ -37,6 +37,7 @@ export default async function InventoryStockPage({ params }: { params: Promise<{
         <InventorySubNav slug={slug} canAccessAllDepartments={access.canAccessAllDepartments} />
         <InventoryStockClient
           slug={slug}
+          tenantId={tenant?.id ?? null}
           stockLevels={stockLevels}
           locations={locations}
           items={items}

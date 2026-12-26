@@ -21,6 +21,8 @@ import {
 } from "@/components/ui/select";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { toastError, toastSuccess } from "@/lib/app-toast";
+import { useInventoryRealtime } from "@/hooks/useInventoryRealtime";
+import { screenLocked } from "@/lib/hms/pwa/device-lock";
 import { InventoryItemPicker } from "@/components/hms/inventory/InventoryItemPicker";
 import { HmsCard, HmsEmptyState, HmsField, HmsPill, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { HmsFilterChips, HmsSectionIntro } from "@/components/hms/hms-ui-client";
@@ -111,12 +113,14 @@ function StatusBadge({ status }: { status: InventoryRequisitionStatus }) {
 
 export function InventoryRequisitionsClient({
   slug,
+  tenantId,
   first,
   locations,
   items: initialItems,
   canCreateItem = false,
 }: {
   slug: string;
+  tenantId: string | null;
   /** The newest requests and the counts for all of them; the rest load as they are asked for. */
   first: RequisitionPage;
   locations: InventoryLocationRow[];
@@ -139,25 +143,26 @@ export function InventoryRequisitionsClient({
   const groupedRows = useMemo(() => groupByDate(page.requisitions), [page]);
 
   const load = useCallback(
-    async (status: "all" | InventoryRequisitionStatus, q: string, offset: number, limit: number) => {
+    async (status: "all" | InventoryRequisitionStatus, q: string, offset: number, limit: number, quietly = false) => {
       const params = new URLSearchParams({ slug, offset: String(offset), limit: String(limit) });
       if (status !== "all") params.set("status", status);
       if (q.trim()) params.set("q", q.trim());
       const mine = ++latest.current;
-      setLoading(true);
+      if (!quietly) setLoading(true);
       try {
         const res = await fetch(`/api/hotel/inventory/requisitions?${params}`);
         const data = await res.json().catch(() => ({}));
         // A newer search has already been sent: its answer is the one to show.
         if (mine !== latest.current) return;
         if (!res.ok) {
+          if (quietly) return;
           toastError("Could not load requisitions", data.error ?? "Try again.");
           return;
         }
         const next = data as RequisitionPage;
         setAsked((prev) => (offset > 0 ? { ...next, requisitions: [...(prev ?? first).requisitions, ...next.requisitions] } : next));
       } catch {
-        if (mine === latest.current) toastError("Could not load requisitions", "Check your connection and try again.");
+        if (mine === latest.current && !quietly) toastError("Could not load requisitions", "Check your connection and try again.");
       } finally {
         if (mine === latest.current) setLoading(false);
       }
@@ -181,10 +186,14 @@ export function InventoryRequisitionsClient({
   }
 
   /** After a change: the same view again, as far down as it was opened. */
-  function reload() {
+  function reload(quietly = false) {
     router.refresh();
-    if (asked) void load(statusFilter, search, 0, Math.min(500, Math.max(PAGE_SIZE, asked.requisitions.length)));
+    if (asked) void load(statusFilter, search, 0, Math.min(500, Math.max(PAGE_SIZE, asked.requisitions.length)), quietly);
   }
+
+  useInventoryRealtime(tenantId, () => {
+    if (!screenLocked()) reload(true);
+  });
 
   const patchAction = async (id: string, action: "approve" | "reject" | "cancel", successMsg: string) => {
     setBusyId(id);

@@ -264,8 +264,14 @@ export function FrontDeskArrivalsClient({
   }, [slug, data]);
   const selectAllRef = useRef<HTMLInputElement>(null);
 
-  const refresh = useCallback(async () => {
-    setLoading(true);
+  const asked = useRef(0);
+  /** Quietly = for a change made elsewhere: stay on the same page of the list, without the loading state. */
+  const load = useCallback(async (quietly: boolean) => {
+    const mine = ++asked.current;
+    if (!quietly) {
+      setLoading(true);
+      setPage(1);
+    }
     const params = new URLSearchParams({ slug, preset });
     if (preset === "custom" && customStart && customEnd) {
       params.set("start", customStart);
@@ -280,18 +286,19 @@ export function FrontDeskArrivalsClient({
     try {
       const res = await fetch(`/api/hotel/frontdesk/arrivals?${params}`);
       const json = await res.json().catch(() => null);
+      // Another view has been asked for since: its answer is the one to show.
+      if (mine !== asked.current) return;
       if (res.ok && json && !json.error) {
         setData(json);
-        setPage(1);
         setLastGoodAt(new Date());
         setRefreshFailed(false);
       } else {
         setRefreshFailed(true);
       }
     } catch {
-      setRefreshFailed(true);
+      if (mine === asked.current) setRefreshFailed(true);
     } finally {
-      setLoading(false);
+      if (mine === asked.current) setLoading(false);
     }
   }, [
     slug,
@@ -305,6 +312,7 @@ export function FrontDeskArrivalsClient({
     vipOnly,
     sourceFilter,
   ]);
+  const refresh = useCallback(() => load(false), [load]);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -313,7 +321,7 @@ export function FrontDeskArrivalsClient({
     return () => clearTimeout(t);
   }, [refresh]);
 
-  useFrontDeskRealtime(tenantId, true, refresh);
+  useFrontDeskRealtime(tenantId, true, () => void load(true));
 
   // Check-ins and rooms picked on this device that have not synced yet show on their rows at once.
   const pending = useWithPending(data.rows, { collection: RC_ARRIVALS, key: arrivalKey });

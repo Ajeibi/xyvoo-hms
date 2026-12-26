@@ -1,5 +1,6 @@
 import HMSLayout from "@/components/hms/HMSLayout";
 import { InventorySubNav } from "@/components/hms/inventory/InventorySubNav";
+import { InventoryLiveRefresh } from "@/components/hms/inventory/InventoryLiveRefresh";
 import { InventoryTransfersClient } from "@/components/hms/inventory/InventoryTransfersClient";
 import { HmsPage, HmsPageHeader } from "@/components/hms/hms-ui";
 import { getHotelTenantBySlug } from "@/lib/hms/data";
@@ -35,6 +36,7 @@ export default async function InventoryTransfersPage({ params }: { params: Promi
           description="Move stock between stores. It leaves the source store straight away and arrives once receipt is confirmed."
         />
         <InventorySubNav slug={slug} canAccessAllDepartments={access.canAccessAllDepartments} />
+        {tenant ? <InventoryLiveRefresh tenantId={tenant.id} /> : null}
         <InventoryTransfersClient
           slug={slug}
           initialTransfers={transfers}

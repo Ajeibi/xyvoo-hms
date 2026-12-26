@@ -1,7 +1,7 @@
 "use client";
 
 import { floorLabelPlain } from "@/lib/hms/floor-label";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ListFilter, RefreshCw, Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
@@ -94,11 +94,15 @@ export function FrontDeskRoomsClient({
     return [...names].map(([code, name]) => ({ code, name })).sort((a, b) => a.name.localeCompare(b.name));
   }, [data.board.roomsByFloor]);
 
-  const refresh = useCallback(async () => {
-    setLoading(true);
+  const asked = useRef(0);
+  /** Quietly = for a change made elsewhere: the board is swapped without the loading state. */
+  const load = useCallback(async (quietly: boolean) => {
+    const mine = ++asked.current;
+    if (!quietly) setLoading(true);
     try {
       const res = await fetch(`/api/hotel/frontdesk/rooms?slug=${encodeURIComponent(slug)}`);
       const json = await res.json().catch(() => null);
+      if (mine !== asked.current) return;
       if (res.ok && json && !json.error) {
         setData(json);
         setLastGoodAt(new Date());
@@ -107,11 +111,12 @@ export function FrontDeskRoomsClient({
         setRefreshFailed(true);
       }
     } catch {
-      setRefreshFailed(true);
+      if (mine === asked.current) setRefreshFailed(true);
     } finally {
-      setLoading(false);
+      if (mine === asked.current) setLoading(false);
     }
   }, [slug]);
+  const refresh = useCallback(() => load(false), [load]);
 
   // `data` always holds every room; filters only change what is shown, so they are instant.
   const shownBoard = useMemo(() => {
@@ -133,7 +138,7 @@ export function FrontDeskRoomsClient({
     return () => clearTimeout(t);
   }, [refresh]);
 
-  useFrontDeskRealtime(tenantId, true, refresh, { routerRefresh: false, debounceMs: 800 });
+  useFrontDeskRealtime(tenantId, true, () => void load(true), { routerRefresh: false, debounceMs: 800 });
 
   const allRooms = useMemo(
     () => Object.values(data.board.roomsByFloor).flat(),

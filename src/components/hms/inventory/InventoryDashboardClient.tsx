@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
   ArrowDownCircle,
@@ -17,8 +16,7 @@ import {
 import type { InventoryMovementWithDetails, InventoryStockLevelWithDetails } from "@/lib/hms/inventory-types";
 import type { InventoryDashboardStats } from "@/lib/hms/inventory-stock";
 import { formatPricingAmount } from "@/lib/hms/room-pricing";
-import { screenLocked } from "@/lib/hms/pwa/device-lock";
-import { useInventoryRealtime } from "@/hooks/useInventoryRealtime";
+import { InventoryLiveRefresh } from "@/components/hms/inventory/InventoryLiveRefresh";
 import { InventorySubNav } from "@/components/hms/inventory/InventorySubNav";
 import { HmsStatTile } from "@/components/hms/dashboard-tiles";
 import { HmsCard, HmsEmptyState, HmsPage, HmsPageHeader, HmsPill, HmsStatStrip, hmsButton } from "@/components/hms/hms-ui";
@@ -93,12 +91,6 @@ export function InventoryDashboardClient({
   movements: InventoryMovementWithDetails[];
   canAccessAllDepartments: boolean;
 }) {
-  const router = useRouter();
-  useInventoryRealtime(tenantId, () => {
-    // Unlocking refreshes the page anyway.
-    if (!screenLocked()) router.refresh();
-  });
-
   const tiles: KpiTile[] = [
     { icon: Package, label: "Tracked SKUs", value: stats.skuCount.toLocaleString(), meaning: "stock" },
     { icon: Wallet, label: "Stock value", value: formatPricingAmount(stats.stockValue, currency), meaning: "money" },
@@ -123,6 +115,7 @@ export function InventoryDashboardClient({
 
   return (
     <HmsPage wide>
+      <InventoryLiveRefresh tenantId={tenantId} />
       <HmsPageHeader
         eyebrow="Inventory"
         meaning="stock"
