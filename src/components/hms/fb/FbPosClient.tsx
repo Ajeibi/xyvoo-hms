@@ -149,9 +149,7 @@ export function FbPosClient({
     }
   }, [slug]);
 
-  useFbRealtime(tenantId, {
-    onMenuChange: () => void loadConfig(),
-  });
+  useFbRealtime(tenantId, { onMenuChange: loadConfig }, true, { menuCheckMs: 60_000 });
 
   const activeOutlets = useMemo(
     () => config.outlets.filter((o) => o.is_active),

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { AlarmClock, ArrowRightLeft, Banknote, BedDouble, Check, Combine, Flame, HandCoins, Loader2, Printer, Search, Send, Split } from "lucide-react";
 import type { FbOrderWithItems } from "@/lib/hms/fb-types";
@@ -186,11 +186,14 @@ export function FbOrdersClient({
     );
   }, [orders, stageFilter]);
 
+  // Answers can come back out of order; only the one asked for last is shown.
+  const loadSeq = useRef(0);
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
     const only = posOutletId ? `&outletId=${encodeURIComponent(posOutletId)}` : "";
     const res = await fetch(`/api/hotel/fb/orders?slug=${encodeURIComponent(slug)}${only}`);
     const data = await res.json();
-    if (res.ok) {
+    if (res.ok && seq === loadSeq.current) {
       setOrders(((data.orders ?? []) as FbOrderWithItems[]).filter(notFromRoom));
       if (data.capabilities) setCapabilities(data.capabilities);
       if (typeof data.kitchenOverdueMinutes === "number") {
@@ -199,7 +202,7 @@ export function FbOrdersClient({
     }
   }, [slug, posOutletId]);
 
-  useFbRealtime(tenantId, () => void load());
+  useFbRealtime(tenantId, load);
 
   useEffect(() => {
     void load();

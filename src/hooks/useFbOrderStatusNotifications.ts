@@ -60,5 +60,5 @@ export function useFbOrderStatusNotifications(
     void syncOrders();
   }, [syncOrders, enabled]);
 
-  useFbRealtime(tenantId, enabled ? () => void syncOrders() : () => undefined);
+  useFbRealtime(tenantId, syncOrders, enabled, { dataCheckMs: 20_000 });
 }

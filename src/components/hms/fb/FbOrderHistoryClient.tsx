@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { receiptPrintUrl } from "@/lib/hms/fb-print-links";
 import {
   formatDurationMinutes,
@@ -188,12 +188,15 @@ export function FbOrderHistoryClient({
   const [showAmountState, setShowAmountState] = useState(showAmount);
   const [threshold, setThreshold] = useState<number | undefined>(overdueMinutes);
 
+  // Answers can come back out of order; only the one asked for last is shown.
+  const loadSeq = useRef(0);
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
     const res = await fetch(
       `${historyApiPath}?slug=${encodeURIComponent(slug)}&range=${encodeURIComponent(range)}`,
     );
     const data = await res.json();
-    if (res.ok) {
+    if (res.ok && seq === loadSeq.current) {
       setRows(data.orders ?? []);
       const caps = data.capabilities as FbRoleCapabilities | undefined;
       if (caps) setShowAmountState(showAmount && !caps.hidePrices);
@@ -203,7 +206,7 @@ export function FbOrderHistoryClient({
     }
   }, [slug, range, historyApiPath, showAmount]);
 
-  useFbRealtime(tenantId, () => void load());
+  useFbRealtime(tenantId, load, true, { dataCheckMs: 60_000 });
 
   useEffect(() => {
     void load();

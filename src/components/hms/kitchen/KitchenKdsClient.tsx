@@ -164,7 +164,7 @@ export function KitchenKdsClient({
     }
   }, [slug]);
 
-  useFbRealtime(tenantId, () => void load());
+  useFbRealtime(tenantId, load);
 
   // Moves still waiting on this device show on the board as if done, marked "Not synced yet" (OF-4).
   // Served dishes leave it. The board is fetched again after a sync (below), so the server's answer replaces it.

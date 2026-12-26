@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { useFbRealtime } from "@/hooks/useFbRealtime";
 import { toastError, toastSuccess } from "@/lib/app-toast";
@@ -36,10 +36,13 @@ export function KitchenMenuClient({
   const [outletId, setOutletId] = useState<string>(() => pickDefaultOutletId(initial.config.outlets));
   const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
 
+  // Answers can come back out of order; only the one asked for last is shown.
+  const loadSeq = useRef(0);
   const loadConfig = async () => {
+    const seq = ++loadSeq.current;
     const res = await fetch(`/api/hotel/fb/config?slug=${encodeURIComponent(slug)}&seed=0`);
     const data = await res.json();
-    if (res.ok) {
+    if (res.ok && seq === loadSeq.current) {
       setConfig({ outlets: data.outlets, categories: data.categories, items: data.items });
       setOutletId((prev) => {
         if (prev && data.outlets?.some((o: { id: string }) => o.id === prev)) return prev;
@@ -48,7 +51,7 @@ export function KitchenMenuClient({
     }
   };
 
-  useFbRealtime(tenantId, { onMenuChange: () => void loadConfig() });
+  useFbRealtime(tenantId, { onMenuChange: loadConfig }, true, { menuCheckMs: 60_000 });
 
   const activeOutlets = useMemo(() => config.outlets.filter((o) => o.is_active), [config.outlets]);
   const outlet = activeOutlets.find((o) => o.id === outletId);

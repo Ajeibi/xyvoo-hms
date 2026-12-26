@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Armchair, Loader2, Plus, Sparkles, Trash2, Users, X } from "lucide-react";
 import type { FbOrderWithItems, FbTableRow } from "@/lib/hms/fb-types";
 import type { FbRoleCapabilities } from "@/lib/hms/fb-rbac";
@@ -58,10 +58,13 @@ export function FbTablesClient({
   const [deleteTarget, setDeleteTarget] = useState<FbTableRow | null>(null);
   const [deleting, setDeleting] = useState(false);
 
+  // Answers can come back out of order; only the one asked for last is shown.
+  const ordersSeq = useRef(0);
   const loadOrders = useCallback(async () => {
+    const seq = ++ordersSeq.current;
     const res = await fetch(`/api/hotel/fb/orders?slug=${encodeURIComponent(slug)}`);
     const ord = await res.json();
-    if (res.ok) setOrders(ord.orders ?? []);
+    if (res.ok && seq === ordersSeq.current) setOrders(ord.orders ?? []);
   }, [slug]);
 
   const loadConfig = useCallback(async () => {
@@ -86,7 +89,7 @@ export function FbTablesClient({
     void loadConfig();
   }, [loadConfig]);
 
-  useFbRealtime(tenantId, () => void loadOrders());
+  useFbRealtime(tenantId, loadOrders);
 
   const orderByTable = new Map(
     orders.filter((o) => o.table_id).map((o) => [o.table_id as string, o]),

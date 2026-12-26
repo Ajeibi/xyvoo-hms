@@ -111,7 +111,8 @@ export function FbRoomOrdersPanel({
     }
   }, [slug]);
 
-  useFbRealtime(tenantId, () => void load());
+  // It asks again by itself below, so no second check here.
+  useFbRealtime(tenantId, load, true, { dataCheckMs: 0 });
   useEffect(() => {
     void load();
     const t = window.setInterval(() => void load(), ROOM_ORDER_QUEUE_POLL_MS);
