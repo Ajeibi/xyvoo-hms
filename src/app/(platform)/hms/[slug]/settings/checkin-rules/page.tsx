@@ -8,7 +8,9 @@ import { PaymentConfirmationSettings } from "@/components/hms/settings/PaymentCo
 import { loadPaymentConfirmationRules } from "@/lib/hms/payment-confirmation";
 import { DEFAULT_PAYMENT_CONFIRMATION_RULES } from "@/lib/hms/payment-confirmation-shared";
 import { getHmsAccessContext } from "@/lib/hms/access";
+import { getHotelTimeZone } from "@/lib/hms/business-date";
 import { getHotelTenantBySlug } from "@/lib/hms/data";
+import { DEFAULT_FB_TIME_ZONE } from "@/lib/hms/fb-price-rules";
 import { DEFAULT_CHECKIN_PAYMENT_RULES, DEFAULT_CHECKIN_RULES, loadCheckInPaymentRules, loadCheckInRules } from "@/lib/hms/checkin-rules";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 
@@ -21,9 +23,9 @@ export default async function CheckInRulesSettingsPage({ params }: { params: Pro
   if (access.userId && !access.isOwnerOrAdmin) redirect(access.homePath);
   const tenant = await getHotelTenantBySlug(slug);
   const db = createServerSupabaseClient();
-  const [stored, payment, confirm] = tenant
-    ? await Promise.all([loadCheckInRules(db, tenant.id), loadCheckInPaymentRules(db, tenant.id), loadPaymentConfirmationRules(db, tenant.id)])
-    : [null, null, null];
+  const [stored, payment, confirm, timeZone] = tenant
+    ? await Promise.all([loadCheckInRules(db, tenant.id), loadCheckInPaymentRules(db, tenant.id), loadPaymentConfirmationRules(db, tenant.id), getHotelTimeZone(db, tenant.id)])
+    : [null, null, null, DEFAULT_FB_TIME_ZONE];
 
   return (
     <HMSLayout slug={slug} requiredSection="settings">
@@ -40,6 +42,7 @@ export default async function CheckInRulesSettingsPage({ params }: { params: Pro
           saved={stored?.saved ?? false}
           updatedAt={stored?.updatedAt ?? null}
           tableReady={stored?.tableReady ?? false}
+          timeZone={timeZone}
         />
         <div className="mt-6">
           <CheckInPaymentSettings

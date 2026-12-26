@@ -30,6 +30,26 @@ export async function POST(
       return NextResponse.json({ error: "Not allowed." }, { status: 403 });
     }
 
+    const { data: unit } = await auth.service
+      .schema("hotel")
+      .from("room_units")
+      .select("room_code")
+      .eq("tenant_id", auth.tenant.id)
+      .eq("id", id)
+      .maybeSingle();
+    if (!unit) return NextResponse.json({ error: "Room not found." }, { status: 404 });
+
+    if (body.reservationId) {
+      const { data: stay } = await auth.service
+        .schema("hotel")
+        .from("reservations")
+        .select("id")
+        .eq("tenant_id", auth.tenant.id)
+        .eq("id", body.reservationId)
+        .maybeSingle();
+      if (!stay) return NextResponse.json({ error: "Booking not found." }, { status: 404 });
+    }
+
     if (body.reissueCount > 1 && !caps.canOverrideBlock) {
       const allowed = await verifyManagerPin(
         auth.service,
@@ -45,19 +65,12 @@ export async function POST(
       }
     }
 
-    const { data: unit } = await auth.service
-      .schema("hotel")
-      .from("room_units")
-      .select("room_code")
-      .eq("id", id)
-      .maybeSingle();
-
     const providerResult = await executeKeyReissue({
       supabase: auth.service,
       tenantId: auth.tenant.id,
       tenant: { smart_lock_setup: (auth.tenant as { smart_lock_setup?: unknown }).smart_lock_setup },
       roomUnitId: id,
-      roomCode: unit?.room_code ?? id,
+      roomCode: unit.room_code,
       reason: body.reason,
       staffUserId: auth.user.id,
       reservationId: body.reservationId,
@@ -77,7 +90,7 @@ export async function POST(
       tenantId: auth.tenant.id,
       type: "key_reissued",
       title: "Key reissued",
-      body: `Room ${unit?.room_code ?? id}: ${providerResult.message}`,
+      body: `Room ${unit.room_code}: ${providerResult.message}`,
       severity: "info",
       entityType: "room_unit",
       entityId: id,

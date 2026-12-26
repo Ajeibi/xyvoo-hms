@@ -1247,19 +1247,21 @@ export async function updateOrderItemKitchenStatus(
 
   if (allReady && anyActive) {
     const readyNow = new Date().toISOString();
-    await supabase
-      .schema("hotel")
-      .from("fb_orders")
-      .update({ status: "ready", updated_at: readyNow })
-      .eq("id", orderId)
-      .eq("tenant_id", tenantId);
-    await supabase
-      .schema("hotel")
-      .from("fb_orders")
-      .update({ kitchen_ready_at: readyNow })
-      .eq("id", orderId)
-      .eq("tenant_id", tenantId)
-      .is("kitchen_ready_at", null);
+    await Promise.all([
+      supabase
+        .schema("hotel")
+        .from("fb_orders")
+        .update({ status: "ready", updated_at: readyNow })
+        .eq("id", orderId)
+        .eq("tenant_id", tenantId),
+      supabase
+        .schema("hotel")
+        .from("fb_orders")
+        .update({ kitchen_ready_at: readyNow })
+        .eq("id", orderId)
+        .eq("tenant_id", tenantId)
+        .is("kitchen_ready_at", null),
+    ]);
   }
 
   return { item: mapOrderItem(data as Record<string, unknown>), error: null };
@@ -1484,6 +1486,9 @@ export async function acknowledgeFbOrdersReady(
   return { error: null };
 }
 
+/** Nobody is still cooking a dish sent a day ago; its ticket was forgotten, not finished. */
+const KITCHEN_STALE_MS = 24 * 3_600_000;
+
 export async function loadKitchenBoard(
   supabase: SupabaseClient,
   tenantId: string,
@@ -1540,6 +1545,9 @@ export async function loadKitchenBoard(
 
     // Time the ticket from when its current work was fired, not when the order was first sent.
     const firedTimes = items.map((i) => i.fired_at as string).sort();
+    // A table that orders again after a long gap is live work, so the last thing fired decides.
+    const lastFired = order.items.map((i) => i.fired_at).filter((t): t is string => Boolean(t)).sort().at(-1);
+    const stale = Date.now() - Date.parse(lastFired ?? order.sent_to_kitchen_at ?? order.created_at) > KITCHEN_STALE_MS;
 
     const tableLabel =
       order.table_code ?? order.tab_label ?? order.outlet_name ?? "Order";
@@ -1553,6 +1561,7 @@ export async function loadKitchenBoard(
       sent_to_kitchen_at: firedTimes[0] ?? order.sent_to_kitchen_at,
       status: order.status,
       overdue_minutes: order.category_overdue_minutes ?? null,
+      stale,
       held: [...heldByCourse.entries()]
         .sort((a, b) => a[0] - b[0])
         .map(([course, count]) => ({ course, label: courseLabel(course), count })),

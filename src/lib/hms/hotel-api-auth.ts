@@ -11,10 +11,9 @@ import { verifyPersonalApproval } from "@/lib/hms/approvals";
 import { canDoWithoutApproval, HOD_ACTION_LABELS, type HodAction } from "@/lib/hms/capabilities";
 
 export async function requireHotelApiMember(slug: string) {
-  const user = await getSessionUser();
+  // Every save passes through here, so the lookups that don't need each other run together.
+  const [user, tenant] = await Promise.all([getSessionUser(), getHotelTenantBySlug(slug)]);
   if (!user) return { error: "Unauthorized" as const, status: 401 as const };
-
-  const tenant = await getHotelTenantBySlug(slug);
   if (!tenant) return { error: "Tenant not found." as const, status: 404 as const };
 
   const service = createServerSupabaseClient();
@@ -24,13 +23,16 @@ export async function requireHotelApiMember(slug: string) {
   if (effective.locked) {
     return { error: "This screen is locked. Enter your PIN to carry on." as const, status: 423 as const };
   }
-  const membership = await readHotelMembership(service, tenant.id, effective.userId);
+  const [membership, sessionMembership, merges] = await Promise.all([
+    readHotelMembership(service, tenant.id, effective.userId),
+    effective.switched ? readHotelMembership(service, tenant.id, user.id) : null,
+    loadDepartmentMerges(tenant.id),
+  ]);
 
   if (!membership) return { error: "Forbidden" as const, status: 403 as const };
 
   // The login the screen was signed in with must itself still be in good standing.
   if (effective.switched) {
-    const sessionMembership = await readHotelMembership(service, tenant.id, user.id);
     if (!sessionMembership || sessionMembership.status === "suspended") {
       return { error: "This login is suspended. Ask your manager." as const, status: 403 as const };
     }
@@ -52,7 +54,7 @@ export async function requireHotelApiMember(slug: string) {
     : user;
   const departmentRole = effectiveDepartmentRole(membership, acting.user_metadata);
   // Their own department plus what it absorbs (the hotel's merge setting), worked out here and never taken from the request.
-  const departmentRoles = effectiveDepartments(departmentRole, await loadDepartmentMerges(tenant.id));
+  const departmentRoles = effectiveDepartments(departmentRole, merges);
 
   // Who is acting. Everything the routes write through `service` is stamped with this person, taken
   // from the session here on the server and never from the request.

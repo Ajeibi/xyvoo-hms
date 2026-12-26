@@ -124,6 +124,7 @@ export function KitchenKdsClient({
   observerMode?: boolean;
 }) {
   const [station, setStation] = useState("all");
+  const [showOlder, setShowOlder] = useState(false);
   const [stations, setStations] = useState<FbStationRow[]>(initial.stations);
   const [serverTickets, setTickets] = useState<FbKitchenTicket[]>(initial.tickets);
   const [overdueMinutes, setOverdueMinutes] = useState(initialOverdueMinutes);
@@ -223,23 +224,26 @@ export function KitchenKdsClient({
   );
 
   // Tickets with fired work go on the board; orders whose courses are all held wait in "Coming up".
-  const sorted = useMemo(() => {
-    return filtered
+  // Tickets a day old or more were forgotten, so they don't sit on top of tonight's work or keep the alarm going.
+  const { sorted, older } = useMemo(() => {
+    const all = filtered
       .filter((t) => t.items.length > 0)
       .sort((a, b) => {
         if (a.rush !== b.rush) return a.rush ? -1 : 1;
         return ticketStartMs(a) - ticketStartMs(b);
       });
+    return { sorted: all.filter((t) => !t.stale), older: all.filter((t) => t.stale) };
   }, [filtered]);
+  const shown = showOlder ? [...sorted, ...older] : sorted;
 
   const upcoming = useMemo(
-    () => (station === "all" ? tickets.filter((t) => t.items.length === 0 && t.held?.length) : []),
+    () => (station === "all" ? tickets.filter((t) => !t.stale && t.items.length === 0 && t.held?.length) : []),
     [tickets, station],
   );
 
   const multiCourse = useMemo(
-    () => new Set(sorted.filter((t) => new Set(t.items.map((i) => i.course)).size > 1).map((t) => t.id)),
-    [sorted],
+    () => new Set(filtered.filter((t) => new Set(t.items.map((i) => i.course)).size > 1).map((t) => t.id)),
+    [filtered],
   );
 
   const overdueTickets = useMemo(
@@ -479,18 +483,18 @@ export function KitchenKdsClient({
           value={station}
           onChange={setStation}
           options={[
-            { value: "all", label: "All", count: tickets.filter((t) => t.items.length > 0).length },
+            { value: "all", label: "All", count: tickets.filter((t) => !t.stale && t.items.length > 0).length },
             ...stations.map((s) => ({
               value: s.code,
               label: s.name,
-              count: filterKitchenTicketsByStation(tickets, s.code).length,
+              count: filterKitchenTicketsByStation(tickets, s.code).filter((t) => !t.stale).length,
             })),
           ]}
         />
       ) : null}
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-        {sorted.length === 0 ? (
+        {shown.length === 0 ? (
           <div className="col-span-full">
             <HmsEmptyState
               art="basket"
@@ -504,7 +508,7 @@ export function KitchenKdsClient({
             />
           </div>
         ) : (
-          sorted.map((ticket) => {
+          shown.map((ticket) => {
             const kitchenDone = isKitchenWorkComplete(ticket.items);
             const timingNow = resolveTimingNow(
               now,
@@ -702,6 +706,25 @@ export function KitchenKdsClient({
           })
         )}
       </div>
+
+      {older.length ? (
+        <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
+          <p className="min-w-0 flex-1 text-sm text-slate-700">
+            <span className="font-semibold text-slate-900">
+              {older.length} older {older.length === 1 ? "ticket" : "tickets"}
+            </span>{" "}
+            sent more than a day ago and never finished. Mark the dishes ready and served, or ask the till to cancel the order.
+          </p>
+          <button
+            type="button"
+            aria-expanded={showOlder}
+            onClick={() => setShowOlder((v) => !v)}
+            className={cn(KDS_BUTTON, "bg-white text-slate-800 hover:bg-slate-100")}
+          >
+            {showOlder ? "Hide older tickets" : "Show older tickets"}
+          </button>
+        </div>
+      ) : null}
 
       {upcoming.length ? (
         <section aria-labelledby="kds-upcoming-title" className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-4">

@@ -1,6 +1,7 @@
 "use client";
 
 import { floorLabelPlain } from "@/lib/hms/floor-label";
+import { countryName } from "@/lib/store/countries";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { openCheckoutDialog } from "@/lib/hms/open-checkout-bus";
@@ -554,7 +555,7 @@ export function FrontDeskRoomDetailSheet({
                           <p className="text-slate-600">{guest.phone}</p>
                           <p className="text-slate-600">{guest.email}</p>
                           <p className="text-slate-600">
-                            {guest.nationality} · {guest.idType} {guest.idNumber}
+                            {guest.nationality ? countryName(guest.nationality) : "Nationality not given"} · {guest.idType} {guest.idNumber}
                           </p>
                           <p className="text-xs text-slate-500">
                             DOB {guest.dateOfBirth}
@@ -702,10 +703,10 @@ export function FrontDeskRoomDetailSheet({
                     <ul className="space-y-2">
                       {detail.incidents.map((i) => (
                         <li key={i.id} className="rounded-lg border bg-white p-2">
-                          <p className="font-medium">{i.incidentType}</p>
+                          <p className="font-medium capitalize">{i.incidentType.replace(/_/g, " ")}</p>
                           <p className="text-slate-600">{i.description}</p>
                           <p className="text-xs text-slate-500">
-                            {i.status} · {new Date(i.createdAt).toLocaleString()}
+                            <span className="capitalize">{i.status.replace(/_/g, " ")}</span> · {new Date(i.createdAt).toLocaleString()}
                           </p>
                           {capabilities.canLogIncidents && i.status !== "resolved" && i.status !== "closed" ? (
                             <Button
@@ -947,14 +948,14 @@ export function FrontDeskRoomDetailSheet({
                     {historyTab === "guests"
                       ? (history?.pastStays ?? []).map((s) => (
                           <li key={s.id} className="border-l-2 border-slate-200 pl-3">
-                            {s.confirmationCode} · {s.status} · {formatBoardDateTime(s.departureAt)}
+                            {s.confirmationCode} · <span className="capitalize">{s.status.replace(/_/g, " ")}</span> · {formatBoardDateTime(s.departureAt)}
                           </li>
                         ))
                       : null}
                     {historyTab === "hk"
                       ? (history?.hkCleans ?? []).map((h) => (
                           <li key={h.id} className="border-l-2 border-slate-200 pl-3">
-                            {h.status.replace(/_/g, " ")} · {h.priorityLevel ?? "normal"} ·{" "}
+                            <span className="capitalize">{h.status.replace(/_/g, " ")}</span> · {h.priorityLevel ?? "normal"} ·{" "}
                             {formatBoardMoment(h.updatedAt, timeZone)}
                           </li>
                         ))

@@ -23,13 +23,11 @@ export async function GET(req: Request) {
     const denied = fbForbidden(auth.capabilities, "canViewKitchenBoard");
     if (denied) return NextResponse.json({ error: denied.error }, { status: denied.status });
 
-    const tickets = await loadKitchenBoard(
-      auth.service,
-      auth.tenant.id,
-      query.station ?? "all",
-    );
-    const { stations } = await loadStations(auth.service, auth.tenant.id);
-    const fbSettings = await getTenantFbSettings(auth.service, auth.tenant.id);
+    const [tickets, { stations }, fbSettings] = await Promise.all([
+      loadKitchenBoard(auth.service, auth.tenant.id, query.station ?? "all"),
+      loadStations(auth.service, auth.tenant.id),
+      getTenantFbSettings(auth.service, auth.tenant.id),
+    ]);
     return NextResponse.json({
       tickets,
       stations,

@@ -34,6 +34,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { toastError, toastSuccess } from "@/lib/app-toast";
+import { countryName } from "@/lib/store/countries";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
 import type { ArrivalDetailPayload } from "@/lib/hms/arrivals-workbench";
@@ -381,7 +382,7 @@ export function FrontDeskArrivalDetailSheet({
                       <DetailField label="Name" value={g.displayName} className="sm:col-span-2" />
                       <DetailField label="Phone" value={g.phone} />
                       <DetailField label="Email" value={g.email} />
-                      <DetailField label="Nationality" value={g.nationality} />
+                      <DetailField label="Nationality" value={g.nationality ? countryName(g.nationality) : g.nationality} />
                       <DetailField
                         label="ID"
                         value={

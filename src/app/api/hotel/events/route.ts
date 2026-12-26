@@ -24,7 +24,7 @@ export async function POST(req: Request) {
       });
       const clashes = await findClashes(ctx, halls, sessions, p.exceptEventId);
       const first = p.sessions[0];
-      const suggestions = first && clashes.length ? await suggestHalls(ctx, { startsAt: first.startsAt, endsAt: first.endsAt, guests: p.guests, layout: SessionSchema.shape.layout.parse(first.layout), exceptEventId: p.exceptEventId }) : [];
+      const suggestions = first && clashes.length ? await suggestHalls(ctx, { startsAt: first.startsAt, endsAt: first.endsAt, guests: p.guests, layout: SessionSchema.shape.layout.parse(first.layout), exceptEventId: p.exceptEventId, halls }) : [];
       return { clashes, prices, suggestions };
     }
     return { id: await createEvent(ctx, NewEventSchema.parse(body)) };

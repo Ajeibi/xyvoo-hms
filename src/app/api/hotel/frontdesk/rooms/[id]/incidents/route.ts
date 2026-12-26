@@ -38,8 +38,21 @@ export async function POST(
       .schema("hotel")
       .from("room_units")
       .select("room_code")
+      .eq("tenant_id", auth.tenant.id)
       .eq("id", roomUnitId)
       .maybeSingle();
+    if (!unit) return NextResponse.json({ error: "Room not found." }, { status: 404 });
+
+    if (body.reservationId) {
+      const { data: stay } = await auth.service
+        .schema("hotel")
+        .from("reservations")
+        .select("id")
+        .eq("tenant_id", auth.tenant.id)
+        .eq("id", body.reservationId)
+        .maybeSingle();
+      if (!stay) return NextResponse.json({ error: "Booking not found." }, { status: 404 });
+    }
 
     const { data, error } = await auth.service
       .schema("hotel")
@@ -70,7 +83,7 @@ export async function POST(
       tenantId: auth.tenant.id,
       type: "room_incident",
       title: "Room incident logged",
-      body: `Room ${unit?.room_code ?? roomUnitId}: ${body.incidentType}`,
+      body: `Room ${unit.room_code}: ${body.incidentType}`,
       severity: "warning",
       entityType: "room_unit",
       entityId: roomUnitId,

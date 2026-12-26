@@ -1,4 +1,5 @@
 import type { FrontDeskGuestInfo } from "@/lib/hms/front-desk-board";
+import { countryName } from "@/lib/store/countries";
 
 export function GuestDetailBlock({ guest }: { guest: FrontDeskGuestInfo }) {
   return (
@@ -8,7 +9,7 @@ export function GuestDetailBlock({ guest }: { guest: FrontDeskGuestInfo }) {
       {guest.whatsapp ? <p>WhatsApp: {guest.whatsapp}</p> : null}
       <p>{guest.email}</p>
       <p>
-        {guest.nationality} · {guest.idType}: {guest.idNumber}
+        {guest.nationality ? countryName(guest.nationality) : "Nationality not given"} · {guest.idType}: {guest.idNumber}
       </p>
       <p>
         DOB {guest.dateOfBirth} · ID expires {guest.idExpiryDate}
@@ -35,7 +36,7 @@ export function GuestDetailRows({ guest }: { guest: FrontDeskGuestInfo }) {
       <DetailRow label="Phone" value={guest.phone} />
       {guest.whatsapp ? <DetailRow label="WhatsApp" value={guest.whatsapp} /> : null}
       <DetailRow label="Email" value={guest.email} />
-      <DetailRow label="Nationality" value={guest.nationality} />
+      <DetailRow label="Nationality" value={guest.nationality ? countryName(guest.nationality) : guest.nationality} />
       <DetailRow label="ID type" value={guest.idType} />
       <DetailRow label="ID number" value={guest.idNumber} />
       <DetailRow label="ID expiry" value={guest.idExpiryDate} />

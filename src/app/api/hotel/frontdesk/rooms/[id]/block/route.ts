@@ -112,7 +112,9 @@ export async function POST(
 
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
-    if (body.blockType !== "soft" && !upcoming) {
+    // The block is saved; what follows from it doesn't have to wait in line.
+    const setStatus = async () => {
+      if (body.blockType === "soft" || upcoming) return;
       await setRoomStatus(auth.service, {
         tenantId: auth.tenant.id,
         roomUnitId: id,
@@ -121,9 +123,9 @@ export async function POST(
         roomCode: unit?.room_code,
         previousStatus: unit?.status,
       });
-    }
+    };
 
-    await writeAuditLog({
+    const writeLog = () => writeAuditLog({
       tenantId: auth.tenant.id,
       actorUserId: auth.user.id,
       action: "room_blocked",
@@ -132,7 +134,7 @@ export async function POST(
       after: { blockId: data.id, blockType: body.blockType, reason: body.reason, ...(body.startAt ? { startAt: body.startAt } : {}), ...(body.endAt ? { endAt: body.endAt } : {}) },
     });
 
-    await emitNotification({
+    const tellStaff = () => emitNotification({
       tenantId: auth.tenant.id,
       type: "room_blocked",
       title: upcoming ? "Room block planned" : "Room blocked",
@@ -142,11 +144,11 @@ export async function POST(
       entityId: id,
     });
 
-    let workOrder: { woNumber: string | null; error: string | null } | null = null;
-    if (body.blockType === "maintenance_hold" && body.raiseWorkOrder) {
+    const raiseOrder = async () => {
+      if (body.blockType !== "maintenance_hold" || !body.raiseWorkOrder) return null;
       const meta = (auth.user.user_metadata ?? {}) as Record<string, unknown>;
       const name = (typeof meta.full_name === "string" && meta.full_name) || auth.user.email || null;
-      workOrder = await raiseOrderForBlock(
+      return raiseOrderForBlock(
         auth.service,
         auth.tenant.id,
         id,
@@ -155,7 +157,8 @@ export async function POST(
         body.notes ?? null,
         { userId: auth.user.id, name },
       );
-    }
+    };
+    const [, , , workOrder] = await Promise.all([setStatus(), writeLog(), tellStaff(), raiseOrder()]);
 
     return NextResponse.json({
       ok: true,
@@ -210,11 +213,12 @@ export async function PATCH(
     if (body.active === false) {
       // Undo what the block did: an out-of-order room goes to housekeeping, unless another block
       // still holds it. A block that never started changed nothing, so nothing is undone.
-      if (block.block_type !== "soft" && new Date(block.start_at) <= new Date()) {
-        await returnRoomAfterBlock(auth.service, { tenantId: auth.tenant.id, roomUnitId: id, actorUserId: auth.user.id });
-      }
+      const started = block.block_type !== "soft" && new Date(block.start_at) <= new Date();
+      const returnRoom = started
+        ? returnRoomAfterBlock(auth.service, { tenantId: auth.tenant.id, roomUnitId: id, actorUserId: auth.user.id })
+        : null;
 
-      await writeAuditLog({
+      const writeLog = writeAuditLog({
         tenantId: auth.tenant.id,
         actorUserId: auth.user.id,
         action: "room_unblocked",
@@ -226,7 +230,9 @@ export async function PATCH(
       // A work order holding this block lets go of it but stays open: the repair may not be done.
       const meta = (auth.user.user_metadata ?? {}) as Record<string, unknown>;
       const name = (typeof meta.full_name === "string" && meta.full_name) || auth.user.email || null;
-      await detachBlockFromOrders(auth.service, auth.tenant.id, body.blockId, { userId: auth.user.id, name });
+      const releaseOrders = detachBlockFromOrders(auth.service, auth.tenant.id, body.blockId, { userId: auth.user.id, name });
+      // None of these waits on another, so they run together.
+      await Promise.all([returnRoom, writeLog, releaseOrders]);
     }
 
     return NextResponse.json({ ok: true });

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
 import { createReservation } from "@/lib/hms/reservation-create";
+import { rateBookFor } from "@/lib/hms/rates/book";
 import type { HotelPricingSetup, HotelRoomTypeSetup } from "@/lib/hms/room-pricing";
 import { addDays, dayOf, formatDayShort, freeOnNight, nightCountsForType } from "@/lib/hms/reservation-availability";
 
@@ -253,6 +254,8 @@ export async function addRoomingList(
   const room = Math.max(0, (a.rooms as number) - (count ?? 0));
   const made: { code: string; name: string }[] = [];
   const skipped: string[] = parsed.bad.map((b) => `${b} (needs a first and last name, and a phone or email)`);
+  const rateBook = await rateBookFor(db, params.tenantId, params.roomTypes, params.pricing, { since: a.start_date as string });
+  // One at a time on purpose: each booking is checked against the rooms the ones before it took.
   for (const g of parsed.guests) {
     if (made.length >= room) {
       skipped.push(`${g.firstName} ${g.lastName} (the allotment is full)`);
@@ -275,6 +278,7 @@ export async function addRoomingList(
       bookingChannel: `Allotment: ${a.name}`,
       allotmentId: params.allotmentId,
       groupBookingId: (a.group_booking_id as string | null) ?? null,
+      rateBook,
     });
     if (r.ok) made.push({ code: r.confirmationCode, name: `${g.firstName} ${g.lastName}` });
     else skipped.push(`${g.firstName} ${g.lastName} (${r.error})`);

@@ -58,13 +58,15 @@ export const visibleToScope = (alertDepartment: string | null, scope: readonly s
 
 /** Members' choices for one group, keyed by user id, with the hotel's defaults underneath. */
 async function choicesByUser(service: SupabaseClient, tenantId: string, userIds: string[]) {
-  const base = await getHotelDefaults(service, tenantId);
-  const { data } = await service
-    .schema("hotel")
-    .from("notification_preferences")
-    .select("user_id,category,in_app,email,whatsapp,push")
-    .eq("tenant_id", tenantId)
-    .in("user_id", userIds);
+  const [base, { data }] = await Promise.all([
+    getHotelDefaults(service, tenantId),
+    service
+      .schema("hotel")
+      .from("notification_preferences")
+      .select("user_id,category,in_app,email,whatsapp,push")
+      .eq("tenant_id", tenantId)
+      .in("user_id", userIds),
+  ]);
   const rows = new Map<string, NonNullable<typeof data>>();
   for (const r of data ?? []) rows.set(r.user_id as string, [...(rows.get(r.user_id as string) ?? []), r]);
   const out = new Map<string, AlertChoices>();
@@ -213,13 +215,16 @@ async function sendOnChannel(
 export async function deliverAlert(service: SupabaseClient, alert: SavedAlert, now = new Date()) {
   try {
     const group: AlertGroup = alertGroupForType(alert.type);
-    const roles = await membersWithRole(service, alert.tenantId);
-    const audience = new Set(alert.onlyToUser ? [] : routeMembers(await routingMembers(service, alert.tenantId), alert.assigneeUserId));
+    const [roles, routing, suspended] = await Promise.all([
+      membersWithRole(service, alert.tenantId),
+      alert.onlyToUser ? null : routingMembers(service, alert.tenantId),
+      suspendedMemberIds(service, alert.tenantId),
+    ]);
+    const audience = new Set(routing ? routeMembers(routing, alert.assigneeUserId) : []);
     // The one extra person (a technician given the order). A set, so someone already in the audience is told once.
     const target = alert.toUserId && roles.has(alert.toUserId) ? alert.toUserId : null;
     const routed = new Set(audience);
     if (target) routed.add(target);
-    const suspended = await suspendedMemberIds(service, alert.tenantId);
     const ids = [...roles.keys()].filter((id) => routed.has(id) && !suspended.has(id));
     if (ids.length === 0) return;
     // Most alerts reach nobody outside the app, so find that out before looking anyone up.

@@ -82,15 +82,20 @@ export async function logEvent(
       if (moved?.length) sheetVersion = now + 1;
     }
   }
-  const { error } = await h.from("event_log").insert({
-    tenant_id: ctx.tenantId, event_id: e.id, user_id: ctx.user?.id ?? null, user_name: ctx.user?.name ?? "Customer", approved_name: entry.approvedName ?? null,
-    action: entry.action, detail: entry.detail ?? null, departments, sheet_version: sheetVersion, before: entry.before ?? null, after: entry.after ?? null,
-  });
-  if (error) console.error("[events] log", error.message);
-  await recordAudit(ctx.db, {
-    tenantId: ctx.tenantId, action: `event_${entry.action}`, entityType: "event", entityId: e.id,
-    before: entry.before == null ? null : { value: entry.before }, after: { event: e.code, detail: entry.detail, approvedBy: entry.approvedName ?? undefined, value: entry.after },
-  });
+  const saveLine = async () => {
+    const { error } = await h.from("event_log").insert({
+      tenant_id: ctx.tenantId, event_id: e.id, user_id: ctx.user?.id ?? null, user_name: ctx.user?.name ?? "Customer", approved_name: entry.approvedName ?? null,
+      action: entry.action, detail: entry.detail ?? null, departments, sheet_version: sheetVersion, before: entry.before ?? null, after: entry.after ?? null,
+    });
+    if (error) console.error("[events] log", error.message);
+  };
+  await Promise.all([
+    saveLine(),
+    recordAudit(ctx.db, {
+      tenantId: ctx.tenantId, action: `event_${entry.action}`, entityType: "event", entityId: e.id,
+      before: entry.before == null ? null : { value: entry.before }, after: { event: e.code, detail: entry.detail, approvedBy: entry.approvedName ?? undefined, value: entry.after },
+    }),
+  ]);
   if (departments.length && entry.action !== "confirmed" && entry.action !== "cancelled") {
     const scopes = [...new Set(departments.map((d) => ALERT_SCOPE[d] ?? null))];
     await Promise.all(
@@ -155,8 +160,8 @@ const clashText = (ctx: EventCtx, c: HallClash | undefined) =>
   c ? `${c.hallName} is ${c.state === "held" ? "held" : "booked"} for ${c.code} ${c.title}, ${formatWhen(c.from, c.until, ctx.timeZone)} (setup and clean-up included).` : "That hall has just been taken for this time.";
 
 /** Halls free for a time and guest number, for the first phone call. */
-export async function suggestHalls(ctx: EventCtx, p: { startsAt: string; endsAt: string; guests: number; layout: Layout; exceptEventId?: string }) {
-  const halls = (await loadHalls(ctx.db, ctx.tenantId)).filter((h) => h.status === "active");
+export async function suggestHalls(ctx: EventCtx, p: { startsAt: string; endsAt: string; guests: number; layout: Layout; exceptEventId?: string; halls?: Hall[] }) {
+  const halls = (p.halls ?? (await loadHalls(ctx.db, ctx.tenantId))).filter((h) => h.status === "active");
   const clashes = await findClashes(ctx, halls, halls.map((h) => ({ spaceId: h.id, startsAt: p.startsAt, endsAt: p.endsAt, setupMinutes: h.setupMinutes, cleanupMinutes: h.cleanupMinutes })), p.exceptEventId);
   return halls
     .map((h) => {
@@ -284,9 +289,12 @@ async function checkCustomer(ctx: EventCtx, id: string | null) {
 
 export async function createEvent(ctx: EventCtx, input: NewEventInput): Promise<string> {
   const h = hotelDb(ctx.db);
-  await checkCustomer(ctx, input.customerId);
-  const halls = await loadHalls(ctx.db, ctx.tenantId);
-  const pack = input.packageId ? (await loadPackages(ctx.db, ctx.tenantId)).find((p) => p.id === input.packageId && p.active) : null;
+  const [halls, packs] = await Promise.all([
+    loadHalls(ctx.db, ctx.tenantId),
+    input.packageId ? loadPackages(ctx.db, ctx.tenantId) : [],
+    checkCustomer(ctx, input.customerId),
+  ]);
+  const pack = input.packageId ? packs.find((p) => p.id === input.packageId && p.active) : null;
   if (input.packageId && !pack) throw new EventError("That package is not on sale.");
   const sessions = input.sessions.length ? checkSessions(halls, input.sessions, input.guests, []) : [];
   if (input.dates !== "none" && !sessions.length) throw new EventError("Add the hall and time first.");
@@ -307,9 +315,14 @@ export async function createEvent(ctx: EventCtx, input: NewEventInput): Promise<
   try {
     if (sessions.length) await place(ctx, id, sessions, input.dates === "hold" ? "held" : null, input.dates === "hold" ? holdUntil(s.holdDays) : null, halls);
     const e = await getEvent(ctx, id);
-    if (sessions.length) await syncHallLines(ctx, { ...e, sessions: [] }, sessions, halls, Boolean(pack?.includesHall));
-    if (pack) await insertPackage(ctx, id, pack);
-    await syncStages(ctx, id, s.paymentStages, eventDate(ctx, e));
+    // All of them finish before a failure is passed on, so nothing is still being saved when the booking is taken back.
+    const parts = await Promise.allSettled([
+      sessions.length ? syncHallLines(ctx, { ...e, sessions: [] }, sessions, halls, Boolean(pack?.includesHall)) : null,
+      pack ? insertPackage(ctx, id, pack) : null,
+      syncStages(ctx, id, s.paymentStages, eventDate(ctx, e)),
+    ]);
+    const failed = parts.find((p) => p.status === "rejected");
+    if (failed) throw failed.reason;
     await logEvent(ctx, e, { action: "created", detail: input.dates === "hold" ? `Booking made and the date held for ${s.holdDays} days.` : input.dates === "wait" ? "Booking made. The customer is waiting for the date." : "Enquiry saved. No date is held." });
   } catch (err) {
     await h.from("events").delete().eq("tenant_id", ctx.tenantId).eq("id", id);
@@ -648,8 +661,7 @@ export async function markLost(ctx: EventCtx, id: string, reason: string): Promi
   const m = eventMoney(e, todayFor(ctx));
   if (m.paid > 0 || m.cautionHeld > 0) throw new EventError("Give the customer's money back first.", 409);
   await patchEvent(ctx, id, { stage: "lost", lost_reason: reason, waiting_since: null, follow_up_on: null }, ["enquiry", "quoted"]);
-  await releaseHall(ctx, id);
-  await logEvent(ctx, e, { action: "lost", detail: `Lost: ${reason}` });
+  await Promise.all([releaseHall(ctx, id), logEvent(ctx, e, { action: "lost", detail: `Lost: ${reason}` })]);
   await tellWaiting(ctx);
 }
 

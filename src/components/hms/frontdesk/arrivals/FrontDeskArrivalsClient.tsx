@@ -1,6 +1,7 @@
 "use client";
 
 import { floorLabelPlain } from "@/lib/hms/floor-label";
+import { countryName } from "@/lib/store/countries";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -827,7 +828,7 @@ export function FrontDeskArrivalsClient({
                 </div>
 
                 <p className="wrap-break-word text-xs text-slate-600">
-                  {[row.phone, row.email, row.nationality].filter(Boolean).join(" · ")}
+                  {[row.phone, row.email, row.nationality && countryName(row.nationality)].filter(Boolean).join(" · ")}
                 </p>
 
                 <div className="border-t border-slate-200/70 pt-3" onClick={(e) => e.stopPropagation()}>
@@ -973,7 +974,7 @@ export function FrontDeskArrivalsClient({
                     <td className={cn(TD, "whitespace-nowrap text-xs leading-relaxed text-slate-600", surface)}>
                       <div>{row.phone}</div>
                       <div className="text-slate-600">{row.email}</div>
-                      <div className="font-medium text-slate-700">{row.nationality}</div>
+                      <div className="font-medium text-slate-700">{row.nationality ? countryName(row.nationality) : null}</div>
                     </td>
                     <td className={cn(TD, "whitespace-nowrap text-xs", surface)}>
                       <div className="flex flex-col gap-1.5">

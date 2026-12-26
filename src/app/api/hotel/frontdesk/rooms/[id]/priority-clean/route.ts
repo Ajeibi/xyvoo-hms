@@ -38,10 +38,12 @@ export async function POST(
       .schema("hotel")
       .from("room_units")
       .select("room_code,status")
+      .eq("tenant_id", auth.tenant.id)
       .eq("id", id)
       .maybeSingle();
+    if (!unit) return NextResponse.json({ error: "Room not found." }, { status: 404 });
 
-    if (unit && !ROOM_STATUS_UNTOUCHED_BY_TASK.includes(unit.status)) {
+    if (!ROOM_STATUS_UNTOUCHED_BY_TASK.includes(unit.status)) {
       await setRoomStatus(auth.service, {
         tenantId: auth.tenant.id,
         roomUnitId: id,
@@ -74,7 +76,7 @@ export async function POST(
       tenantId: auth.tenant.id,
       type: "priority_clean",
       title: "Priority clean requested",
-      body: `Room ${unit?.room_code ?? id} flagged ${body.priorityLevel} priority.`,
+      body: `Room ${unit.room_code} flagged ${body.priorityLevel} priority.`,
       severity: body.priorityLevel === "vip" || body.priorityLevel === "urgent" ? "warning" : "info",
       entityType: "room_unit",
       entityId: id,

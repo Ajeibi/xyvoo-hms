@@ -31,15 +31,17 @@ export async function POST(
       .schema("hotel")
       .from("room_units")
       .select("room_code")
+      .eq("tenant_id", auth.tenant.id)
       .eq("id", id)
       .maybeSingle();
+    if (!unit) return NextResponse.json({ error: "Room not found." }, { status: 404 });
 
     const providerResult = await executeRemoteUnlock({
       supabase: auth.service,
       tenantId: auth.tenant.id,
       tenant: { smart_lock_setup: (auth.tenant as { smart_lock_setup?: unknown }).smart_lock_setup },
       roomUnitId: id,
-      roomCode: unit?.room_code ?? id,
+      roomCode: unit.room_code,
       reason: body.reason,
       staffUserId: auth.user.id,
     });
@@ -57,7 +59,7 @@ export async function POST(
       tenantId: auth.tenant.id,
       type: "room_unlock",
       title: "Remote unlock",
-      body: `Room ${unit?.room_code ?? id}: ${providerResult.message}`,
+      body: `Room ${unit.room_code}: ${providerResult.message}`,
       severity: "info",
       entityType: "room_unit",
       entityId: id,

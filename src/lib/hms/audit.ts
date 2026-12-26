@@ -42,6 +42,23 @@ export async function lookupActorSnapshot(
   return { name: full ?? username ?? user?.user?.email?.split("@")[0] ?? null, department: dept?.trim() || null };
 }
 
+/**
+ * One save often writes several log lines for the same person, so who they are is kept for a minute.
+ * Only for the log: anything that decides access reads the membership fresh.
+ */
+const SNAPSHOT_MS = 60_000;
+const snapshots = new Map<string, { until: number; value: { name: string | null; department: string | null } }>();
+
+async function actorForLog(service: SupabaseClient, tenantId: string, userId: string) {
+  const key = `${tenantId}:${userId}`;
+  const kept = snapshots.get(key);
+  if (kept && kept.until > Date.now()) return kept.value;
+  const value = await lookupActorSnapshot(service, tenantId, userId);
+  if (snapshots.size > 500) snapshots.clear();
+  if (value.name) snapshots.set(key, { until: Date.now() + SNAPSHOT_MS, value });
+  return value;
+}
+
 export async function recordAudit(service: SupabaseClient, entry: AuditEntry): Promise<void> {
   try {
     const state = attributionOf(service);
@@ -51,7 +68,7 @@ export async function recordAudit(service: SupabaseClient, entry: AuditEntry): P
 
     // A caller that only knows the user id (older code) still gets a name and department.
     if (actorUserId && (!actorName || !department)) {
-      const snapshot = await lookupActorSnapshot(service, entry.tenantId, actorUserId).catch(() => null);
+      const snapshot = await actorForLog(service, entry.tenantId, actorUserId).catch(() => null);
       actorName = actorName ?? snapshot?.name ?? null;
       department = department ?? snapshot?.department ?? null;
     }

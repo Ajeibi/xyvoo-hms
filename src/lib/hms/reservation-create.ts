@@ -9,7 +9,7 @@ import { ANYTIME_CHECK_IN, type HotelPricingSetup, type HotelRoomTypeSetup } fro
 import { assertWithinRoomTypeOccupancy } from "@/lib/hms/walk-in-pricing";
 import { rateBookFor } from "@/lib/hms/rates/book";
 import { priceStay, stayTotals, type StayTotals } from "@/lib/hms/rates/pricing";
-import type { RateIssue } from "@/lib/hms/rates/types";
+import type { RateBook, RateIssue } from "@/lib/hms/rates/types";
 import { findFreeRooms, friendlyReservationError, nightsBetweenDays } from "@/lib/hms/reservation-availability";
 import { setGuestTag } from "@/lib/hms/guest-management";
 
@@ -140,6 +140,8 @@ export type CreateReservationInput = {
   arCustomerId?: string | null;
   /** A manager has agreed to sell a stay that breaks a rate restriction (minimum stay, closed to arrival…). */
   overrideRestrictions?: { reason: string } | null;
+  /** The hotel's rates, already loaded for these dates by a caller making several bookings at once. */
+  rateBook?: RateBook;
 };
 
 export type CreateReservationResult =
@@ -244,7 +246,7 @@ export async function createReservation(db: SupabaseClient, input: CreateReserva
     return { ok: false, error: "Choose a guest or enter the guest's name." };
   }
 
-  const book = await rateBookFor(db, input.tenantId, input.roomTypes, input.pricing, { since: input.arrivalDay });
+  const book = input.rateBook ?? (await rateBookFor(db, input.tenantId, input.roomTypes, input.pricing, { since: input.arrivalDay }));
   const rated = priceStay(book, {
     roomTypeCode: roomType.id,
     plan: input.ratePlan,
@@ -341,41 +343,50 @@ export async function createReservation(db: SupabaseClient, input: CreateReserva
     return { ok: false, error: "The guest couldn't be linked to the booking." };
   }
 
-  // A VIP guest stays VIP on every later stay.
-  if (input.vip) await setGuestTag(db, { tenantId: input.tenantId, guestId, tag: "vip", enabled: true, actorUserId: input.userId }).catch(() => undefined);
-
-  await snapshotDeposit(db, input.tenantId, reservationId).catch(() => undefined);
-  await snapshotCancellationPolicy(db, input.tenantId, reservationId, roomTypeCode).catch(() => undefined);
-  if (input.travelAgentId) {
+  const setAgent = async () => {
+    if (!input.travelAgentId) return;
     const agent = await setStayAgent(db, { tenantId: input.tenantId, reservationId, agentId: input.travelAgentId });
     if (!agent.ok) console.warn("[createReservation] travel agent not set", agent.error);
-  }
+  };
 
-  await writeAuditLog({
-    tenantId: input.tenantId,
-    actorUserId: input.userId,
-    action: "reservation_created",
-    entityType: "reservation",
-    entityId: reservationId,
-    after: {
-      confirmation_code: inserted.confirmation_code,
-      arrival: input.arrivalDay,
-      departure: input.departureDay,
-      room_type: roomTypeCode,
-      room_unit_id: roomUnitId,
-      source: input.source,
-      rate_plan: rated.plan.code,
-      ...(input.overrideRestrictions ? { restriction_override: input.overrideRestrictions.reason } : {}),
-      ...(input.overrideLimit ? { overbooking_override: input.overrideLimit.reason } : {}),
-    },
-  });
-  await notifyReservationCreated({
-    tenantId: input.tenantId,
-    guestName,
-    confirmationCode: inserted.confirmation_code as string,
-    arrivalDate: input.arrivalDay,
-    entityId: reservationId,
-  }).catch(() => undefined);
+  const writeLogs = async () => {
+    // The booking's own line goes first: it is the one a manager's PIN approval belongs to.
+    await writeAuditLog({
+      tenantId: input.tenantId,
+      actorUserId: input.userId,
+      action: "reservation_created",
+      entityType: "reservation",
+      entityId: reservationId,
+      after: {
+        confirmation_code: inserted.confirmation_code,
+        arrival: input.arrivalDay,
+        departure: input.departureDay,
+        room_type: roomTypeCode,
+        room_unit_id: roomUnitId,
+        source: input.source,
+        rate_plan: rated.plan.code,
+        ...(input.overrideRestrictions ? { restriction_override: input.overrideRestrictions.reason } : {}),
+        ...(input.overrideLimit ? { overbooking_override: input.overrideLimit.reason } : {}),
+      },
+    });
+    // A VIP guest stays VIP on every later stay.
+    if (input.vip) await setGuestTag(db, { tenantId: input.tenantId, guestId: guestId!, tag: "vip", enabled: true, actorUserId: input.userId }).catch(() => undefined);
+  };
+
+  // The booking is saved. Each of these writes its own columns or table, so they run together.
+  await Promise.all([
+    snapshotDeposit(db, input.tenantId, reservationId).catch(() => undefined),
+    snapshotCancellationPolicy(db, input.tenantId, reservationId, roomTypeCode).catch(() => undefined),
+    setAgent(),
+    writeLogs(),
+    notifyReservationCreated({
+      tenantId: input.tenantId,
+      guestName,
+      confirmationCode: inserted.confirmation_code as string,
+      arrivalDate: input.arrivalDay,
+      entityId: reservationId,
+    }).catch(() => undefined),
+  ]);
 
   return { ok: true, reservationId, confirmationCode: inserted.confirmation_code as string, guestId: guestId!, matchedExistingGuest, grandTotal: priced.taxes.grandTotal, warnings };
 }

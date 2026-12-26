@@ -79,6 +79,15 @@ export async function POST(
       return NextResponse.json({ error: "Not allowed." }, { status: 403 });
     }
 
+    const { data: unit } = await auth.service
+      .schema("hotel")
+      .from("room_units")
+      .select("id")
+      .eq("tenant_id", auth.tenant.id)
+      .eq("id", id)
+      .maybeSingle();
+    if (!unit) return NextResponse.json({ error: "Room not found." }, { status: 404 });
+
     const { data, error } = await auth.service
       .schema("hotel")
       .from("room_unit_assets")
@@ -114,6 +123,10 @@ export async function PATCH(
     const auth = await requireHotelApiSection(body.slug, ROOM_BOARD_SECTIONS, FRONT_DESK_ACTION_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
+    if (!getRoomsCapabilities(auth.role).canEditNotes) {
+      return NextResponse.json({ error: "Not allowed." }, { status: 403 });
+    }
+
     const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
     if (body.label) updates.label = body.label;
     if (body.condition) updates.condition = body.condition;
@@ -146,6 +159,10 @@ export async function DELETE(
     const body = DeleteSchema.parse(await req.json());
     const auth = await requireHotelApiSection(body.slug, ROOM_BOARD_SECTIONS, FRONT_DESK_ACTION_DENIED);
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
+
+    if (!getRoomsCapabilities(auth.role).canEditNotes) {
+      return NextResponse.json({ error: "Not allowed." }, { status: 403 });
+    }
 
     const { error } = await auth.service
       .schema("hotel")

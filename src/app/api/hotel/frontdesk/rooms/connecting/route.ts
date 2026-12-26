@@ -74,6 +74,16 @@ export async function POST(req: Request) {
         ? [body.roomUnitIdA, body.roomUnitIdB]
         : [body.roomUnitIdB, body.roomUnitIdA];
 
+    const { data: codes } = await auth.service
+      .schema("hotel")
+      .from("room_units")
+      .select("id,room_code")
+      .eq("tenant_id", auth.tenant.id)
+      .in("id", [a, b]);
+    const codeA = codes?.find((c) => c.id === a)?.room_code;
+    const codeB = codes?.find((c) => c.id === b)?.room_code;
+    if (!codeA || !codeB) return NextResponse.json({ error: "Room not found." }, { status: 404 });
+
     const { data, error } = await auth.service
       .schema("hotel")
       .from("room_connecting_links")
@@ -87,15 +97,6 @@ export async function POST(req: Request) {
       .single();
 
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-
-    const { data: codes } = await auth.service
-      .schema("hotel")
-      .from("room_units")
-      .select("id,room_code")
-      .in("id", [a, b]);
-
-    const codeA = codes?.find((c) => c.id === a)?.room_code ?? a;
-    const codeB = codes?.find((c) => c.id === b)?.room_code ?? b;
 
     await writeAuditLog({
       tenantId: auth.tenant.id,
@@ -157,6 +158,7 @@ export async function DELETE(req: Request) {
       .schema("hotel")
       .from("room_units")
       .select("id,room_code")
+      .eq("tenant_id", auth.tenant.id)
       .in("id", [link.room_unit_id_a, link.room_unit_id_b]);
 
     const codeA = codes?.find((c) => c.id === link.room_unit_id_a)?.room_code ?? link.room_unit_id_a;

@@ -18,7 +18,7 @@ import {
 } from "@/lib/hms/checkin-rules-shared";
 import { cn } from "@/lib/utils";
 
-type Props = { slug: string; initial: CheckInRules; saved: boolean; updatedAt: string | null; tableReady: boolean };
+type Props = { slug: string; initial: CheckInRules; saved: boolean; updatedAt: string | null; tableReady: boolean; /** The hotel's time zone. */ timeZone: string };
 
 const same = (a: CheckInRules, b: CheckInRules) =>
   CHECKIN_FIELDS.every((f) => a.fields[f] === b.fields[f]) &&
@@ -26,7 +26,7 @@ const same = (a: CheckInRules, b: CheckInRules) =>
   a.foreignRequired.every((f) => b.foreignRequired.includes(f));
 
 /** The check-in form part of Settings > Check-in & payment rules (CP-3). */
-export function CheckInRulesSettings({ slug, initial, saved, updatedAt, tableReady }: Props) {
+export function CheckInRulesSettings({ slug, initial, saved, updatedAt, tableReady, timeZone }: Props) {
   const [base, setBase] = useState<CheckInRules>(initial);
   const [rules, setRules] = useState<CheckInRules>(initial);
   const [busy, setBusy] = useState(false);
@@ -161,7 +161,7 @@ export function CheckInRulesSettings({ slug, initial, saved, updatedAt, tableRea
         <button type="button" className={hmsButton.secondary} disabled={!dirty || busy} onClick={() => setRules(base)}>
           Undo changes
         </button>
-        {lastSaved ? <p className="text-xs text-slate-600">Last saved {new Date(lastSaved).toLocaleString()}</p> : null}
+        {lastSaved ? <p className="text-xs text-slate-600">Last saved {new Date(lastSaved).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone })}</p> : null}
       </div>
     </div>
   );

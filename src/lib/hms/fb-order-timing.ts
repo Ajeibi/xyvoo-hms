@@ -59,6 +59,7 @@ export function formatDurationMinutes(totalMins: number) {
   const mins = Math.max(0, Math.floor(totalMins));
   if (mins < 60) return `${mins}m`;
   const hours = Math.floor(mins / 60);
+  if (hours >= 48) return `${Math.floor(hours / 24)} days`;
   const remainder = mins % 60;
   return remainder > 0 ? `${hours}h ${remainder}m` : `${hours}h`;
 }

@@ -9,7 +9,7 @@ import { forecastDocument, getForecastReport } from "@/lib/hms/reports/forecast"
 import { fetchAll, getReportTimeZone, getRoomInventory, loadFolioRevenue, loadStays, loadWalkInFb } from "@/lib/hms/reports/load";
 import { getManagersReport, managersReportDocument } from "@/lib/hms/reports/managers";
 import type { ReportCell, ReportDocument, ReportSection } from "@/lib/hms/reports/model";
-import { buildDaySeries, nightsSold, proratedBudget, round2, sumPeriod } from "@/lib/hms/reports/numbers";
+import { buildDaySeries, proratedBudget, round2, sumPeriod } from "@/lib/hms/reports/numbers";
 import { loadRoomTypeBudgets, loadRoomTypes } from "@/lib/hms/room-type-budgets";
 import { customLabelMap, listCustomBookingOptionsSafe } from "@/lib/hms/booking-options";
 import { prettifyOptionValue } from "@/lib/hms/booking-options-shared";
@@ -674,7 +674,11 @@ const ROOM_TYPES: ReportDef = {
   period: "range",
   async build(ctx, params) {
     const p = clampParams(params);
-    const [types, stays] = await Promise.all([loadRoomTypes(ctx.service, ctx.tenantId), loadStays(ctx.service, ctx.tenantId, p.from, p.to)]);
+    const [types, stays, folio] = await Promise.all([
+      loadRoomTypes(ctx.service, ctx.tenantId),
+      loadStays(ctx.service, ctx.tenantId, p.from, p.to),
+      loadFolioRevenue(ctx.service, ctx.tenantId, p.from, p.to, ctx.timeZone),
+    ]);
     // Budgets are read on their own so the report still opens before the budgets table has been added.
     let budgets = new Map<string, Map<string, number>>();
     let budgetsRead = true;
@@ -686,20 +690,30 @@ const ROOM_TYPES: ReportDef = {
     const dates = eachDate(p.from, p.to);
     const names = new Map(types.map((t) => [t.id, t.name]));
     const ids = [...types.map((t) => t.id), ...[...new Set(stays.map((s) => s.room_type_code ?? "").filter((c) => c && !names.has(c)))]];
+    // The same sums as Revenue by department, one room type at a time, so the two reports agree.
+    const figures = (some: typeof stays, lines: typeof folio) =>
+      sumPeriod(buildDaySeries({ dates, roomCount: 0, stays: some, folio: lines, walkIn: [], today: ctx.today, dateOf: (i) => hotelDate(i, ctx.timeZone) }), p.from, p.to);
+    const typeOfStay = new Map(stays.map((s) => [s.id, s.room_type_code ?? ""]));
+    const all = figures(stays, folio);
     const rows = ids.map((id) => {
-      let nights = 0;
-      let revenue = 0;
-      for (const v of nightsSold(stays.filter((s) => (s.room_type_code ?? "") === id), dates, ctx.today).values()) {
-        nights += v.sold;
-        revenue += v.revenue;
-      }
-      revenue = round2(revenue);
+      const f = figures(
+        stays.filter((s) => (s.room_type_code ?? "") === id),
+        folio.filter((l) => l.reservation_id != null && typeOfStay.get(l.reservation_id) === id),
+      );
+      const nights = f.roomsSold;
+      const revenue = f.roomsRevenue;
       const monthly = budgets.get(id);
       const budget = monthly && monthly.size > 0 ? proratedBudget(monthly, p.from, p.to) : null;
-      return { id, name: names.get(id) ?? `${id} (no longer in room setup)`, nights, revenue, budget };
+      return { id, name: names.get(id) ?? `${id} (no longer in room setup)`, nights, revenue, adr: f.adr, budget };
     });
-    const totalNights = rows.reduce((s, r) => s + r.nights, 0);
-    const totalRevenue = round2(rows.reduce((s, r) => s + r.revenue, 0));
+    const totalNights = all.roomsSold;
+    const totalRevenue = all.roomsRevenue;
+    // Room charges on a stay outside these dates, or on a booking with no room type.
+    const restNights = totalNights - rows.reduce((s, r) => s + r.nights, 0);
+    const restRevenue = round2(totalRevenue - rows.reduce((s, r) => s + r.revenue, 0));
+    if (restNights !== 0 || Math.abs(restRevenue) >= 1) {
+      rows.push({ id: "", name: "Other room charges", nights: restNights, revenue: restRevenue, adr: null, budget: null });
+    }
     const anyBudget = rows.some((r) => r.budget != null);
     const totalBudget = anyBudget ? round2(rows.reduce((s, r) => s + (r.budget ?? 0), 0)) : null;
     const versus = (actual: number, budget: number | null) =>
@@ -718,14 +732,16 @@ const ROOM_TYPES: ReportDef = {
             { key: "budget", label: "Budget", kind: "text" },
             { key: "vs", label: "Against budget", kind: "text" },
           ],
-          rows: rows.map((r) => ({ type: r.name, nights: num(r.nights), revenue: money(r.revenue), adr: money(r.nights > 0 ? round2(r.revenue / r.nights) : null), budget: r.budget == null ? "No budget set" : r.budget.toLocaleString("en-GB", { maximumFractionDigits: 0 }), vs: versus(r.revenue, r.budget) })),
-          totals: rows.length ? { type: "Total", nights: num(totalNights), revenue: money(totalRevenue), adr: money(totalNights > 0 ? round2(totalRevenue / totalNights) : null), budget: totalBudget == null ? "No budget set" : totalBudget.toLocaleString("en-GB", { maximumFractionDigits: 0 }), vs: versus(totalRevenue, totalBudget) } : undefined,
+          rows: rows.map((r) => ({ type: r.name, nights: num(r.nights), revenue: money(r.revenue), adr: money(r.adr), budget: r.budget == null ? "No budget set" : r.budget.toLocaleString("en-GB", { maximumFractionDigits: 0 }), vs: versus(r.revenue, r.budget) })),
+          totals: rows.length ? { type: "Total", nights: num(totalNights), revenue: money(totalRevenue), adr: money(all.adr), budget: totalBudget == null ? "No budget set" : totalBudget.toLocaleString("en-GB", { maximumFractionDigits: 0 }), vs: versus(totalRevenue, totalBudget) } : undefined,
           emptyMessage: "No room types are set up for this hotel.",
         },
       ],
       [
-        "Room revenue is each stay's room charge after booking discounts, before tax, shared over its nights, the same way as the manager's report.",
-        "Nights a guest stays past their departure day count as sold. The charge for them is added here when the guest checks out.",
+        "Room revenue is each stay's room charge after booking discounts, before tax, shared over its nights, plus extra nights and other room charges on guests' bills. The total matches Rooms in Revenue by department.",
+        "Nights a guest stays past their departure day count as sold. The charge for them counts on the day it is put on the bill.",
+        "ADR is the average price of a room night. It leaves out other room charges, such as a late check-out fee.",
+        ...(restNights !== 0 || Math.abs(restRevenue) >= 1 ? ["Other room charges are for stays outside these dates, or bookings with no room type."] : []),
         "Budgets are set in Accounts, Budgets, under Room type budgets, and spread evenly over the days of each month.",
         ...(budgetsRead ? [] : ["Room type budgets could not be read, so none are shown."]),
       ],

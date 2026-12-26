@@ -232,6 +232,8 @@ export type FbKitchenTicket = {
     course: number;
     seat: number | null;
   }[];
+  /** Nothing new was sent to the kitchen for a day: kept off the live board, under "Older tickets". */
+  stale?: boolean;
   /** Courses on this order still held by front of house, for look-ahead. */
   held: { course: number; label: string; count: number }[];
 };

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { floorLabelPlain } from "@/lib/hms/floor-label";
+import { countryName } from "@/lib/store/countries";
 import { notFound } from "next/navigation";
 import { ArrowLeft, BedDouble, History, NotebookPen, Receipt, UserRound } from "lucide-react";
 import HMSLayout from "@/components/hms/HMSLayout";
@@ -132,7 +133,7 @@ export default async function ReservationDetailPage({
                 <Field label="Name" value={g.displayName} />
                 <Field label="Phone" value={g.phone} />
                 <Field label="Email" value={g.email} />
-                <Field label="Nationality" value={g.nationality} />
+                <Field label="Nationality" value={g.nationality ? countryName(g.nationality) : g.nationality} />
                 <Field label="ID" value={g.idNumber ? `${g.idType} · ${g.idNumber}` : null} />
                 <Field label="Preferred contact" value={g.preferredChannel} />
               </dl>
