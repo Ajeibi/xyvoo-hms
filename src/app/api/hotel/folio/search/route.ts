@@ -66,7 +66,7 @@ export async function GET(req: Request) {
 
     const q = query.q.trim().replace(/%/g, "");
     const pattern = `%${q}%`;
-    const nameTerms = q.toLowerCase().split(/\s+/).filter(Boolean);
+    const nameTerms = q.split(/[\s,()]+/).filter(Boolean);
     const inHouseOnly = query.inHouse === "1" || pointOfSale;
     const select =
       "id,confirmation_code,folio_number,status,room_unit_id,reservation_guests(is_primary,guests(first_name,last_name))";
@@ -113,21 +113,13 @@ export async function GET(req: Request) {
     const { data: byText } = await textQuery;
     addReservations((byText ?? []) as ReservationRow[]);
 
-    const { data: guestMatches } = await auth.service
-      .schema("hotel")
-      .from("guests")
-      .select("id,first_name,last_name")
-      .eq("tenant_id", auth.tenant.id)
-      .or(`first_name.ilike.${pattern},last_name.ilike.${pattern}`)
-      .limit(40);
-
-    const matchingGuestIds = (guestMatches ?? [])
-      .filter((g) => {
-        const full = `${g.first_name} ${g.last_name}`.toLowerCase();
-        if (nameTerms.length <= 1) return true;
-        return nameTerms.every((term) => full.includes(term));
-      })
-      .map((g) => g.id as string);
+    // Every word must appear in the first or last name, so "Ada Obi" finds Ada Obi.
+    let guestQuery = auth.service.schema("hotel").from("guests").select("id").eq("tenant_id", auth.tenant.id);
+    for (const term of nameTerms) {
+      guestQuery = guestQuery.or(`first_name.ilike.%${term}%,last_name.ilike.%${term}%`);
+    }
+    const { data: guestMatches } = nameTerms.length > 0 ? await guestQuery.limit(40) : { data: [] };
+    const matchingGuestIds = (guestMatches ?? []).map((g) => g.id as string);
 
     if (matchingGuestIds.length > 0) {
       const { data: guestLinks } = await auth.service

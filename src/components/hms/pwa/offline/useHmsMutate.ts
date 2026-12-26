@@ -4,14 +4,14 @@ import { useCallback } from "react";
 import { useOffline } from "@/components/hms/pwa/offline/offline-context";
 import { getDeviceId } from "@/lib/hms/pwa/device-info";
 import { toast } from "@/hooks/use-toast";
-import { hmsMutate, MUTATE_TIMEOUT_MS, type MutateResult, type MutateSpec } from "@/lib/hms/pwa/offline/mutate";
+import { hmsMutate, type MutateResult, type MutateSpec } from "@/lib/hms/pwa/offline/mutate";
 
 /** A slow save is shown as slow, not as a lost connection. */
 function showStillSaving() {
   const shown = toast({
     title: "Still saving…",
     description: "The server is slow to answer. Please wait, and don't enter it again.",
-    duration: MUTATE_TIMEOUT_MS,
+    duration: Infinity,
   });
   return (gaveUp: boolean) => {
     shown.dismiss();

@@ -236,7 +236,7 @@ export function ShiftPanel({
             <label htmlFor="open-float" className="mb-1 block text-sm font-medium text-slate-800">Opening float</label>
             <input id="open-float" inputMode="decimal" value={float} onChange={(e) => setFloat(e.target.value.replace(/[^\d.]/g, ""))} className={hmsInput} />
           </div>
-          <button type="button" className={hmsButton.primary} disabled={busy || float === ""} onClick={openShift}>Open shift</button>
+          <button type="button" className={hmsButton.primary} disabled={busy || float === ""} onClick={openShift}>{busy ? "Opening…" : "Open shift"}</button>
         </DialogContent>
       </Dialog>
 
@@ -260,7 +260,7 @@ export function ShiftPanel({
             <label htmlFor="ev-reason" className="mb-1 block text-sm font-medium text-slate-800">{kind === "paid_in" ? "Where it came from" : kind === "paid_out" ? "What it was paid out for" : "Where it went"}</label>
             <input id="ev-reason" value={reason} onChange={(e) => setReason(e.target.value)} className={hmsInput} maxLength={200} />
           </div>
-          <button type="button" className={hmsButton.primary} disabled={busy || !Number(amount) || !reason.trim()} onClick={recordEvent}>Record</button>
+          <button type="button" className={hmsButton.primary} disabled={busy || !Number(amount) || !reason.trim()} onClick={recordEvent}>{busy ? "Recording…" : "Record"}</button>
         </DialogContent>
       </Dialog>
 
@@ -319,7 +319,7 @@ export function ShiftPanel({
                 <input id="close-notes" value={notes} onChange={(e) => setNotes(e.target.value)} className={hmsInput} maxLength={500} />
               </div>
               {settings.closeNeedsSecondApprover ? <PinField id="close-pin" value={pin} onChange={setPin} label="Second approver's PIN (the hotel asks for a second person to close)" /> : null}
-              <button type="button" className={hmsButton.primary} disabled={busy || (Boolean(check?.needsReason) && !varianceReason.trim())} onClick={closeShift}>Close shift</button>
+              <button type="button" className={hmsButton.primary} disabled={busy || (Boolean(check?.needsReason) && !varianceReason.trim())} onClick={closeShift}>{busy ? "Closing…" : "Close shift"}</button>
             </div>
           ) : null}
         </DialogContent>

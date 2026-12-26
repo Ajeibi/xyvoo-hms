@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { billBalance, billStatusLabel } from "@/lib/hms/bill-balance";
 import { formatPricingAmount } from "@/lib/hms/room-pricing";
 import { PAYMENT_STATUS_LABEL } from "./payment-styles";
 import { Button } from "@/components/ui/button";
@@ -94,13 +95,13 @@ export function FrontDeskFolioSummary({
         {folioNumber}
         {balance != null ? (
           <span className="ml-2 tabular-nums">
-            · Balance {formatPricingAmount(balance, currency)}
+            · {billBalance(balance).inCredit ? billBalance(balance).label : "Balance"} {formatPricingAmount(billBalance(balance).amount, currency)}
           </span>
         ) : null}
       </p>
       {status ? (
         <p className="text-xs text-slate-600">
-          {PAYMENT_STATUS_LABEL[status as keyof typeof PAYMENT_STATUS_LABEL] ?? status}
+          {billStatusLabel(status as keyof typeof PAYMENT_STATUS_LABEL, billBalance(balance ?? 0), PAYMENT_STATUS_LABEL)}
         </p>
       ) : null}
       <div className="mt-3 flex flex-wrap items-center gap-2">

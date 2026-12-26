@@ -42,6 +42,7 @@ import {
   PAYMENT_DOT_CLASS,
   PAYMENT_STATUS_LABEL,
 } from "@/components/hms/frontdesk/board/payment-styles";
+import { billBalance, billStatusLabel } from "@/lib/hms/bill-balance";
 import { formatPricingAmount } from "@/lib/hms/room-pricing";
 import { READINESS_LABEL } from "./FrontDeskAssignRoomPicker";
 import { ArrivalIdPhoto } from "./ArrivalIdPhoto";
@@ -524,12 +525,12 @@ export function FrontDeskArrivalDetailSheet({
                       )}
                     />
                     <span className="text-sm font-semibold text-slate-900">
-                      {PAYMENT_STATUS_LABEL[detail.folio.displayStatus]}
+                      {billStatusLabel(detail.folio.displayStatus, billBalance(detail.folio.balance, r.status), PAYMENT_STATUS_LABEL)}
                     </span>
                     <span aria-hidden className="text-sm text-slate-600">·</span>
                     <span className="text-sm text-slate-700">
-                      Balance{" "}
-                      <span className="font-semibold text-slate-900">{detail.folio.balanceFormatted}</span>
+                      {billBalance(detail.folio.balance, r.status).inCredit ? billBalance(detail.folio.balance, r.status).label : "Balance"}{" "}
+                      <span className="font-semibold text-slate-900">{formatPricingAmount(billBalance(detail.folio.balance).amount, currency)}</span>
                     </span>
                     <span aria-hidden className="text-sm text-slate-600">·</span>
                     <span className="text-sm text-slate-700">

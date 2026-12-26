@@ -11,6 +11,7 @@ import { HmsCard, HmsEmptyState, HmsPage, HmsPageHeader, HmsPill, hmsButton } fr
 import { getHotelTenantBySlug } from "@/lib/hms/data";
 import { getHotelTimeZone } from "@/lib/hms/business-date";
 import { getArrivalDetail } from "@/lib/hms/arrivals-workbench";
+import { billBalance, billStatusLabel } from "@/lib/hms/bill-balance";
 import { normalizePricingSetup, formatPricingAmount } from "@/lib/hms/room-pricing";
 import { READINESS_LABEL } from "@/components/hms/frontdesk/arrivals/FrontDeskAssignRoomPicker";
 import type { PaymentDisplayStatus } from "@/lib/hms/front-desk-board";
@@ -63,6 +64,7 @@ export default async function ReservationDetailPage({
   if (!detail) notFound();
 
   const { reservation: r, guest: g, folio, activityTimeline } = detail;
+  const bill = billBalance(folio.balance, r.status);
 
   const { data: extra } = await createServerSupabaseClient()
     .schema("hotel")
@@ -161,7 +163,7 @@ export default async function ReservationDetailPage({
             icon={Receipt}
             meaning="money"
             title="Guest bill"
-            actions={<HmsPill tone={PAYMENT_TONE[folio.displayStatus]}>{PAYMENT_STATUS_LABEL[folio.displayStatus]}</HmsPill>}
+            actions={<HmsPill tone={PAYMENT_TONE[folio.displayStatus]}>{billStatusLabel(folio.displayStatus, bill, PAYMENT_STATUS_LABEL)}</HmsPill>}
           >
             <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div className="rounded-xl bg-slate-50 p-3">
@@ -171,7 +173,7 @@ export default async function ReservationDetailPage({
                 <Field label="Payments" value={formatPricingAmount(folio.credits, pricing.currency)} />
               </div>
               <div className="rounded-xl bg-emerald-50 p-3">
-                <Field label="Still to pay" value={folio.balanceFormatted} />
+                <Field label={bill.label} value={formatPricingAmount(bill.amount, pricing.currency)} />
               </div>
             </dl>
           </HmsCard>

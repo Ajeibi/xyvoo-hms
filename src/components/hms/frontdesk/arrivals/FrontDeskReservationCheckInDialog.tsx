@@ -14,6 +14,7 @@ import { FrontDeskAssignRoomPicker, READINESS_LABEL } from "./FrontDeskAssignRoo
 import type { ArrivalsRoleCapabilities } from "@/lib/hms/arrivals-rbac";
 import type { CheckInStaffOption } from "@/lib/hms/check-in-staff-options";
 import { PAYMENT_STATUS_LABEL } from "@/components/hms/frontdesk/board/payment-styles";
+import { billBalance, billStatusLabel } from "@/lib/hms/bill-balance";
 import { formatPricingAmount } from "@/lib/hms/room-pricing";
 import { useReservationCheckIn, type CheckInRow, type CheckInStep } from "@/lib/hms/useReservationCheckIn";
 import { BedDouble, CheckCircle2, CreditCard, DoorOpen, UserCheck } from "lucide-react";
@@ -171,11 +172,13 @@ export function FrontDeskReservationCheckInDialog({
               <>
                 <p>
                   <span className="text-slate-600">Payment:</span>{" "}
-                  <span className="font-medium text-slate-900">{PAYMENT_STATUS_LABEL[detail.folio.displayStatus]}</span>
+                  <span className="font-medium text-slate-900">{billStatusLabel(detail.folio.displayStatus, billBalance(detail.folio.balance, detail.reservation.status), PAYMENT_STATUS_LABEL)}</span>
                 </p>
                 <p>
-                  <span className="text-slate-600">Balance:</span>{" "}
-                  <span className="font-medium text-slate-900">{detail.folio.balanceFormatted}</span>
+                  <span className="text-slate-600">
+                    {billBalance(detail.folio.balance, detail.reservation.status).inCredit ? billBalance(detail.folio.balance, detail.reservation.status).label : "Balance"}:
+                  </span>{" "}
+                  <span className="font-medium text-slate-900">{formatPricingAmount(billBalance(detail.folio.balance).amount, currency)}</span>
                 </p>
               </>
             )}

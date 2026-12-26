@@ -8,7 +8,7 @@ import { SyncQueuePanel } from "@/components/hms/pwa/offline/SyncQueuePanel";
 import { UpdatePrompt } from "@/components/hms/pwa/offline/UpdatePrompt";
 import { AppAlertsSetup } from "@/components/hms/pwa/AppAlertsSetup";
 import { lastSuccessToast, toast } from "@/hooks/use-toast";
-import { MUTATE_SLOW_MS, MUTATE_TIMEOUT_MS } from "@/lib/hms/pwa/offline/mutate";
+import { MUTATE_SLOW_MS } from "@/lib/hms/pwa/offline/mutate";
 
 /** Shown when a button tries to save while offline. Temporary until saving offline arrives (OF-3). */
 export const SAVING_OFFLINE_SOON = "You're offline, and this can't be saved offline: nothing was saved. Try again once you're back online.";
@@ -132,11 +132,12 @@ export function OfflineProvider({
       }
       const done = manager.beginWrite(byPerson);
       let ok = false;
-      // A slow answer is said to be slow, or the person tries again and enters it twice.
+      // A slow answer is said to be slow, or the person tries again and enters it twice. It stays up until the
+      // save ends: these saves have no time limit of their own.
       let stopNotice: (() => void) | null = null;
       const slow = byPerson
         ? window.setTimeout(() => {
-            stopNotice = toast({ title: "Still saving…", description: "The server is slow to answer. Please wait, and don't enter it again.", duration: MUTATE_TIMEOUT_MS }).dismiss;
+            stopNotice = toast({ title: "Still saving…", description: "The server is slow to answer. Please wait, and don't enter it again.", duration: Infinity }).dismiss;
           }, MUTATE_SLOW_MS)
         : undefined;
       try {

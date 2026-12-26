@@ -70,8 +70,7 @@ export async function getGuestsDirectory(
   const from = (page - 1) * pageSize;
   const to = from + pageSize - 1;
 
-  const q = opts?.search?.trim();
-  const escaped = q ? q.replace(/[%_,()]/g, "\\$&") : "";
+  const words = (opts?.search ?? "").split(/[\s,]+/).filter(Boolean).map((w) => w.replace(/[%_()]/g, "\\$&"));
 
   // A segment narrows the list to a set of guest ids worked out from stays and spend.
   let segmentIds: string[] | null = null;
@@ -89,9 +88,10 @@ export async function getGuestsDirectory(
 
   const run = async (columns: string) => {
     let query = supabase.schema("hotel").from("guests").select(columns, { count: "exact" }).eq("tenant_id", tenantId);
-    if (escaped) {
+    // Every word must appear somewhere, so "Ada Obi" finds Ada Obi.
+    for (const word of words) {
       query = query.or(
-        `first_name.ilike.%${escaped}%,last_name.ilike.%${escaped}%,phone.ilike.%${escaped}%,email.ilike.%${escaped}%,id_number.ilike.%${escaped}%`,
+        `first_name.ilike.%${word}%,last_name.ilike.%${word}%,phone.ilike.%${word}%,email.ilike.%${word}%,id_number.ilike.%${word}%`,
       );
     }
     // `tags` is jsonb, so the value goes as a JSON string. An array would be sent as a Postgres array literal and the query would fail.
@@ -116,7 +116,7 @@ export async function getGuestsDirectory(
     getLoyaltySettings(supabase, tenantId),
   ]);
   const guestRows = (res.data ?? []) as unknown as Record<string, unknown>[];
-  const total = segmentIds && !escaped && !opts?.vipOnly ? segmentIds.length : (res.count ?? 0);
+  const total = segmentIds && words.length === 0 && !opts?.vipOnly ? segmentIds.length : (res.count ?? 0);
   const summary = hotel ? summarise(hotel) : EMPTY_SUMMARY;
 
   if (guestRows.length === 0) {

@@ -15,6 +15,7 @@ import {
   hmsButton,
 } from "@/components/hms/hms-ui";
 import { HmsFilterChips } from "@/components/hms/hms-ui-client";
+import { billBalance } from "@/lib/hms/bill-balance";
 import { formatPricingAmount } from "@/lib/hms/room-pricing";
 import type { InHouseStayRow, StaysView } from "@/lib/hms/frontdesk-stays";
 import { getArrivalsCapabilities } from "@/lib/hms/arrivals-rbac";
@@ -159,10 +160,10 @@ export function FrontDeskStaysClient({
                       {formatDay(row.arrivalAt)} to {formatDay(row.departureAt)}
                     </td>
                     <td className="py-3 pr-4 text-right">
-                      <span className={`font-semibold tabular-nums ${row.balance > 0 ? "text-red-700" : "text-emerald-700"}`}>
-                        {formatPricingAmount(row.balance, currency)}
+                      <span className={`font-semibold tabular-nums ${row.balance > 0 ? "text-red-700" : billBalance(row.balance).inCredit ? "text-amber-800" : "text-emerald-700"}`}>
+                        {formatPricingAmount(billBalance(row.balance).amount, currency)}
                       </span>
-                      <span className="block text-xs text-slate-600">{row.balance > 0 ? "To pay" : "Settled"}</span>
+                      <span className="block text-xs text-slate-600">{row.balance > 0 ? "To pay" : billBalance(row.balance).inCredit ? billBalance(row.balance).label : "Settled"}</span>
                     </td>
                     <td className="py-3 pr-4 text-right">
                       <div className="flex flex-col items-end gap-1">

@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import PhoneInput from "react-phone-number-input";
 import type { FolioLineRow } from "@/lib/hms/folio";
+import { billBalance, billStatusLabel } from "@/lib/hms/bill-balance";
 import { formatPricingAmount } from "@/lib/hms/room-pricing";
 import { PosTerminalSelect } from "@/components/hms/frontdesk/PosTerminalSelect";
 import { PaymentConfirmationBanner } from "@/components/hms/frontdesk/PaymentConfirmationBanner";
@@ -127,6 +128,9 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
   const [fxMethod, setFxMethod] = useState("cash");
   const [fxTerminal, setFxTerminal] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
+  /** What the results on screen are for. Typing alone searches nothing, so it never says "no bills match". */
+  const [searchedFor, setSearchedFor] = useState("");
+  const [searchFailed, setSearchFailed] = useState(false);
   const [reservationId, setReservationId] = useState(initialId ?? "");
   const [payload, setPayload] = useState<FolioPayload | null>(null);
   const [legFilter, setLegFilter] = useState<"all" | FolioSplitLeg>("all");
@@ -164,7 +168,7 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
               data,
               {
                 title: `Bill ${data.reservation.folioNumber}`,
-                lines: [`Booking ${data.reservation.confirmationCode}`, `Still to pay: ${data.folio.balance.toFixed(2)}`],
+                lines: [`Booking ${data.reservation.confirmationCode}`, `${billBalance(data.folio.balance, data.reservation.status).label}: ${billBalance(data.folio.balance).amount.toFixed(2)}`],
               },
               FOLIO_SNAPSHOT_TTL_MS,
             )
@@ -210,14 +214,25 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
   const [searching, setSearching] = useState(false);
   const runSearch = useCallback(async (text: string) => {
     const run = ++searchRun.current;
+    if (text !== lastSearch.current) setHits([]);
     lastSearch.current = text;
+    setSearchedFor(text);
+    setSearchFailed(false);
     setSearching(true);
     const res = await fetch(`/api/hotel/folio/search?slug=${encodeURIComponent(slug)}&q=${encodeURIComponent(text)}`).catch(() => null);
     const data = res?.ok ? ((await res.json().catch(() => null)) as { results: SearchHit[] } | null) : null;
     if (run !== searchRun.current) return;
     if (data) setHits(data.results);
+    else setSearchFailed(true);
     setSearching(false);
   }, [slug]);
+  const clearSearch = () => {
+    searchRun.current++;
+    lastSearch.current = "";
+    setSearchedFor("");
+    setHits([]);
+    setSearching(false);
+  };
 
   /** Both lists of bills again, so no row keeps a balance from before the last change. */
   const reloadLists = useCallback(() => {
@@ -531,7 +546,7 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
     return true;
   };
 
-  const shownBalance = balanceWithPending(payload?.folio.balance ?? 0, pending);
+  const shownBill = billBalance(balanceWithPending(payload?.folio.balance ?? 0, pending), payload?.reservation.status);
 
   const lines =
     payload?.folio.lines.filter((l) => {
@@ -606,7 +621,10 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
                   id="folio-search"
                   type="search"
                   value={query}
-                  onChange={(e) => setQuery(e.target.value)}
+                  onChange={(e) => {
+                    setQuery(e.target.value);
+                    if (!e.target.value.trim()) clearSearch();
+                  }}
                   placeholder="Bill number, confirmation code or guest name"
                   className={`${hmsInput} pl-10`}
                 />
@@ -617,15 +635,15 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
             </button>
           </form>
 
-          {query.trim() ? (
+          {searchedFor ? (
             <FolioRowList
-              title="Search results"
+              title={`Bills matching “${searchedFor}”`}
               description="Select a guest to open their bill."
               rows={hits}
               updating={searching}
               currency={currency}
-              emptyTitle="No bills match"
-              emptyText="Try a different guest name, bill number or confirmation code."
+              emptyTitle={searchFailed ? "The search didn't go through" : `No bills match “${searchedFor}”`}
+              emptyText={searchFailed ? "Check the connection, then press Search again." : "Try a different guest name, bill number or confirmation code."}
               onSelect={(id) => void loadFolio(id)}
             />
           ) : activeListLoading && activeList.length === 0 ? (
@@ -696,14 +714,11 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
                 <HmsStatTile label="Charges" value={formatPricingAmount(payload.folio.charges, currency)} icon={Receipt} meaning="money" hint="Everything added to the bill" />
                 <HmsStatTile label="Paid and credited" value={formatPricingAmount(payload.folio.credits, currency)} icon={Banknote} meaning="money" hint="Taken off the bill so far" />
                 <HmsStatTile
-                  label="Still to pay"
-                  value={formatPricingAmount(shownBalance, currency)}
+                  label={shownBill.label}
+                  value={formatPricingAmount(shownBill.amount, currency)}
                   icon={Wallet}
                   meaning="money"
-                  hint={
-                    PAYMENT_STATUS_LABEL[payload.folio.displayStatus as keyof typeof PAYMENT_STATUS_LABEL] ??
-                    payload.folio.displayStatus
-                  }
+                  hint={billStatusLabel(payload.folio.displayStatus as keyof typeof PAYMENT_STATUS_LABEL, shownBill, PAYMENT_STATUS_LABEL)}
                 />
                 <HmsStatTile
                   label="Who owes what"
@@ -712,7 +727,10 @@ export function FrontDeskFolioClient({ slug, currency }: { slug: string; currenc
                       {(payload.billing?.windows ?? []).map((w) => (
                         <span key={w.window} className="flex justify-between gap-2">
                           <span className="truncate">{w.window === "guest" ? "Guest" : w.payerName}</span>
-                          <span className="tabular-nums">{formatPricingAmount(w.balance, currency)}</span>
+                          <span className="tabular-nums">
+                            {formatPricingAmount(billBalance(w.balance).amount, currency)}
+                            {billBalance(w.balance).inCredit ? " in credit" : ""}
+                          </span>
                         </span>
                       ))}
                     </span>
@@ -1110,10 +1128,7 @@ function FolioRowList({
                     <span className="block text-xs font-medium text-slate-600">Still to pay</span>
                     <span className="mt-0.5 block">
                       {h.balance != null ? (
-                        <span className={`font-semibold tabular-nums ${h.balance > 0 ? "text-red-700" : "text-emerald-700"}`}>
-                          {formatPricingAmount(h.balance, currency)}
-                          {h.balance <= 0 ? <span className="sr-only"> (settled)</span> : null}
-                        </span>
+                        <RowBalance balance={h.balance} status={h.status} currency={currency} />
                       ) : (
                         <Nothing />
                       )}
@@ -1163,10 +1178,7 @@ function FolioRowList({
                   <td className="py-3 pr-4 font-mono text-xs text-slate-700">{h.folioNumber}</td>
                   <td className="py-3 pr-4 text-right">
                     {h.balance != null ? (
-                      <span className={`font-semibold tabular-nums ${h.balance > 0 ? "text-red-700" : "text-emerald-700"}`}>
-                        {formatPricingAmount(h.balance, currency)}
-                        {h.balance <= 0 ? <span className="sr-only"> (settled)</span> : null}
-                      </span>
+                      <RowBalance balance={h.balance} status={h.status} currency={currency} />
                     ) : (
                       <Nothing />
                     )}
@@ -1182,6 +1194,20 @@ function FolioRowList({
         </div>
       )}
     </HmsCard>
+  );
+}
+
+/** A bill's balance in the list. Money the guest is owed is said in words, not as a minus under "Still to pay". */
+function RowBalance({ balance, status, currency }: { balance: number; status: string; currency: string }) {
+  const bill = billBalance(balance, status);
+  return (
+    <>
+      <span className={`font-semibold tabular-nums ${bill.inCredit ? "text-amber-800" : bill.amount > 0 ? "text-red-700" : "text-emerald-700"}`}>
+        {formatPricingAmount(bill.amount, currency)}
+        {!bill.inCredit && bill.amount === 0 ? <span className="sr-only"> (settled)</span> : null}
+      </span>
+      {bill.inCredit ? <span className="block text-xs text-slate-600">{bill.label}</span> : null}
+    </>
   );
 }
 

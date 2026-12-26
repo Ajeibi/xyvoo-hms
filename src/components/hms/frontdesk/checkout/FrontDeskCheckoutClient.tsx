@@ -13,6 +13,7 @@ import {
   HmsStatTile,
   hmsButton,
 } from "@/components/hms/hms-ui";
+import { billBalance } from "@/lib/hms/bill-balance";
 import { formatPricingAmount } from "@/lib/hms/room-pricing";
 import { openCheckoutDialog } from "@/lib/hms/open-checkout-bus";
 import type { CheckoutDueRow } from "@/lib/hms/frontdesk-checkout";
@@ -140,9 +141,9 @@ export function FrontDeskCheckoutClient({
                     <dd className="mt-0.5 text-slate-900">{formatDeparture(row.departureAt)}</dd>
                   </div>
                   <div className="text-right">
-                    <dt className="text-xs font-medium text-slate-600">{row.balance > 0 ? "To pay" : "Settled"}</dt>
-                    <dd className={`mt-0.5 font-semibold tabular-nums ${row.balance > 0 ? "text-red-700" : "text-emerald-700"}`}>
-                      {formatPricingAmount(row.balance, currency)}
+                    <dt className="text-xs font-medium text-slate-600">{row.balance > 0 ? "To pay" : billBalance(row.balance).inCredit ? billBalance(row.balance).label : "Settled"}</dt>
+                    <dd className={`mt-0.5 font-semibold tabular-nums ${row.balance > 0 ? "text-red-700" : billBalance(row.balance).inCredit ? "text-amber-800" : "text-emerald-700"}`}>
+                      {formatPricingAmount(billBalance(row.balance).amount, currency)}
                     </dd>
                   </div>
                 </dl>
@@ -202,10 +203,10 @@ export function FrontDeskCheckoutClient({
                     </td>
                     <td className="py-3 pr-4 text-slate-700">{formatDeparture(row.departureAt)}</td>
                     <td className="py-3 pr-4 text-right">
-                      <span className={`font-semibold tabular-nums ${row.balance > 0 ? "text-red-700" : "text-emerald-700"}`}>
-                        {formatPricingAmount(row.balance, currency)}
+                      <span className={`font-semibold tabular-nums ${row.balance > 0 ? "text-red-700" : billBalance(row.balance).inCredit ? "text-amber-800" : "text-emerald-700"}`}>
+                        {formatPricingAmount(billBalance(row.balance).amount, currency)}
                       </span>
-                      <span className="block text-xs text-slate-600">{row.balance > 0 ? "To pay" : "Settled"}</span>
+                      <span className="block text-xs text-slate-600">{row.balance > 0 ? "To pay" : billBalance(row.balance).inCredit ? billBalance(row.balance).label : "Settled"}</span>
                     </td>
                     <td className="py-3 pr-4 text-right">
                       {row.isOverdue ? (
