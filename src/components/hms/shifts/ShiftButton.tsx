@@ -176,16 +176,15 @@ export function ShiftButton({ slug }: { slug: string }) {
       <Popover open={menuOpen} onOpenChange={(o) => { setMenuOpen(o); setError(null); }}>
         <PopoverTrigger asChild>
           {me.shift ? (
-            <button type="button" className="inline-flex h-10 items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-sm font-medium text-emerald-800" aria-label={`On shift in ${currentLabel} since ${time(me.shift.startedAt)}`}>
+            <button type="button" className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-2 text-sm sm:gap-2 sm:px-3 font-medium text-emerald-800" aria-label={`On shift in ${currentLabel} since ${time(me.shift.startedAt)}`}>
               <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden />
               <span className="hidden sm:inline">On shift · {currentLabel}</span>
-              <span className="sm:hidden">On shift</span>
+              <Clock className="h-4 w-4 sm:hidden" aria-hidden />
             </button>
           ) : (
-            <button type="button" className={`inline-flex h-10 items-center gap-2 rounded-xl border px-3 text-sm font-medium ${required ? "border-amber-300 bg-amber-50 text-amber-900" : "border-slate-200 bg-white text-slate-700"}`}>
+            <button type="button" aria-label="Start my shift" className={`inline-flex h-10 items-center gap-2 rounded-xl border px-2.5 text-sm sm:px-3 font-medium ${required ? "border-amber-300 bg-amber-50 text-amber-900" : "border-slate-200 bg-white text-slate-700"}`}>
               <LogIn className="h-4 w-4" aria-hidden />
               <span className="hidden sm:inline">Start my shift</span>
-              <span className="sm:hidden">Start</span>
             </button>
           )}
         </PopoverTrigger>

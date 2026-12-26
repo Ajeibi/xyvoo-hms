@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { writeAuditLog } from "@/lib/hms/front-desk-ops";
+import { wipeMergeRecords } from "@/lib/hms/guest-merge";
 import { ID_PHOTO_BUCKET } from "@/lib/hms/id-photos";
 import {
   CONSENT_CHANNELS,
@@ -261,6 +262,10 @@ export async function eraseGuest(
   }
 
   const guestName = `${guest.first_name} ${guest.last_name}`.trim();
+
+  // The copies kept for undoing a merge go first: if they can't be removed, nothing is marked as erased.
+  const merges = await wipeMergeRecords(service, params.tenantId, params.guestId);
+  if (!merges.ok) return { ok: false, error: merges.error };
 
   // ID photos: the files, then the rows.
   const { data: photos } = await db.from("reservation_id_photos").select("storage_path").eq("tenant_id", params.tenantId).eq("guest_id", params.guestId);

@@ -111,6 +111,37 @@ export async function mergeGuests(
   return { ok: true, moved };
 }
 
+/**
+ * Removes the personal details kept for undoing a merge, for every profile that is this guest: the ones merged into
+ * them, the ones merged into those, and their own copies. Without this an erased guest could be brought back by Undo.
+ */
+export async function wipeMergeRecords(service: SupabaseClient, tenantId: string, guestId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const merges = () => service.schema("hotel").from("guest_merges");
+  const missing = (e: { code?: string } | null) => Boolean(e && ["42P01", "42703", "PGRST204", "PGRST205"].includes(e.code ?? ""));
+
+  const everyone = new Set([guestId]);
+  let next = [guestId];
+  while (next.length > 0) {
+    const { data, error } = await merges().select("merged_guest_id").eq("tenant_id", tenantId).in("kept_guest_id", next).is("undone_at", null);
+    if (missing(error)) break; // The merge or undo update hasn't been run on this database.
+    if (error) return { ok: false, error: error.message };
+    next = [...new Set((data ?? []).map((m) => m.merged_guest_id as string))].filter((id) => !everyone.has(id));
+    for (const id of next) everyone.add(id);
+  }
+
+  for (const column of ["kept_guest_id", "merged_guest_id"]) {
+    const { error } = await merges()
+      .update({ merged_snapshot: {}, moved_rows: null, kept_before: null, kept_links: null })
+      .eq("tenant_id", tenantId)
+      .in(column, [...everyone]);
+    if (!error) continue;
+    if (!missing(error)) return { ok: false, error: error.message };
+    const { error: older } = await merges().update({ merged_snapshot: {} }).eq("tenant_id", tenantId).in(column, [...everyone]);
+    if (older && !missing(older)) return { ok: false, error: older.message };
+  }
+  return { ok: true };
+}
+
 export type RecentMerge = {
   id: string;
   keptGuestId: string;
@@ -119,6 +150,11 @@ export type RecentMerge = {
   mergedAt: string;
   canUndo: boolean;
 };
+
+/** Whether an erasure has emptied this merge's copy of the guest (see wipeMergeRecords). */
+function isWiped(snapshot: unknown): boolean {
+  return !snapshot || Object.keys(snapshot).length === 0;
+}
 
 /** Merges that have not been undone, newest first. Only merges made after the undo update can be undone. */
 export async function listRecentMerges(service: SupabaseClient, tenantId: string, limit = 15): Promise<RecentMerge[]> {
@@ -137,11 +173,14 @@ export async function listRecentMerges(service: SupabaseClient, tenantId: string
   const { data: kept } = await service
     .schema("hotel")
     .from("guests")
-    .select("id,title,first_name,last_name")
+    .select("id,title,first_name,last_name,anonymised_at")
     .eq("tenant_id", tenantId)
     .in("id", [...new Set(rows.map((r) => r.kept_guest_id))]);
   const names = new Map((kept ?? []).map((g) => [g.id as string, `${g.first_name} ${g.last_name}`.trim()]));
-  return rows.map((r) => ({
+  // Once the kept guest is erased, the person merged into them is erased too and must not be shown.
+  const erased = new Set((kept ?? []).filter((g) => g.anonymised_at).map((g) => g.id as string));
+  // A merge further down the chain points at a guest who is gone, but its emptied record gives it away.
+  return rows.filter((r) => !erased.has(r.kept_guest_id) && !isWiped(r.merged_snapshot)).map((r) => ({
     id: r.id,
     keptGuestId: r.kept_guest_id,
     keptName: names.get(r.kept_guest_id) ?? "a guest",
@@ -155,6 +194,11 @@ export async function undoGuestMerge(
   service: SupabaseClient,
   params: { tenantId: string; mergeId: string; actorUserId: string },
 ): Promise<{ ok: true; restored: Record<string, number> } | { ok: false; error: string }> {
+  const { data: merge } = await service.schema("hotel").from("guest_merges").select("kept_guest_id,merged_snapshot").eq("tenant_id", params.tenantId).eq("id", params.mergeId).maybeSingle();
+  if (merge) {
+    const { data: kept } = await service.schema("hotel").from("guests").select("anonymised_at").eq("tenant_id", params.tenantId).eq("id", merge.kept_guest_id as string).maybeSingle();
+    if (kept?.anonymised_at || isWiped(merge.merged_snapshot)) return { ok: false, error: "This guest's details were erased, so the merge can't be undone." };
+  }
   const { data, error } = await service.schema("hotel").rpc("undo_guest_merge", { p_tenant: params.tenantId, p_merge: params.mergeId, p_actor: params.actorUserId });
   if (error) {
     const missing = /undo_guest_merge|schema cache|does not exist/i.test(error.message) && !/already|not found|exists again/i.test(error.message);

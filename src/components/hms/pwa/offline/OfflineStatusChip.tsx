@@ -33,7 +33,7 @@ export function OfflineStatusChip() {
       onClick={openQueue}
       aria-label={`${label}. Open the sync queue.`}
       data-testid="offline-chip"
-      className={`inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${tone}`}
+      className={`inline-flex min-h-9 items-center gap-1.5 rounded-full border px-2 sm:px-3 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${tone}`}
     >
       <Icon className={`h-3.5 w-3.5 ${state.syncing ? "animate-spin" : ""}`} aria-hidden />
       <span className="max-sm:hidden">{label}</span>

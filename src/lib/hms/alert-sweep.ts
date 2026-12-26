@@ -62,20 +62,20 @@ export async function sweepSlaBreaches(service: SupabaseClient, tenantId: string
     .eq("tenant_id", tenantId)
     .is("completed_at", null)
     .lt("expected_completed_at", now.toISOString())
+    .order("expected_completed_at", { ascending: false })
     .limit(100);
   let raised = 0;
   for (const r of data ?? []) {
     if (!isDelayedRow(r.expected_completed_at as string | null, r.status as string)) continue;
-    await notifySlaBreach({
+    const told = await notifySlaBreach({
       tenantId,
       entityId: r.id as string,
       department: (r.department as string | null) ?? null,
       requestType: r.request_type as string,
       roomCode: one(r.room_units as { room_code: string } | { room_code: string }[] | null)?.room_code ?? null,
-      minutesOverdue: Math.round((now.getTime() - new Date(r.expected_completed_at as string).getTime()) / 60000),
-      dedupeHours: 2,
+      dueAt: r.expected_completed_at as string,
     });
-    raised += 1;
+    if (told) raised += 1;
   }
   return raised;
 }

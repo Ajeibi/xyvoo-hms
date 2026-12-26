@@ -27,6 +27,8 @@ export type AlertInput = {
   /** Skip this alert if one of the same type for the same entity was raised in the last
    * this-many hours. Needs `entityId`. */
   dedupeHours?: number;
+  /** Raise this alert once only, however many pages or servers notice it at the same moment. The same key never saves twice. */
+  onceKey?: string;
   /** The person this alert is for (the one a task was given to). Their head of department gets it too; other staff don't. */
   assigneeUserId?: string | null;
   /**
@@ -59,6 +61,13 @@ export type AlertResult ={ id: string | null; skipped?: "duplicate" | "failed" }
 const missingColumn = (error: { code?: string; message?: string } | null) =>
   Boolean(error && (error.code === "42703" || error.code === "PGRST204"));
 
+/** Always the same id for the same key, so the database itself refuses a second copy. */
+async function idForKey(key: string) {
+  const hash = new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(key)));
+  const hex = Array.from(hash.slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
 export async function sendAlert(input: AlertInput): Promise<AlertResult> {
   try {
     const supabase = createServerSupabaseClient();
@@ -78,6 +87,7 @@ export async function sendAlert(input: AlertInput): Promise<AlertResult> {
     }
 
     const row = {
+      ...(input.onceKey ? { id: await idForKey(`${input.tenantId}:${input.type}:${input.onceKey}`) } : {}),
       tenant_id: input.tenantId,
       type: input.type,
       title: input.title,
@@ -95,6 +105,7 @@ export async function sendAlert(input: AlertInput): Promise<AlertResult> {
     // The category and assignee columns arrive with migrations; until they have run, save what can be saved.
     if (missingColumn(error)) ({ data, error } = await table().insert({ ...row, category: alertGroupForType(input.type) }).select("id").single());
     if (missingColumn(error)) ({ data, error } = await table().insert(row).select("id").single());
+    if (input.onceKey && error?.code === "23505") return { id: null, skipped: "duplicate" };
     if (error || !data) {
       console.warn("[sendAlert]", error);
       return { id: null, skipped: "failed" };

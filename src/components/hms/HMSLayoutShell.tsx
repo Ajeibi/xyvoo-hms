@@ -467,8 +467,9 @@ export default function HMSLayoutShell({
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <header className="flex h-18 shrink-0 items-center border-b border-slate-200 bg-white/95 backdrop-blur">
-          <div className="flex w-full min-w-0 items-center justify-between gap-2 px-3 sm:gap-6 sm:px-6">
-            <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-4">
+          <div className="flex w-full min-w-0 items-center justify-between gap-1 px-2 sm:gap-6 sm:px-6">
+            {/* On a phone the menu button keeps its full size and the search box makes room for the chips. */}
+            <div className="flex shrink-0 items-center gap-2 sm:min-w-0 sm:flex-1 sm:gap-4">
               <Button
                 ref={menuButtonRef}
                 type="button"
@@ -488,7 +489,7 @@ export default function HMSLayoutShell({
               </Button>
 
               {/* The front desk bar also holds check-in and check-out: the search box gives way until there is room. */}
-              <div className={`relative min-w-0 w-full max-w-xl ${showFrontDeskCta ? "hidden min-[1800px]:block" : ""}`}>
+              <div className={`relative min-w-0 w-full max-w-xl ${showFrontDeskCta ? "hidden min-[1800px]:block" : "hidden sm:block"}`}>
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
                   type="search"
@@ -498,7 +499,7 @@ export default function HMSLayoutShell({
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1 sm:gap-2 min-[1800px]:gap-4">
+            <div className="flex shrink-0 items-center gap-0.5 sm:gap-2 min-[1800px]:gap-4">
               <form id={logoutFormId} action="/auth/logout" method="post" hidden />
               <OfflineStatusChip />
               {canAccessAllDepartments ? <ApprovalsChip slug={slug} /> : null}
@@ -544,7 +545,7 @@ export default function HMSLayoutShell({
                   <Button
                     type="button"
                     variant="ghost"
-                    className="group h-auto gap-3 rounded-full px-2 py-1.5 text-left text-slate-700"
+                    className="group h-auto gap-3 rounded-full px-1 py-1.5 text-left text-slate-700 sm:px-2"
                   >
                     <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-amber-100 text-xs font-semibold text-slate-700">
                       {(currentUserName || hotelDisplayName || "H").charAt(0).toUpperCase()}
@@ -557,7 +558,7 @@ export default function HMSLayoutShell({
                         {roleLabel}
                       </p>
                     </div>
-                    <ChevronDown className="h-4 w-4 shrink-0 text-slate-400 transition-transform duration-200 group-data-[state=open]:rotate-180" />
+                    <ChevronDown className="hidden h-4 w-4 shrink-0 text-slate-400 transition-transform duration-200 group-data-[state=open]:rotate-180 sm:block" />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent

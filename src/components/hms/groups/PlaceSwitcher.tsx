@@ -40,14 +40,15 @@ export function PlaceSwitcher({ places, current, tone = "light" }: { places: Use
     <div ref={ref} className="relative">
       <button
         type="button"
+        aria-label="Switch hotel"
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${button}`}
+        className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg border px-2 py-1.5 sm:px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${button}`}
       >
         <Network className="h-4 w-4" aria-hidden />
         <span className="hidden sm:inline">Switch hotel</span>
-        <ChevronDown className="h-4 w-4" aria-hidden />
+        <ChevronDown className="hidden h-4 w-4 sm:block" aria-hidden />
       </button>
       {open ? (
         <div role="menu" className="absolute right-0 z-50 mt-2 w-72 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 text-slate-800 shadow-lg">

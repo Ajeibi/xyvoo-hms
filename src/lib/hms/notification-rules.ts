@@ -283,18 +283,28 @@ export async function notifyWaitlistMatch(
   });
 }
 
-export async function notifySlaBreach(
-  base: Base & { requestType: string; roomCode: string | null; minutesOverdue: number },
-) {
+/** Requests late by more than this are old records nobody closed, not something to run and do now. */
+const LATE_REQUEST_MAX_DAYS = 3;
+
+const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const howLong = (minutes: number) =>
+  minutes < 60 ? count(Math.max(1, minutes), "minute") : minutes < 1440 ? count(Math.floor(minutes / 60), "hour") : count(Math.floor(minutes / 1440), "day");
+
+/** Told once per request and due time (a new due time can be late again). Returns false when it is too old to raise. */
+export async function notifySlaBreach({ requestType, roomCode, dueAt, ...base }: Base & { entityId: string; requestType: string; roomCode: string | null; dueAt: string }) {
+  const minutesLate = Math.round((Date.now() - new Date(dueAt).getTime()) / 60000);
+  if (minutesLate > LATE_REQUEST_MAX_DAYS * 1440) return false;
   await emitNotification({
     ...base,
+    onceKey: `${base.entityId}:${new Date(dueAt).toISOString()}`,
     type: "guest_request_sla_breach",
-    title: "Guest request past SLA",
-    body: `${base.requestType}${base.roomCode ? ` — Room ${base.roomCode}` : ""} is ${base.minutesOverdue}m overdue`,
+    title: "Guest request is late",
+    body: `${requestType}${roomCode ? `, room ${roomCode}` : ""}: ${howLong(minutesLate)} late`,
     severity: "warning",
     entityType: "guest_request",
     entityId: base.entityId,
   });
+  return true;
 }
 
 export async function notifyCommissionDue(

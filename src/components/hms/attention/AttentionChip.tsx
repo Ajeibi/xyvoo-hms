@@ -42,7 +42,7 @@ export function AttentionChip({ slug }: { slug: string }) {
       href={`/hms/${slug}/needs-attention`}
       aria-label={`${open} ${open === 1 ? "change needs" : "changes need"} attention`}
       data-testid="attention-chip"
-      className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-3 text-xs font-semibold text-amber-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+      className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-2 sm:px-3 text-xs font-semibold text-amber-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
     >
       <TriangleAlert className="h-3.5 w-3.5" aria-hidden />
       <span className="max-sm:hidden">Needs attention ({open})</span>

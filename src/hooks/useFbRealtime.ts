@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { startBackupCheck } from "@/lib/hms/backup-check";
 import { createHotelBrowserClient } from "@/lib/supabase/hotel-browser";
+import { subscribeSignedIn } from "@/lib/supabase/subscribe-signed-in";
 
 const FB_TABLES = ["fb_orders", "fb_order_items", "fb_menu_items", "fb_tables"] as const;
 
@@ -16,6 +17,8 @@ const PROVEN_LIVE_CHECK_MS = 30_000;
 
 type ChannelEntry = {
   channel: RealtimeChannel;
+  /** Stops the channel from starting if the page closes before the sign-in is ready. */
+  stopSubscribe: () => void;
   refCount: number;
   subscribers: Set<(table: FbTable) => void>;
   liveListeners: Set<(live: boolean) => void>;
@@ -49,6 +52,7 @@ function getOrCreateChannel(tenantId: string): ChannelEntry {
   const supabase = createHotelBrowserClient();
   const entry: ChannelEntry = {
     channel: supabase.channel(`fb-${tenantId}`),
+    stopSubscribe: () => undefined,
     refCount: 0,
     subscribers: new Set(),
     liveListeners: new Set(),
@@ -65,7 +69,7 @@ function getOrCreateChannel(tenantId: string): ChannelEntry {
   }
   entry.channel = channel;
 
-  channel.subscribe((status) => {
+  entry.stopSubscribe = subscribeSignedIn(supabase, channel, (status) => {
     if (status !== "SUBSCRIBED") entry.heard = false;
     setLiveForEntry(entry, status === "SUBSCRIBED");
   });
@@ -80,6 +84,7 @@ function releaseChannel(tenantId: string) {
 
   entry.refCount -= 1;
   if (entry.refCount > 0) return;
+  entry.stopSubscribe();
 
   const supabase = createHotelBrowserClient();
   void supabase.removeChannel(entry.channel);
