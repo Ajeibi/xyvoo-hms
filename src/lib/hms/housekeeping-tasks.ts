@@ -712,13 +712,13 @@ export async function pauseHousekeepingTaskForRoom(
 }
 
 /**
- * Manual override path: Front Desk marking a room `dirty`, `vacant_clean` or `ready_for_occupancy` directly
+ * Manual override path: Front Desk marking a room `dirty`, `vacant_clean`, `inspected` or `ready_for_occupancy` directly
  * from the room-status control (outside the attendant/inspection workflow). Keeps the same
  * task row in sync rather than leaving it orphaned relative to `room_units.status`.
  */
 export async function syncHousekeepingTaskForManualRoomStatus(
   service: SupabaseClient,
-  params: { tenantId: string; roomUnitId: string; roomStatus: "dirty" | "vacant_clean" | "ready_for_occupancy" },
+  params: { tenantId: string; roomUnitId: string; roomStatus: "dirty" | "vacant_clean" | "inspected" | "ready_for_occupancy" },
 ) {
   if (params.roomStatus === "dirty") {
     await openOrEscalateHousekeepingTask(service, {

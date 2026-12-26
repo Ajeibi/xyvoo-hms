@@ -29,6 +29,7 @@ import { ManagerPinField, ReasonPicker } from "@/components/hms/fb/FbReasonField
 import { HmsAlert, HmsEmptyState, HmsField, HmsPill, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { toastError, toastSuccess } from "@/lib/app-toast";
 import { cn } from "@/lib/utils";
+import { openFor } from "@/lib/hms/shifts/open-for";
 
 /** A short two-tone chime for a new order from a room. */
 function playRoomOrderChime() {
@@ -361,7 +362,7 @@ export function FbRoomOrdersPanel({
                   </p>
                   <p className="text-sm text-slate-700">
                     #{order.order_number} · placed {clockTime(order.created_at)}
-                    {now !== null ? ` (${mins < 1 ? "just now" : `${mins} min ago`})` : ""}
+                    {now !== null ? ` (${mins < 1 ? "just now" : `${openFor(order.created_at, now)} ago`})` : ""}
                   </p>
                 </div>
                 <div className="flex flex-col items-end gap-1.5">
@@ -370,7 +371,7 @@ export function FbRoomOrdersPanel({
                   {tooLong ? (
                     <span className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2 py-0.5 text-xs font-bold text-white">
                       <AlarmClock className="h-3.5 w-3.5" aria-hidden />
-                      Waiting {mins} min
+                      Waiting {openFor(order.created_at, now ?? undefined)}
                     </span>
                   ) : card.stage === "waiting" ? (
                     <HmsPill tone="amber">Waiting for you to accept</HmsPill>

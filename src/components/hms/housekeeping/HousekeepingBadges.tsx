@@ -1,6 +1,7 @@
 "use client";
 
 import { AlarmClock, Clock, Lock, Moon, ShieldAlert } from "lucide-react";
+import { formatDurationMinutes } from "@/lib/hms/fb-order-timing";
 
 const TASK_TYPE_LABELS: Record<string, string> = {
   checkout_clean: "Checkout clean",
@@ -116,7 +117,7 @@ export function SlaCountdown({ dueBy, now }: { dueBy: string | null; now: number
       className={`inline-flex items-center gap-1 text-xs font-medium ${overdue ? "text-rose-700" : minutes <= 15 ? "text-amber-800" : "text-slate-600"}`}
     >
       <Icon className="h-3.5 w-3.5" aria-hidden />
-      {overdue ? `Overdue by ${minutes}m` : `Due in ${minutes}m`}
+      {overdue ? `Overdue by ${formatDurationMinutes(minutes)}` : `Due in ${formatDurationMinutes(minutes)}`}
     </span>
   );
 }

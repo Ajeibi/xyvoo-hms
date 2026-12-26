@@ -47,6 +47,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
+import { formatDurationMinutes } from "@/lib/hms/fb-order-timing";
 import { toastError, toastSuccess } from "@/lib/app-toast";
 import { HmsAlert, HmsEmptyState, HmsField, HmsPageHeader, HmsPill, hmsButton, hmsInput } from "@/components/hms/hms-ui";
 import { HmsFilterChips } from "@/components/hms/hms-ui-client";
@@ -106,7 +107,7 @@ function notSentFor(order: FbOrderWithItems) {
 function sinceLabel(iso: string | null, now: number | null) {
   if (!iso || now === null) return "";
   const mins = Math.max(0, Math.floor((now - new Date(iso).getTime()) / 60_000));
-  return mins < 1 ? "just now" : `${mins}m ago`;
+  return mins < 1 ? "just now" : `${formatDurationMinutes(mins)} ago`;
 }
 
 function formatItemKitchenStatus(status: string) {

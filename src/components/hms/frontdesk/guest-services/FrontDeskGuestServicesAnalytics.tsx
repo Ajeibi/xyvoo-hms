@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { BarChart3, Clock, ListChecks, Timer } from "lucide-react";
 import { HmsCard, HmsStatTile } from "@/components/hms/hms-ui";
+import { formatDurationMinutes } from "@/lib/hms/fb-order-timing";
 
 type Analytics = {
   avgCompletionMinutes: number | null;
@@ -69,7 +70,7 @@ export function FrontDeskGuestServicesAnalytics({ slug }: { slug: string }) {
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <HmsStatTile
           label="Average time to finish"
-          value={data.avgCompletionMinutes != null ? `${data.avgCompletionMinutes} min` : "Not enough data"}
+          value={data.avgCompletionMinutes != null ? formatDurationMinutes(data.avgCompletionMinutes) : "Not enough data"}
           icon={Timer}
           meaning="guests"
         />

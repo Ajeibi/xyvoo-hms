@@ -4,7 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { AlarmClock } from "lucide-react";
 import { useClientNow } from "@/hooks/useClientNow";
-import { minutesSince, ROOM_ORDER_WAIT_ALERT_MINUTES, type WaitingRoomOrder } from "@/lib/hms/room-orders/staff-shared";
+import { openFor } from "@/lib/hms/shifts/open-for";
+import { ROOM_ORDER_WAIT_ALERT_MINUTES, type WaitingRoomOrder } from "@/lib/hms/room-orders/staff-shared";
 
 const POLL_MS = 30_000;
 
@@ -47,7 +48,7 @@ export function RoomOrdersWaitingBanner({ slug }: { slug: string }) {
         {orders.map((o) => (
           <li key={o.id}>
             Room {o.roomCode ?? "?"} · #{o.orderNumber}
-            {now !== null ? ` · ${minutesSince(o.placedAt, now)} min` : ""}
+            {now !== null ? ` · ${openFor(o.placedAt, now)}` : ""}
           </li>
         ))}
       </ul>

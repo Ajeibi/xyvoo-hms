@@ -87,7 +87,7 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ error: "Could not update room." }, { status: 500 });
     }
 
-    if (body.status === "dirty" || body.status === "vacant_clean" || body.status === "ready_for_occupancy") {
+    if (body.status === "dirty" || body.status === "vacant_clean" || body.status === "inspected" || body.status === "ready_for_occupancy") {
       await syncHousekeepingTaskForManualRoomStatus(auth.service, {
         tenantId: auth.tenant.id,
         roomUnitId: unit.id,
